@@ -279,7 +279,7 @@ pub struct Engine {
     asks: Mutex<Vec<Ask>>,
     notices: Mutex<Vec<Notice>>,
     want: Mutex<Option<Want>>,
-    /// Only touched while `want` is locked.
+    /// Set while `want` is locked. Nothing else is locked while this is.
     chosen: Mutex<Option<Chosen>>,
     test: Mutex<Option<TestView>>,
     /// Devices the person disconnected from, so they are not called again by themselves.
@@ -886,6 +886,7 @@ impl Engine {
             {
                 // It called too, and we took that. But of two, the one with the larger id chooses,
                 // and with this welcome it did.
+                *chosen = Some(Chosen { id: id.clone(), ours: true, at: now_us() });
                 w.clone()
             } else {
                 // Changed or given up meanwhile, or it goes over their call.
@@ -965,13 +966,12 @@ impl Engine {
         // Two that call each other at the same time would close each other's connection.
         let wanted = {
             let mut want = self.want.lock().unwrap();
-            let mut chosen = self.chosen.lock().unwrap();
-            if chosen.as_ref().is_some_and(|c| c.id == id && c.ours && now_us() - c.at < BOTH_US) {
+            if self.ours_won(&id) {
                 bail!("our own call was quicker");
             }
             let w = want.take_if(|w| is_it(w));
             if w.is_some() {
-                *chosen = Some(Chosen { id: id.clone(), ours: false, at: now_us() });
+                *self.chosen.lock().unwrap() = Some(Chosen { id: id.clone(), ours: false, at: now_us() });
             }
             w
         };
@@ -1009,6 +1009,12 @@ impl Engine {
             Err(mpsc::RecvTimeoutError::Timeout) => Ok(false),
             Err(_) => bail!("it knocked again"),
         }
+    }
+
+    /// Whether both called just now, and our call is the one that counts.
+    fn ours_won(&self, id: &str) -> bool {
+        let c = self.chosen.lock().unwrap();
+        c.as_ref().is_some_and(|c| c.id == id && c.ours && now_us() - c.at < BOTH_US)
     }
 
     /// Stop calling.
@@ -1055,6 +1061,10 @@ impl Engine {
         }
         {
             let mut all = self.links.write().unwrap();
+            // Meanwhile it went over our own call.
+            if !first && self.ours_won(&link.peer.id) {
+                bail!("our own call was quicker");
+            }
             for old in all.extract_if(.., |l| l.peer.id == link.peer.id) {
                 old.bye.store(true, Relaxed);
                 old.close();
