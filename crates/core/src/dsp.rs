@@ -281,7 +281,7 @@ impl MicChain {
             self.pending.extend(input.iter().map(|f| (f[0] + f[1]) * 0.5 * 32_768.));
             let whole = self.pending.len() / N * N;
             let mut clean = [0f32; N];
-            for part in self.pending[..whole].chunks_exact(N) {
+            for part in self.pending[..whole].as_chunks::<N>().0 {
                 self.net.process_frame(&mut clean, part);
                 out.extend(clean.iter().map(|v| [v / 32_768.; 2]));
             }

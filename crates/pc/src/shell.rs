@@ -1,0 +1,1858 @@
+//! The window: devices at the left, the stage, and a page below or instead of it.
+
+use crate::hub::{
+    self, Hub, MODES, Mode, Mood, VISUALS, Visual, config, edit, edit_look, hub, kind_icon, level, look, send,
+};
+use crate::knobs::{Knobs, retune, tuned};
+use crate::stage::{Stage, road};
+use crate::theme::{ACCENTS, BASES, UI_FONT};
+use crate::ui::*;
+use gpui_kit::component::TitleBar;
+use gpui_kit::component::progress::Progress;
+use zrstream_core::dsp::BANDS;
+use zrstream_core::engine::{Ask, Command, Found, LinkView, TestResult};
+use zrstream_core::host::Device;
+use zrstream_core::model::{CUSTOM, Codec, Level, PRESETS, Tuning};
+use zrstream_core::wire::MediaKey;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+pub enum Page {
+    Home,
+    Sound,
+    Quality,
+    Test,
+    Settings,
+}
+
+const PAGES: [(Page, &str, IconName); 5] = [
+    (Page::Home, "Home", IconName::House),
+    (Page::Sound, "Sound", IconName::AudioLines),
+    (Page::Quality, "Quality", IconName::SlidersHorizontal),
+    (Page::Test, "Test", IconName::Activity),
+    (Page::Settings, "Settings", IconName::Settings),
+];
+
+pub struct Shell {
+    hub: Entity<Hub>,
+    pub page: Page,
+    pub stage: Entity<Stage>,
+    knobs: Entity<Knobs>,
+    here: Entity<SliderState>,
+    there: Entity<SliderState>,
+    scale: Entity<SliderState>,
+    address: Entity<InputState>,
+    name: Entity<InputState>,
+    preset_name: Entity<InputState>,
+    qr: Option<(String, qrcode::QrCode)>,
+    noticed: u32,
+    seconds: u32,
+    _subs: Vec<Subscription>,
+}
+
+pub fn preset_icon(id: &str) -> IconName {
+    match id {
+        "auto" => IconName::WandSparkles,
+        "game" => IconName::Gamepad2,
+        "movie" => IconName::Clapperboard,
+        "hifi" => IconName::Music,
+        "voice" => IconName::Mic,
+        "solid" => IconName::ShieldCheck,
+        "saver" => IconName::BatteryCharging,
+        _ => IconName::UserPen,
+    }
+}
+
+/// Presets on offer: built in and own ones, as id, name, a line about it, and its tuning.
+fn presets(cx: &App) -> Vec<(String, String, String, Tuning)> {
+    let own =
+        config(cx).own.iter().map(|o| (o.id.clone(), o.name.clone(), "Made by you".to_owned(), o.tuning));
+    PRESETS.iter().map(|p| (p.id.into(), p.name.into(), p.line.into(), p.tuning)).chain(own).collect()
+}
+
+impl Shell {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let hub = hub(cx);
+        let slider = |min: f32, max: f32, step: f32, v: f32, cx: &mut Context<Self>| {
+            cx.new(|_| SliderState::new().min(min).max(max).step(step).default_value(v))
+        };
+        let here = slider(0., 150., 1., 100., cx);
+        let there = slider(0., 100., 1., 100., cx);
+        let scale = slider(80., 160., 5., look(cx).scale * 100., cx);
+        let address = cx.new(|cx| InputState::new(window, cx).placeholder("192.168.1.20"));
+        let device = hub.read(cx).engine.my_name();
+        let own = config(cx).name.clone();
+        let name = cx.new(|cx| InputState::new(window, cx).placeholder(device).default_value(own));
+        let preset_name = cx.new(|cx| InputState::new(window, cx).placeholder("Name of this preset"));
+        let volume = |e: &Entity<SliderState>, mine: bool, cx: &mut Context<Self>| {
+            cx.subscribe(e, move |this, _, e: &SliderEvent, cx| {
+                let SliderEvent::Change(v) = e else { return };
+                let v = v.start() / 100.;
+                if let Some(peer) = this.hub.read(cx).link().map(|l| l.peer.clone()) {
+                    let c = if mine { Command::Volume { peer, v } } else { Command::TheirVolume { peer, v } };
+                    send(cx, c);
+                }
+            })
+        };
+        let _subs = vec![
+            volume(&here, true, cx),
+            volume(&there, false, cx),
+            cx.subscribe(&scale, |_, _, e: &SliderEvent, cx| {
+                // While dragging, the slider would move away under the pointer.
+                if let SliderEvent::Release(v) = e {
+                    let v = v.start() / 100.;
+                    cx.defer(move |cx| edit_look(cx, |l| l.scale = v));
+                }
+            }),
+            cx.subscribe(&address, |this, _, e: &InputEvent, cx| {
+                if matches!(e, InputEvent::PressEnter { .. }) {
+                    this.open_address(cx);
+                }
+            }),
+            cx.subscribe(&name, |_, e, ev: &InputEvent, cx| {
+                if matches!(ev, InputEvent::Change) {
+                    let v = e.read(cx).value().to_string();
+                    cx.defer(move |cx| edit(cx, |c| c.name = v));
+                }
+            }),
+            cx.subscribe(&preset_name, |this, e, ev: &InputEvent, cx| {
+                if matches!(ev, InputEvent::Change) {
+                    let v = e.read(cx).value().trim().to_owned();
+                    let voice = this.knobs.read(cx).voice;
+                    cx.defer(move |cx| {
+                        edit(cx, |c| {
+                            let id = tuned(c, voice).clone();
+                            if let Some(o) = c.own.iter_mut().find(|o| o.id == id).filter(|_| !v.is_empty()) {
+                                o.name = v;
+                            }
+                        })
+                    });
+                }
+            }),
+            cx.observe_in(&hub, window, |this, _, window, cx| this.follow(window, cx)),
+        ];
+        Self {
+            page: Page::Home,
+            stage: cx.new(Stage::new),
+            knobs: cx.new(|cx| Knobs::new(window, cx)),
+            here,
+            there,
+            scale,
+            address,
+            name,
+            preset_name,
+            qr: None,
+            noticed: 0,
+            seconds: 10,
+            hub,
+            _subs,
+        }
+    }
+
+    /// Something changed: move what is on screen along.
+    fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let h = self.hub.read(cx);
+        let volumes = h.link().map(|l| (l.volume * 100., l.their_volume.unwrap_or(1.) * 100.));
+        let link = h.snap.me.link.clone();
+        let new: Vec<_> = h.snap.notices.iter().filter(|n| n.id > self.noticed).cloned().collect();
+        if let Some((a, b)) = volumes {
+            for (s, v) in [(&self.here, a), (&self.there, b)] {
+                if (s.read(cx).value().start() - v).abs() > 1. {
+                    s.update(cx, |s, cx| s.set_value(v, window, cx));
+                }
+            }
+        }
+        if self.qr.as_ref().is_none_or(|q| q.0 != link) {
+            self.qr = qrcode::QrCode::with_error_correction_level(&link, qrcode::EcLevel::L)
+                .ok()
+                .map(|q| (link, q));
+        }
+        for n in new {
+            self.noticed = n.id;
+            use gpui_kit::component::notification::Notification;
+            let m = if n.bad { Notification::error(n.text) } else { Notification::info(n.text) };
+            window.push_notification(m, cx);
+            send(cx, Command::Seen { notice: n.id });
+        }
+        cx.notify();
+    }
+
+    fn open_address(&mut self, cx: &mut Context<Self>) {
+        let at = self.address.read(cx).value().trim().to_owned();
+        if !at.is_empty() {
+            let way = look(cx).mode.way();
+            send(cx, Command::Open { at, way });
+        }
+    }
+
+    fn title_bar(&self, cx: &App) -> impl IntoElement {
+        let k = skin(cx);
+        TitleBar::new().bg(transparent_black()).border_b_0().h(rems(2.75)).child(
+            h_flex()
+                .flex_1()
+                .justify_between()
+                .pr_3()
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .pl_2()
+                        .child(logo(1.5, cx))
+                        .child(div().font_weight(FontWeight::BOLD).child("zrStream")),
+                )
+                .child(
+                    div()
+                        .id("level")
+                        .child(segmented(
+                            "levels",
+                            [
+                                (Level::Basic, "Basic".into()),
+                                (Level::More, "More".into()),
+                                (Level::Power, "Power".into()),
+                            ],
+                            level(cx),
+                            cx,
+                            |v, _, cx| edit(cx, |c| c.level = v),
+                        ))
+                        .tip("How much of zrStream you see"),
+                )
+                .text_color(k.text),
+        )
+    }
+
+    fn rail(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let k = skin(cx);
+        v_flex().w(rems(4.75)).flex_none().items_center().gap_1().pt_2().children(PAGES.map(
+            |(p, name, i)| {
+                let on = self.page == p;
+                v_flex()
+                    .id(name)
+                    .w_full()
+                    .items_center()
+                    .gap_1()
+                    .py_1p5()
+                    .cursor_pointer()
+                    .text_color(if on { k.text } else { k.muted })
+                    .hover(|d| d.text_color(k.text))
+                    .child(
+                        div()
+                            .px_4()
+                            .py(px(5.))
+                            .rounded_full()
+                            .when(on, |d| d.bg(k.accent.opacity(0.22)).text_color(k.accent))
+                            .child(icon(i).size(rems(1.15))),
+                    )
+                    .child(div().text_xs().font_weight(FontWeight::MEDIUM).child(name))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.page = p;
+                        if p != Page::Home {
+                            hub::look_for_devices(cx);
+                        }
+                        cx.notify();
+                    }))
+                    .test_support()
+            },
+        ))
+    }
+
+    // ---- Devices
+
+    fn device(&self, d: &Found, cx: &App) -> impl IntoElement + use<> {
+        let k = skin(cx);
+        let id = d.id.clone();
+        let picked = self.hub.read(cx).link().is_some_and(|l| l.peer == d.id);
+        let calling = self.hub.read(cx).snap.calling.as_ref().is_some_and(|c| c.id.as_ref() == Some(&d.id));
+        let on = d.linked;
+        let place = d.roads.first().map(|r| road(r.0));
+        let state = match (on, calling, d.online) {
+            (true, ..) => "Connected".into(),
+            (_, true, _) => "Connecting…".into(),
+            (_, _, true) => place.as_ref().map_or("Ready".to_owned(), |p| p.1.to_owned()),
+            _ => "Not here now".into(),
+        };
+        let more = level(cx) >= Level::More && d.friend;
+        let auto = d.auto;
+        let (forget, star) = (id.clone(), id.clone());
+        h_flex()
+            .id(SharedString::from(format!("device-{id}")))
+            .w_full()
+            .p_2p5()
+            .gap_3()
+            .rounded(px(16.))
+            .cursor_pointer()
+            .bg(if picked && on { k.accent.opacity(0.16) } else { k.surface })
+            .hover(|s| s.bg(if picked && on { k.accent.opacity(0.22) } else { k.raised }))
+            .opacity(if d.online || on { 1. } else { 0.6 })
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .size(rems(2.4))
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .bg(if on { k.accent } else { k.raised })
+                    .text_color(if on { k.on_accent } else { k.text })
+                    .child(icon(kind_icon(d.kind)).size(rems(1.15))),
+            )
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).truncate().child(d.name.clone()))
+                    .child(div().text_xs().text_color(if on { k.accent } else { k.muted }).child(state)),
+            )
+            .when(more, |s| {
+                s.child(
+                    tool(
+                        "auto",
+                        if auto { IconName::Zap } else { IconName::ZapOff },
+                        if auto {
+                            "Connects by itself. Click to stop that"
+                        } else {
+                            "Connect by itself when it is here"
+                        },
+                        cx,
+                    )
+                    .when(auto, |d| d.text_color(k.accent))
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        edit(cx, |c| {
+                            if let Some(f) = c.friend_mut(&star) {
+                                f.auto = !auto;
+                            }
+                        });
+                    }),
+                )
+                .when(!on, |s| {
+                    s.child(tool("forget", IconName::Trash, "Forget this device", cx).on_click(
+                        move |_, _, cx| {
+                            cx.stop_propagation();
+                            send(cx, Command::Forget { id: forget.clone() });
+                        },
+                    ))
+                })
+            })
+            .on_click(move |_, _, cx| {
+                if on {
+                    let id = id.clone();
+                    hub(cx).update(cx, |h, cx| {
+                        h.picked = Some(id);
+                        cx.notify();
+                    });
+                } else {
+                    hub::connect(id.clone(), cx);
+                }
+            })
+    }
+
+    fn devices(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let k = skin(cx);
+        let h = self.hub.read(cx);
+        let cable = h.cable.clone();
+        let list: Vec<_> = h.snap.devices.clone();
+        let port = h.snap.me.port;
+        let nets = h.snap.nets.clone();
+        let basic = level(cx) == Level::Basic;
+        let none = !list.iter().any(|d| d.online);
+        v_flex()
+            .id("devices")
+            .w(rems(17.))
+            .flex_none()
+            .h_full()
+            .gap_2()
+            .pr_1()
+            .overflow_y_scroll()
+            .children(list.iter().map(|d| self.device(d, cx)))
+            .when(none, |d| {
+                d.child(
+                    h_flex()
+                        .p_3()
+                        .gap_3()
+                        .rounded(px(16.))
+                        .bg(k.surface)
+                        .text_color(k.muted)
+                        .child(icon(IconName::Radar).size(rems(1.4)))
+                        .child(div().text_xs().flex_1().min_w_0().child(
+                            "Looking for devices. Open zrStream on your phone, on the same Wi-Fi, \
+                             its hotspot or a USB cable.",
+                        )),
+                )
+            })
+            .when_some(self.qr.as_ref(), |d, (_, q)| {
+                d.child(
+                    v_flex()
+                        .p_3()
+                        .gap_2()
+                        .items_center()
+                        .rounded(px(16.))
+                        .bg(k.surface)
+                        .child(qr_code(q))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_center()
+                                .text_color(k.muted)
+                                .child("Scan with the phone's camera to connect without a question"),
+                        ),
+                )
+            })
+            .child(
+                h_flex()
+                    .id("cable")
+                    .p_3()
+                    .gap_3()
+                    .rounded(px(16.))
+                    .bg(k.surface)
+                    .cursor_pointer()
+                    .hover(|d| d.bg(k.raised))
+                    .child(icon(IconName::Usb).size(rems(1.2)).text_color(k.accent))
+                    .child(v_flex().flex_1().min_w_0().child(div().text_sm().child("USB cable")).child(
+                        div().text_xs().text_color(k.muted).child(match &cable {
+                            Some(Ok(())) => "Looking for the phone…".to_owned(),
+                            Some(Err(e)) => e.clone(),
+                            None => "Steadiest of all. Uses USB debugging".into(),
+                        }),
+                    ))
+                    .on_click(|_, _, cx| hub::use_cable(cx)),
+            )
+            .child(
+                v_flex()
+                    .p_3()
+                    .gap_2()
+                    .rounded(px(16.))
+                    .bg(k.surface)
+                    .child(div().text_sm().child("By address"))
+                    .child(
+                        h_flex().gap_2().child(Input::new(&self.address).small()).child(
+                            Button::new("open")
+                                .primary()
+                                .small()
+                                .label("Go")
+                                .on_click(cx.listener(|this, _, _, cx| this.open_address(cx))),
+                        ),
+                    )
+                    .when(!basic, |d| {
+                        d.children(nets.iter().take(4).map(|n| {
+                            let (i, name) = road(n.road);
+                            h_flex()
+                                .gap_2()
+                                .text_xs()
+                                .text_color(k.muted)
+                                .child(icon(i).size(rems(0.85)))
+                                .child(format!("{name}: {}:{port}", n.ip))
+                        }))
+                    }),
+            )
+    }
+
+    // ---- Home
+
+    fn modes(&self, cx: &App) -> impl IntoElement + use<> {
+        let k = skin(cx);
+        let link = self.hub.read(cx).link();
+        let now = link.map_or(Some(look(cx).mode), Mode::of);
+        let shown = MODES.into_iter().filter(|m| *m != Mode::Talk || level(cx) == Level::Power);
+        h_flex()
+            .w_full()
+            .gap_2()
+            .items_stretch()
+            .children(shown.map(|m| {
+                let on = now == Some(m);
+                v_flex()
+                    .id(m.name())
+                    .flex_1()
+                    .min_w_0()
+                    .p_3()
+                    .gap_1()
+                    .rounded(px(18.))
+                    .cursor_pointer()
+                    .map(|d| {
+                        if on {
+                            d.bg(k.accent).text_color(k.on_accent)
+                        } else {
+                            d.bg(k.surface).hover(|d| d.bg(k.raised))
+                        }
+                    })
+                    .child(icon(m.icon()).size(rems(1.3)))
+                    .child(div().pt_1().text_sm().font_weight(FontWeight::SEMIBOLD).child(m.name()))
+                    .child(div().text_xs().opacity(0.75).child(m.line()))
+                    .on_click(move |_, _, cx| hub::choose(m, cx))
+                    .test_support()
+            }))
+            .child(
+                v_flex()
+                    .id("video")
+                    .flex_1()
+                    .min_w_0()
+                    .p_3()
+                    .gap_1()
+                    .rounded(px(18.))
+                    .border_1()
+                    .border_dashed()
+                    .border_color(k.border)
+                    .text_color(k.muted.opacity(0.7))
+                    .child(icon(IconName::Video).size(rems(1.3)))
+                    .child(div().pt_1().text_sm().font_weight(FontWeight::SEMIBOLD).child("Video"))
+                    .child(div().text_xs().child("On the roadmap"))
+                    .tip("Not there yet. Sound comes first"),
+            )
+    }
+
+    /// Whether the presets on Home are those for microphones.
+    fn for_voice(&self, cx: &App) -> bool {
+        let link = self.hub.read(cx).link();
+        let m = link.map_or(Some(look(cx).mode), Mode::of);
+        matches!(m, Some(Mode::Mic | Mode::Talk))
+    }
+
+    fn presets(&self, voice: bool, cx: &App) -> impl IntoElement + use<> {
+        let k = skin(cx);
+        let now = tuned(config(cx), voice).clone();
+        h_flex().w_full().gap_2().flex_wrap().children(presets(cx).into_iter().map(|(id, name, line, t)| {
+            let on = id == now;
+            let bits = t.network_kbps();
+            let tip = format!(
+                "{line}. {} to {} ms held back, {}",
+                t.buffer_ms,
+                if t.auto_buffer { t.max_ms } else { t.buffer_ms },
+                if bits >= 1000 {
+                    format!("{:.1} Mbit/s", bits as f32 / 1000.)
+                } else {
+                    format!("{bits} kbit/s")
+                }
+            );
+            h_flex()
+                .id(SharedString::from(format!("preset-{id}")))
+                .flex_none()
+                .gap_2()
+                .px_3()
+                .py_2()
+                .rounded_full()
+                .cursor_pointer()
+                .text_sm()
+                .border_2()
+                .border_color(if on { k.accent } else { k.accent.opacity(0.) })
+                .bg(if on { k.accent.opacity(0.16) } else { k.surface })
+                .hover(|d| d.bg(if on { k.accent.opacity(0.22) } else { k.raised }))
+                .child(icon(preset_icon(&id)).size(rems(1.)).text_color(if on { k.accent } else { k.muted }))
+                .child(div().font_weight(FontWeight::MEDIUM).child(name))
+                .tip(tip)
+                .on_click(move |_, _, cx| {
+                    let id = id.clone();
+                    edit(cx, |c| if voice { c.voice = id } else { c.music = id })
+                })
+                .test_support()
+        }))
+    }
+
+    fn controls(&self, l: &LinkView, cx: &App) -> impl IntoElement + use<> {
+        let k = skin(cx);
+        let paused = l.paused;
+        let key = |id: &'static str, i: IconName, key: MediaKey, tip: &'static str| {
+            let peer = l.peer.clone();
+            tool(id, i, tip, cx).on_click(move |_, _, cx| send(cx, Command::Key { peer: peer.clone(), key }))
+        };
+        let (pause, stop) = (l.peer.clone(), l.peer.clone());
+        let hears = l.take.is_some();
+        let volume = |s: &Entity<SliderState>, i: IconName, name: &'static str, v: f32| {
+            h_flex()
+                .flex_1()
+                .min_w(rems(12.))
+                .gap_3()
+                .child(icon(i).size(rems(1.1)).text_color(k.muted))
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .gap_1()
+                        .child(
+                            div().text_xs().text_color(k.muted).child(format!("{name} · {:.0} %", v * 100.)),
+                        )
+                        .child(Slider::new(s)),
+                )
+        };
+        h_flex()
+            .w_full()
+            .p_3()
+            .gap_4()
+            .rounded(px(22.))
+            .bg(k.surface)
+            .child(
+                Button::new("pause")
+                    .primary()
+                    .large()
+                    .rounded(px(24.))
+                    .icon(icon(if paused { IconName::Play } else { IconName::Pause }))
+                    .label(if paused { "Go on" } else { "Pause" })
+                    .on_click(move |_, _, cx| {
+                        send(cx, Command::Pause { peer: pause.clone(), on: !paused });
+                    }),
+            )
+            .when(hears && level(cx) >= Level::More, |d| {
+                d.child(
+                    h_flex()
+                        .child(key(
+                            "prev",
+                            IconName::SkipBack,
+                            MediaKey::Previous,
+                            "The other device: previous",
+                        ))
+                        .child(key(
+                            "toggle",
+                            IconName::Play,
+                            MediaKey::Toggle,
+                            "The other device: play or pause",
+                        ))
+                        .child(key("next", IconName::SkipForward, MediaKey::Next, "The other device: next")),
+                )
+            })
+            .when(hears, |d| d.child(volume(&self.here, IconName::Volume2, "Loudness here", l.volume)))
+            .when(l.give.is_some(), |d| {
+                let v = l.their_volume.unwrap_or(1.);
+                d.child(volume(&self.there, IconName::Smartphone, "Loudness over there", v))
+            })
+            .child(tool("stop", IconName::Unplug, "Disconnect", cx).on_click(move |_, _, cx| {
+                send(cx, Command::Disconnect { peer: stop.clone() });
+            }))
+    }
+
+    /// The virtual cable that other apps take the phone's voice from.
+    fn mic_help(&self, cx: &App) -> Option<AnyElement> {
+        let link = self.hub.read(cx).link();
+        let m = link.map_or(Some(look(cx).mode), Mode::of)?;
+        if !m.has_mic() {
+            return None;
+        }
+        let k = skin(cx);
+        let h = self.hub.read(cx);
+        let to = config(cx).mic_speaker.clone();
+        let cable = to.filter(|t| h.devices.speakers.iter().any(|d| d.id == *t && d.cable));
+        let (i, c, text) = match &cable {
+            Some(n) => (
+                IconName::CircleCheck,
+                k.good,
+                format!(
+                    "The phone's voice goes into {n}. In Discord, Teams or OBS, choose its output as the microphone."
+                ),
+            ),
+            None => (
+                IconName::Info,
+                k.warn,
+                "The phone's voice plays on your speakers. For other apps to use it as a microphone, \
+                 install the free VB-CABLE."
+                    .to_owned(),
+            ),
+        };
+        Some(
+            h_flex()
+                .w_full()
+                .p_3()
+                .gap_3()
+                .rounded(px(16.))
+                .bg(c.opacity(0.12))
+                .child(icon(i).size(rems(1.2)).text_color(c))
+                .child(div().flex_1().min_w_0().text_sm().child(text))
+                .when(cable.is_none(), |d| {
+                    d.child(
+                        Button::new("vb")
+                            .small()
+                            .label("Get VB-CABLE")
+                            .on_click(|_, _, cx| cx.open_url("https://vb-audio.com/Cable/")),
+                    )
+                    .child(
+                        Button::new("again").small().ghost().icon(icon(IconName::RefreshCw)).on_click(
+                            |_, _, cx| {
+                                hub::look_for_devices(cx);
+                                hub::choose(look(cx).mode, cx);
+                            },
+                        ),
+                    )
+                })
+                .into_any_element(),
+        )
+    }
+
+    fn numbers(&self, l: &LinkView, cx: &App) -> impl IntoElement + use<> {
+        let k = skin(cx);
+        let lane = l.take.as_ref().filter(|t| t.report.playing).or(l.give.as_ref()).or(l.take.as_ref());
+        let r = lane.map(|l| l.report).unwrap_or_default();
+        let rate = lane.map_or(0., |l| l.kbps);
+        let cell = |name: &'static str, v: String, tip: &'static str| {
+            v_flex()
+                .id(name)
+                .flex_1()
+                .min_w(rems(5.))
+                .child(div().text_xs().text_color(k.muted).child(name))
+                .child(div().font_weight(FontWeight::SEMIBOLD).child(v))
+                .tip(tip)
+        };
+        let power = level(cx) == Level::Power;
+        let codec = lane.map(|l| match l.lane.tuning.codec {
+            Codec::Opus => format!("Opus {}", l.now.map_or(l.lane.tuning.kbps, |n| n.0)),
+            Codec::Pcm16 => "PCM 16".into(),
+            Codec::Pcm24 => "PCM 24".into(),
+        });
+        h_flex()
+            .w_full()
+            .p_4()
+            .gap_4()
+            .flex_wrap()
+            .rounded(px(20.))
+            .bg(k.surface)
+            .child(cell("Held back", format!("{} ms", ms(r.held_ms)), "The buffer that hides the network"))
+            .child(cell("Jitter", format!("{} ms", ms(r.jitter_ms)), "How uneven packets arrive"))
+            .child(cell("Lost", format!("{:.1} %", r.loss), "Before repair, in the last second"))
+            .child(cell("Dropouts", r.glitches.to_string(), "Holes in the sound since connecting"))
+            .child(cell("Traffic", format!("{rate:.0} kbit/s"), "With headers and encryption"))
+            .when(power, |d| {
+                d.child(cell("Round trip", format!("{} ms", ms(l.rtt_ms)), "There and back again"))
+                    .child(cell("Codec", codec.unwrap_or_default(), "What it is now, which may adapt"))
+                    .child(cell("Address", l.addr.clone(), "Where the other device is"))
+            })
+            .when(l.past.len() > 2, |d| {
+                d.child(div().w_full().h(rems(2.6)).child(spark(l.past.clone(), k.accent)))
+            })
+    }
+
+    fn home(&self, cx: &mut Context<Self>) -> Div {
+        let link = self.hub.read(cx).link().cloned();
+        let calling = self.hub.read(cx).snap.calling.is_some();
+        let k = skin(cx);
+        v_flex()
+            .gap_3()
+            .child(v_flex().p_5().rounded(px(26.)).bg(k.surface.opacity(0.6)).child(self.stage.clone()).when(
+                calling,
+                |d| {
+                    d.child(
+                        h_flex().justify_center().pt_2().child(
+                            Button::new("cancel")
+                                .small()
+                                .label("Cancel")
+                                .on_click(|_, _, cx| send(cx, Command::Stop)),
+                        ),
+                    )
+                },
+            ))
+            .child(self.modes(cx))
+            .children(self.mic_help(cx))
+            .child(self.presets(self.for_voice(cx), cx))
+            .when_some(link, |d, l| {
+                d.child(self.controls(&l, cx))
+                    .when(level(cx) >= Level::More, |d| d.child(self.numbers(&l, cx)))
+            })
+    }
+
+    // ---- Sound
+
+    fn sound(&self, cx: &mut Context<Self>) -> Div {
+        let c = config(cx).clone();
+        let k = skin(cx);
+        let lv = level(cx);
+        let knobs = self.knobs.read(cx);
+        let d = self.hub.read(cx).devices.clone();
+        let eq = |name: &'static str, g: [f32; 10]| {
+            let on = c.sound.eq_on && c.sound.eq == g;
+            let on = on || (name == "Flat" && !c.sound.eq_on);
+            div()
+                .id(name)
+                .px_3()
+                .py_1()
+                .rounded_full()
+                .text_sm()
+                .cursor_pointer()
+                .bg(if on { k.accent } else { k.raised })
+                .text_color(if on { k.on_accent } else { k.text })
+                .child(name)
+                .on_click(move |_, _, cx| {
+                    edit(cx, |c| {
+                        c.sound.eq = g;
+                        c.sound.eq_on = g.iter().any(|g| *g != 0.);
+                    })
+                })
+        };
+        v_flex()
+            .gap_3()
+            .child(
+                card("Equaliser", IconName::SlidersVertical, cx)
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .flex_wrap()
+                            .child(eq("Flat", [0.; 10]))
+                            .child(eq("Bass", [6., 5.5, 4., 2., 0., 0., 0., 0., 0., 0.]))
+                            .child(eq("Clear", [-1., -1., 0., 0., 0., 1., 2.5, 3.5, 4., 4.]))
+                            .child(eq("Voices", [-6., -4., -2., 1., 3., 4., 4., 2., 0., -2.]))
+                            .child(eq("Late night", [-5., -4., -2., 0., 1.5, 2., 2., 1., 0., -1.]))
+                            .child(eq("Small speaker", [-9., -5., 3., 4., 1., 0., 1., 2., 3., 2.])),
+                    )
+                    .when(lv >= Level::More, |d| {
+                        d.child(h_flex().w_full().h(rems(9.5)).gap_1().children((0..10).map(|i| {
+                            const ID: [&str; 10] =
+                                ["eq0", "eq1", "eq2", "eq3", "eq4", "eq5", "eq6", "eq7", "eq8", "eq9"];
+                            let hz = BANDS[i];
+                            v_flex()
+                                .flex_1()
+                                .h_full()
+                                .items_center()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(k.muted)
+                                        .child(format!("{:+.0}", c.sound.eq[i])),
+                                )
+                                .child(div().flex_1().child(knobs.slider(ID[i]).vertical()))
+                                .child(div().text_xs().text_color(k.muted).child(if hz >= 1000. {
+                                    format!("{:.0}k", hz / 1000.)
+                                } else {
+                                    format!("{hz:.0}")
+                                }))
+                        })))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(k.muted)
+                                .child("For sound that is played on this computer. The phone has its own."),
+                        )
+                    }),
+            )
+            .child(
+                card("Where it plays", IconName::Speaker, cx)
+                    .child(device_row(
+                        "Speaker",
+                        "For the phone's sound",
+                        "speaker",
+                        &d.speakers,
+                        &c.speaker,
+                        cx,
+                        |c, v| c.speaker = v,
+                    ))
+                    .child(device_row(
+                        "Phone's microphone",
+                        "A virtual cable makes it a microphone for other apps",
+                        "mic-speaker",
+                        &d.speakers,
+                        &c.mic_speaker,
+                        cx,
+                        |c, v| c.mic_speaker = v,
+                    ))
+                    .when(lv >= Level::More, |s| {
+                        s.child(device_row(
+                            "Sound to send",
+                            "What plays on this speaker goes to the phone",
+                            "capture",
+                            &d.speakers,
+                            &c.capture,
+                            cx,
+                            |c, v| c.capture = v,
+                        ))
+                        .child(device_row(
+                            "Microphone here",
+                            "For sending this room to the phone",
+                            "microphone",
+                            &d.microphones,
+                            &c.microphone,
+                            cx,
+                            |c, v| c.microphone = v,
+                        ))
+                    })
+                    .child(row(
+                        "Quiet here while sending",
+                        if cfg!(windows) {
+                            "Mutes this computer's speaker, the phone still plays"
+                        } else {
+                            "Windows only"
+                        },
+                        switch("mute", c.mute_here, |v, _, cx| edit(cx, |c| c.mute_here = v)),
+                        cx,
+                    ))
+                    .child(row(
+                        "Test sound",
+                        "Two notes left, two right",
+                        h_flex()
+                            .gap_2()
+                            .child(
+                                Button::new("chime")
+                                    .small()
+                                    .label("Here")
+                                    .on_click(|_, _, cx| send(cx, Command::Chime { peer: None })),
+                            )
+                            .children(self.hub.read(cx).link().map(|l| {
+                                let p = l.peer.clone();
+                                Button::new("chime-there").small().label("On the phone").on_click(
+                                    move |_, _, cx| send(cx, Command::Chime { peer: Some(p.clone()) }),
+                                )
+                            })),
+                        cx,
+                    ))
+                    .when(lv >= Level::More, |d| {
+                        d.child(row("Balance", "", div().w(rems(12.)).child(knobs.slider("balance")), cx))
+                            .child(row(
+                                "One channel",
+                                "The same on both sides",
+                                switch("mono", c.sound.mono, |v, _, cx| edit(cx, |c| c.sound.mono = v)),
+                                cx,
+                            ))
+                    }),
+            )
+            .when(lv == Level::Power, |s| {
+                s.child(
+                    card("This computer's microphone", IconName::Mic, cx)
+                        .child(row(
+                            "Take out noise",
+                            "Fans, keys and traffic. Adds 10 ms",
+                            switch("denoise", c.mic.denoise, |v, _, cx| edit(cx, |c| c.mic.denoise = v)),
+                            cx,
+                        ))
+                        .child(row(
+                            "Louder",
+                            format!("{:+.0} dB", c.mic.gain_db),
+                            div().w(rems(12.)).child(knobs.slider("mic_gain")),
+                            cx,
+                        ))
+                        .child(row(
+                            "Silence between words",
+                            format!("Below {:.0} dB", c.mic.gate_db),
+                            h_flex().gap_3().child(div().w(rems(9.)).child(knobs.slider("gate"))).child(
+                                switch("gate", c.mic.gate_on, |v, _, cx| edit(cx, |c| c.mic.gate_on = v)),
+                            ),
+                            cx,
+                        )),
+                )
+            })
+    }
+
+    // ---- Quality
+
+    fn quality(&self, cx: &mut Context<Self>) -> Div {
+        let k = skin(cx);
+        let voice = self.knobs.read(cx).voice;
+        let knobs = self.knobs.read(cx);
+        let c = config(cx).clone();
+        let id = tuned(&c, voice).clone();
+        let t = c.tuning(&id);
+        let lv = level(cx);
+        let own = id.starts_with(CUSTOM);
+        let slide = |id: &'static str| div().w(rems(15.)).child(knobs.slider(id));
+        let set = move |f: fn(&mut Tuning, bool)| {
+            move |v: bool, _: &mut Window, cx: &mut App| edit(cx, |c| retune(c, voice, |t| f(t, v)))
+        };
+        let this = cx.entity();
+        let which = segmented(
+            "which",
+            [(false, "Music and all".into()), (true, "Microphones".into())],
+            voice,
+            cx,
+            move |v, w, cx| {
+                this.update(cx, |s, cx| {
+                    s.knobs.update(cx, |k, _| k.voice = v);
+                    s.name_preset(w, cx);
+                    cx.notify();
+                })
+            },
+        );
+        let bits = t.network_kbps();
+        let bar = |name: &'static str, v: f32, color: Hsla| {
+            v_flex().flex_1().min_w_0().gap_1().child(div().text_xs().text_color(k.muted).child(name)).child(
+                div()
+                    .h(px(8.))
+                    .w_full()
+                    .rounded_full()
+                    .bg(k.raised)
+                    .child(div().h_full().w(relative(v.clamp(0.03, 1.))).rounded_full().bg(color)),
+            )
+        };
+        // What this choice is about, in three bars.
+        let quick = 1. - ((t.buffer_ms as f32 + t.frame_us() as f32 / 1000.) / 200.).sqrt();
+        let nice = match t.codec {
+            Codec::Opus => (t.kbps as f32 / 400.).powf(0.6).min(0.92),
+            Codec::Pcm16 => 0.96,
+            Codec::Pcm24 => 1.,
+        };
+        let steady = (t.buffer_ms as f32 / 150.).sqrt().min(1.) * 0.6
+            + (t.on_time as f32 - 950.) / 50. * 0.2
+            + t.copies as f32 * 0.1
+            + if t.resend { 0.1 } else { 0. };
+        v_flex()
+            .gap_3()
+            .child(h_flex().justify_between().child(which).child(div().text_xs().text_color(k.muted).child(
+                if own { "Your own preset" } else { "Change anything and it becomes your own preset" },
+            )))
+            .child(self.presets(voice, cx))
+            .child(
+                card("What to expect", IconName::Gauge, cx).child(
+                    h_flex()
+                        .gap_6()
+                        .child(bar("Quick", quick, k.accent))
+                        .child(bar("Good sound", nice, k.incoming))
+                        .child(bar("Steady", steady, k.good))
+                        .child(v_flex().child(div().text_xs().text_color(k.muted).child("Traffic")).child(
+                            div().text_sm().font_weight(FontWeight::SEMIBOLD).child(if bits >= 1000 {
+                                format!("{:.1} Mbit/s", bits as f32 / 1000.)
+                            } else {
+                                format!("{bits} kbit/s")
+                            }),
+                        )),
+                ),
+            )
+            .when(lv == Level::Basic, |d| {
+                d.child(
+                    h_flex()
+                        .p_4()
+                        .gap_3()
+                        .rounded(px(20.))
+                        .bg(k.surface)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_sm()
+                                .text_color(k.muted)
+                                .child("A preset is all you need. To turn every knob yourself, show more."),
+                        )
+                        .child(
+                            Button::new("more")
+                                .small()
+                                .label("Show more")
+                                .on_click(|_, _, cx| edit(cx, |c| c.level = Level::More)),
+                        ),
+                )
+            })
+            .when(lv >= Level::More, |d| {
+                d.child(
+                    card("Sound", IconName::Music, cx)
+                        .child(row(
+                            "Kind",
+                            "Opus is small and hard to tell from the original. PCM is the original",
+                            segmented(
+                                "codec",
+                                [
+                                    (Codec::Opus, "Opus".into()),
+                                    (Codec::Pcm16, "PCM 16".into()),
+                                    (Codec::Pcm24, "PCM 24".into()),
+                                ],
+                                t.codec,
+                                cx,
+                                move |v, _, cx| edit(cx, |c| retune(c, voice, |t| t.codec = v)),
+                            ),
+                            cx,
+                        ))
+                        .when(t.codec == Codec::Opus, |d| {
+                            d.child(row("Bitrate", format!("{} kbit/s", t.kbps), slide("kbps"), cx))
+                        })
+                        .child(row("Stereo", "", switch("stereo", t.stereo, set(|t, v| t.stereo = v)), cx)),
+                )
+                .child(
+                    card("Delay", IconName::Timer, cx)
+                        .child(row(
+                            "Follow the network",
+                            "Holds back just enough, all the time",
+                            switch("auto", t.auto_buffer, set(|t, v| t.auto_buffer = v)),
+                            cx,
+                        ))
+                        .child(row(
+                            if t.auto_buffer { "At least" } else { "Always" },
+                            format!("{} ms", t.buffer_ms),
+                            slide("buffer"),
+                            cx,
+                        ))
+                        .when(t.auto_buffer, |d| {
+                            d.child(row("At most", format!("{} ms", t.max_ms), slide("max"), cx))
+                        })
+                        .when(lv == Level::Power, |d| {
+                            d.child(row(
+                                "Packet",
+                                "Short ones are quicker, long ones save power",
+                                segmented(
+                                    "frame",
+                                    [
+                                        (120, "2.5 ms".into()),
+                                        (240, "5 ms".into()),
+                                        (480, "10 ms".into()),
+                                        (960, "20 ms".into()),
+                                    ],
+                                    t.frame,
+                                    cx,
+                                    move |v, _, cx| edit(cx, |c| retune(c, voice, |t| t.frame = v)),
+                                ),
+                                cx,
+                            ))
+                            .child(row(
+                                "In time",
+                                format!("{:.1} % of all packets", t.on_time as f32 / 10.),
+                                slide("on_time"),
+                                cx,
+                            ))
+                            .child(row(
+                                "Catch up quickly",
+                                "Cuts tiny pieces after a hiccup. Off: only plays a little faster",
+                                switch("quick", t.quick, set(|t, v| t.quick = v)),
+                                cx,
+                            ))
+                        }),
+                )
+            })
+            .when(lv == Level::Power, |d| {
+                d.child(
+                    card("Bad networks", IconName::ShieldCheck, cx)
+                        .child(row(
+                            "Copies in every packet",
+                            "Repairs losses at once, for more traffic. Opus only",
+                            segmented(
+                                "copies",
+                                [(0, "None".into()), (1, "One".into()), (2, "Two".into())],
+                                t.copies,
+                                cx,
+                                move |v, _, cx| edit(cx, |c| retune(c, voice, |t| t.copies = v)),
+                            ),
+                            cx,
+                        ))
+                        .child(row(
+                            "Ask again",
+                            "Costs nothing until something is lost",
+                            switch("resend", t.resend, set(|t, v| t.resend = v)),
+                            cx,
+                        ))
+                        .child(row(
+                            "Give way",
+                            "Less quality and more copies while the network struggles",
+                            switch("adapt", t.adapt, set(|t, v| t.adapt = v)),
+                            cx,
+                        )),
+                )
+                .child(
+                    card("Devices", IconName::Cpu, cx)
+                        .child(row(
+                            "Fast path",
+                            "The system's quickest way to the speaker",
+                            switch("fast", t.fast_path, set(|t, v| t.fast_path = v)),
+                            cx,
+                        ))
+                        .child(row(
+                            "Keep the phone's Wi-Fi awake",
+                            if t.wake_ms == 0 { "Never".into() } else { format!("Every {} ms", t.wake_ms) },
+                            slide("wake"),
+                            cx,
+                        ))
+                        .child(row("Opus effort", t.effort.to_string(), slide("effort"), cx)),
+                )
+            })
+            .when(own && lv >= Level::More, |d| {
+                let gone = id.clone();
+                d.child(card("This preset", IconName::UserPen, cx).child(
+                    h_flex().gap_2().child(Input::new(&self.preset_name)).child(
+                        Button::new("delete").icon(icon(IconName::Trash)).label("Remove").on_click(
+                            move |_, _, cx| {
+                                let gone = gone.clone();
+                                edit(cx, |c| {
+                                    c.own.retain(|o| o.id != gone);
+                                    if c.music == gone {
+                                        c.music = "auto".into();
+                                    }
+                                    if c.voice == gone {
+                                        c.voice = "voice".into();
+                                    }
+                                })
+                            },
+                        ),
+                    ),
+                ))
+            })
+    }
+
+    fn name_preset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let voice = self.knobs.read(cx).voice;
+        let c = config(cx);
+        let id = tuned(c, voice);
+        let name = c.own.iter().find(|o| o.id == *id).map(|o| o.name.clone()).unwrap_or_default();
+        self.preset_name.update(cx, |i, cx| i.set_value(name, window, cx));
+    }
+
+    // ---- Test
+
+    fn test(&self, cx: &mut Context<Self>) -> Div {
+        let k = skin(cx);
+        let h = self.hub.read(cx);
+        let link = h.link().cloned();
+        let t = h.snap.test.clone();
+        let running = t.as_ref().filter(|t| t.done.is_none());
+        let done = t.as_ref().and_then(|t| t.done.clone());
+        let now = tuned(config(cx), self.for_voice(cx)).clone();
+        let seconds = self.seconds;
+        let this = cx.entity();
+        v_flex()
+            .gap_3()
+            .child(
+                card("Test the connection", IconName::Activity, cx)
+                    .child(div().text_sm().text_color(k.muted).child(
+                        "Sends packets like those of real sound both ways, then plays what arrived back against \
+                         every preset. You see which one holds, and how quick it is.",
+                    ))
+                    .map(|d| match (link, running) {
+                        (None, _) => d.child(
+                            h_flex()
+                                .gap_2()
+                                .text_sm()
+                                .text_color(k.warn)
+                                .child(icon(IconName::Unplug))
+                                .child("Connect to a device first"),
+                        ),
+                        (_, Some(t)) => d.child(
+                            v_flex()
+                                .gap_2()
+                                .child(div().text_sm().child(format!("Testing the way to {}…", t.name)))
+                                .child(Progress::new("test").value(t.progress * 100.)),
+                        ),
+                        (Some(l), None) => d.child(
+                            h_flex()
+                                .gap_3()
+                                .child(
+                                    Button::new("test")
+                                        .primary()
+                                        .icon(icon(IconName::Play))
+                                        .label(if done.is_some() { "Test again" } else { "Start" })
+                                        .on_click(move |_, _, cx| {
+                                            send(cx, Command::Test { peer: l.peer.clone(), seconds })
+                                        }),
+                                )
+                                .child(segmented(
+                                    "seconds",
+                                    [(5, "Quick, 5 s".into()), (10, "10 s".into()), (45, "Thorough, 45 s".into())],
+                                    seconds,
+                                    cx,
+                                    move |v, _, cx| {
+                                        this.update(cx, |s, cx| {
+                                            s.seconds = v;
+                                            cx.notify();
+                                        })
+                                    },
+                                )),
+                        ),
+                    }),
+            )
+            .when_some(done, |d, r| d.child(reveal("result", self.result(&r, &now, cx), cx)))
+    }
+
+    fn result(&self, r: &TestResult, now: &str, cx: &App) -> Div {
+        let k = skin(cx);
+        let color = |score: u32| match score {
+            90.. => k.good,
+            60..90 => k.warn,
+            _ => k.bad,
+        };
+        let word = |score: u32| match score {
+            97.. => "Perfect",
+            90..97 => "Good",
+            60..90 => "Some dropouts",
+            _ => "Not here",
+        };
+        let voice = self.for_voice(cx);
+        let mine = r.presets.iter().find(|v| v.preset == now).cloned().unwrap_or_default();
+        let best = r.best.clone().unwrap_or_default();
+        let best_name =
+            r.presets.iter().find(|v| v.preset == best).map(|v| v.name.clone()).unwrap_or_default();
+        let way = |name: &'static str, m: &zrstream_core::linktest::Measured, c: Hsla| {
+            v_flex()
+                .flex_1()
+                .gap_1()
+                .child(h_flex().justify_between().child(div().text_sm().child(name)).child(
+                    div().text_xs().text_color(k.muted).child(format!(
+                        "{:.1} % lost · 95 of 100 within {} ms · worst {} ms",
+                        m.loss,
+                        ms(m.most),
+                        ms(m.worst)
+                    )),
+                ))
+                .child(div().h(rems(4.5)).w_full().rounded(px(12.)).bg(k.well).p_2().child(trace(
+                    m.line.clone(),
+                    c,
+                    k.bad,
+                )))
+        };
+        v_flex()
+            .gap_3()
+            .child(
+                h_flex()
+                    .gap_3()
+                    .items_stretch()
+                    .child(
+                        v_flex()
+                            .w(rems(13.))
+                            .p_4()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(20.))
+                            .bg(color(mine.score).opacity(0.14))
+                            .child(ring(mine.score as f32 / 100., color(mine.score), k.raised, mine.score))
+                            .child(div().font_weight(FontWeight::BOLD).child(word(mine.score)))
+                            .child(div().text_xs().text_color(k.muted).child(format!(
+                                "{} · about {} ms",
+                                mine.name,
+                                ms(mine.delay_ms)
+                            )))
+                            .when(best != now && !best.is_empty(), |d| {
+                                let id = best.clone();
+                                d.child(
+                                    div().pt_2().child(
+                                        Button::new("take")
+                                            .primary()
+                                            .small()
+                                            .label(format!("Use {best_name}"))
+                                            .on_click(move |_, _, cx| {
+                                                let id = id.clone();
+                                                edit(cx, |c| if voice { c.voice = id } else { c.music = id })
+                                            }),
+                                    ),
+                                )
+                            }),
+                    )
+                    .child(
+                        card("Every preset on this connection", IconName::ListChecks, cx).flex_1().children(
+                            r.presets.iter().map(|v| {
+                                h_flex()
+                                    .gap_3()
+                                    .text_sm()
+                                    .child(
+                                        icon(preset_icon(&v.preset))
+                                            .size(rems(1.))
+                                            .text_color(if v.preset == now { k.accent } else { k.muted }),
+                                    )
+                                    .child(div().w(rems(7.5)).truncate().child(v.name.clone()))
+                                    .child(
+                                        div().flex_1().h(px(8.)).rounded_full().bg(k.raised).child(
+                                            div()
+                                                .h_full()
+                                                .w(relative((v.score as f32 / 100.).max(0.02)))
+                                                .rounded_full()
+                                                .bg(color(v.score)),
+                                        ),
+                                    )
+                                    .child(
+                                        div()
+                                            .w(rems(4.))
+                                            .text_right()
+                                            .text_color(k.muted)
+                                            .child(format!("{} ms", ms(v.delay_ms))),
+                                    )
+                                    .when(level(cx) == Level::Power, |d| {
+                                        d.child(
+                                            div()
+                                                .w(rems(6.))
+                                                .text_right()
+                                                .text_xs()
+                                                .text_color(k.muted)
+                                                .child(format!("{:.1} holes/min", v.dropouts)),
+                                        )
+                                    })
+                            }),
+                        ),
+                    ),
+            )
+            .child(
+                card(
+                    format!("How packets arrived · {} ms round trip", ms(r.rtt_ms)),
+                    IconName::ChartNoAxesColumn,
+                    cx,
+                )
+                .child(
+                    h_flex().gap_4().child(way("To here", &r.down, k.incoming)).child(way(
+                        "From here",
+                        &r.up,
+                        k.accent,
+                    )),
+                ),
+            )
+    }
+
+    // ---- Settings
+
+    fn settings(&self, cx: &mut Context<Self>) -> Div {
+        let c = config(cx).clone();
+        let l = look(cx).clone();
+        let k = skin(cx);
+        let lv = level(cx);
+        let swatches = |id: &'static str,
+                        all: Vec<(&'static str, Hsla)>,
+                        now: String,
+                        set: fn(&mut hub::Look, String)| {
+            h_flex().gap_2().children(all.into_iter().enumerate().map(move |(i, (name, color))| {
+                let on = now == name;
+                div()
+                    .id((id, i))
+                    .p(px(3.))
+                    .rounded_full()
+                    .border_2()
+                    .border_color(if on { k.accent } else { k.accent.opacity(0.) })
+                    .cursor_pointer()
+                    .child(
+                        div()
+                            .size(rems(1.5))
+                            .rounded_full()
+                            .bg(color)
+                            .border_1()
+                            .border_color(k.muted.opacity(0.35)),
+                    )
+                    .tip(name)
+                    .on_click(move |_, _, cx| edit_look(cx, |l| set(l, name.into())))
+            }))
+        };
+        let tone = |a: &(&'static str, u32, u32)| (a.0, rgb(if k.dark { a.1 } else { a.2 }).into());
+        v_flex()
+            .gap_3()
+            .child(
+                card("Look", IconName::Palette, cx)
+                    .child(row(
+                        "Light or dark",
+                        "",
+                        segmented(
+                            "mood",
+                            [
+                                (Mood::System, "System".into()),
+                                (Mood::Light, "Light".into()),
+                                (Mood::Dark, "Dark".into()),
+                            ],
+                            l.mood,
+                            cx,
+                            |v, _, cx| edit_look(cx, |l| l.mood = v),
+                        ),
+                        cx,
+                    ))
+                    .child(row(
+                        "Colour",
+                        "",
+                        swatches("accent", ACCENTS.iter().map(tone).collect(), l.accent.clone(), |l, v| {
+                            l.accent = v
+                        }),
+                        cx,
+                    ))
+                    .child(row(
+                        "Sound as",
+                        "In the picture on Home",
+                        segmented(
+                            "visual",
+                            VISUALS.map(|v| {
+                                let name = match v {
+                                    Visual::Waves => "Waves",
+                                    Visual::Bars => "Bars",
+                                    Visual::Dots => "Dots",
+                                    Visual::Calm => "Still",
+                                };
+                                (v, name.into())
+                            }),
+                            l.visual,
+                            cx,
+                            |v, _, cx| edit_look(cx, |l| l.visual = v),
+                        ),
+                        cx,
+                    ))
+                    .when(lv >= Level::More, |d| {
+                        d.child(row(
+                            "Background",
+                            "",
+                            swatches("base", BASES.iter().map(tone).collect(), l.base.clone(), |l, v| {
+                                l.base = v
+                            }),
+                            cx,
+                        ))
+                        .child(row(
+                            "Window",
+                            "",
+                            segmented(
+                                "window",
+                                [(false, "Solid".into()), (true, "Frosted".into())],
+                                l.frosted,
+                                cx,
+                                |v, _, cx| edit_look(cx, |l| l.frosted = v),
+                            ),
+                            cx,
+                        ))
+                        .child(row(
+                            "Size",
+                            format!("{:.0} %", l.scale * 100.),
+                            div().w(rems(12.)).child(Slider::new(&self.scale)),
+                            cx,
+                        ))
+                        .child(row(
+                            "Motion",
+                            "Off saves a little power",
+                            switch("motion", l.animations, |v, _, cx| edit_look(cx, |l| l.animations = v)),
+                            cx,
+                        ))
+                    }),
+            )
+            .child(
+                card("This computer", IconName::Monitor, cx)
+                    .child(row(
+                        "Name",
+                        "What other devices see",
+                        div().w(rems(14.)).child(Input::new(&self.name)),
+                        cx,
+                    ))
+                    .child(row(
+                        "Let others find it",
+                        "Off: only by address or code",
+                        switch("visible", c.visible, |v, _, cx| edit(cx, |c| c.visible = v)),
+                        cx,
+                    ))
+                    .child(row(
+                        "Reconnect",
+                        "When the connection breaks",
+                        switch("reconnect", c.reconnect, |v, _, cx| edit(cx, |c| c.reconnect = v)),
+                        cx,
+                    ))
+                    .when(crate::tray::THERE, |d| {
+                        d.child(row(
+                            "Go on in the background",
+                            "Closing the window leaves an icon beside the clock",
+                            switch("tray", l.tray, |v, _, cx| edit_look(cx, |l| l.tray = v)),
+                            cx,
+                        ))
+                    }),
+            )
+            .when(!c.friends.is_empty(), |d| {
+                d.child(card("Known devices", IconName::ShieldCheck, cx).children(c.friends.iter().map(
+                    |f| {
+                        let (listen, forget) = (f.id.clone(), f.id.clone());
+                        let may = f.may_listen;
+                        h_flex()
+                            .gap_3()
+                            .child(icon(kind_icon(f.kind)).text_color(k.muted))
+                            .child(div().flex_1().min_w_0().text_sm().child(f.name.clone()))
+                            .when(lv >= Level::More, |d| {
+                                d.child(div().text_xs().text_color(k.muted).child("May use the microphone"))
+                                    .child(
+                                        Switch::new(SharedString::from(format!("may-{}", f.id)))
+                                            .checked(may)
+                                            .on_click(move |v, _, cx| {
+                                                edit(cx, |c| {
+                                                    if let Some(f) = c.friend_mut(&listen) {
+                                                        f.may_listen = *v;
+                                                    }
+                                                })
+                                            }),
+                                    )
+                            })
+                            .child(
+                                Button::new(SharedString::from(format!("forget-{}", f.id)))
+                                    .small()
+                                    .ghost()
+                                    .label("Forget")
+                                    .on_click(move |_, _, cx| {
+                                        send(cx, Command::Forget { id: forget.clone() })
+                                    }),
+                            )
+                    },
+                )))
+            })
+            .child(
+                card("About", IconName::Info, cx)
+                    .child(row(
+                        "zrStream",
+                        format!(
+                            "Version {}. Free, no account, no ads, nothing leaves your network",
+                            env!("CARGO_PKG_VERSION")
+                        ),
+                        Button::new("page")
+                            .small()
+                            .label("Project page")
+                            .on_click(|_, _, cx| cx.open_url(env!("CARGO_PKG_REPOSITORY"))),
+                        cx,
+                    ))
+                    .child(row(
+                        "Video",
+                        "Not there yet, it is on the roadmap",
+                        Switch::new("video").checked(false).disabled(true),
+                        cx,
+                    )),
+            )
+    }
+
+    // ---- Questions
+
+    fn question(&self, a: &Ask, cx: &App) -> AnyElement {
+        let k = skin(cx);
+        let id = a.id;
+        let answer = move |yes: bool, always: bool| {
+            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                send(cx, Command::Answer { ask: id, yes, always });
+            }
+        };
+        let card = v_flex()
+            .w(rems(25.))
+            .p_6()
+            .gap_3()
+            .items_center()
+            .rounded(px(28.))
+            .bg(k.surface)
+            .shadow_lg()
+            .child(div().p_3().rounded_full().bg(k.accent.opacity(0.18)).text_color(k.accent).child(
+                icon(if a.source.is_some() { IconName::Mic } else { kind_icon(a.kind) }).size(rems(1.6)),
+            ))
+            .map(|d| match &a.code {
+                Some(code) => d
+                    .child(div().text_lg().font_weight(FontWeight::BOLD).child(format!("Let {} in?", a.name)))
+                    .child(
+                        div()
+                            .text_size(rems(2.2))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(k.accent)
+                            .child(code.clone()),
+                    )
+                    .child(div().text_sm().text_center().text_color(k.muted).child(
+                        "Say yes only if it shows the same code. You are asked once for each device.",
+                    )),
+                None => d
+                    .child(
+                        div()
+                            .text_lg()
+                            .text_center()
+                            .font_weight(FontWeight::BOLD)
+                            .child(format!("Let {} listen?", a.name)),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(k.muted)
+                            .child("It wants to hear this computer's microphone."),
+                    ),
+            })
+            .child(
+                h_flex()
+                    .pt_2()
+                    .gap_2()
+                    .child(Button::new("no").label("No").on_click(answer(false, false)))
+                    .when(a.source.is_some(), |d| {
+                        d.child(Button::new("always").label("Always").on_click(answer(true, true)))
+                    })
+                    .child(Button::new("yes").primary().label("Yes").on_click(answer(true, false))),
+            );
+        div()
+            .id("question")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(black().opacity(0.5))
+            .child(reveal(SharedString::from(format!("ask-{id}")), div().child(card), cx))
+            .into_any_element()
+    }
+}
+
+/// The mark of the app: two waves, one each way.
+pub fn logo(size: f32, cx: &App) -> impl IntoElement + use<> {
+    let k = skin(cx);
+    canvas(
+        |_, _, _| (),
+        move |b, _, window, _| {
+            let w = f32::from(b.size.width);
+            for (y, c) in [(0.36, k.accent), (0.68, k.incoming)] {
+                let line_width = w * 0.13;
+                let mut p =
+                    PathBuilder::stroke(px(line_width)).with_style(PathStyle::Stroke(StrokeOptions {
+                        line_width,
+                        line_cap: LineCap::Round,
+                        ..Default::default()
+                    }));
+                for i in 0..=20 {
+                    let t = i as f32 / 20.;
+                    let up = -(t * std::f32::consts::TAU).sin() * w * 0.13;
+                    let at = point(b.left() + px(w * (0.08 + 0.84 * t)), b.top() + px(w * y + up));
+                    if i == 0 { p.move_to(at) } else { p.line_to(at) }
+                }
+                if let Ok(path) = p.build() {
+                    window.paint_path(path, c);
+                }
+            }
+        },
+    )
+    .size(rems(size))
+    .flex_none()
+}
+
+/// The code to scan. Always dark on white, or cameras do not see it.
+fn qr_code(q: &qrcode::QrCode) -> impl IntoElement + use<> {
+    let n = q.width();
+    let dark: Vec<bool> = q.to_colors().iter().map(|c| *c == qrcode::Color::Dark).collect();
+    div().p_2().rounded(px(12.)).bg(white()).child(
+        canvas(
+            |_, _, _| (),
+            move |b, _, window, _| {
+                let side = (f32::from(b.size.width) / n as f32).max(1.);
+                for (i, _) in dark.iter().enumerate().filter(|d| *d.1) {
+                    let (x, y) = ((i % n) as f32 * side, (i / n) as f32 * side);
+                    let at = Bounds::new(
+                        point(b.left() + px(x), b.top() + px(y)),
+                        size(px(side + 0.3), px(side + 0.3)),
+                    );
+                    window.paint_quad(fill(at, black()));
+                }
+            },
+        )
+        .size(rems(10.)),
+    )
+}
+
+fn line(b: Bounds<Pixels>, v: &[f32], top: f32, width: f32) -> Option<Path> {
+    let mut p = PathBuilder::stroke(px(width));
+    for (i, y) in v.iter().enumerate() {
+        let x = i as f32 / (v.len() - 1).max(1) as f32;
+        let at = point(b.left() + b.size.width * x, b.bottom() - b.size.height * (y / top).clamp(0.02, 1.));
+        if i == 0 { p.move_to(at) } else { p.line_to(at) }
+    }
+    p.build().ok()
+}
+
+/// The delay of the last minute.
+fn spark(v: Vec<f32>, color: Hsla) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |b, _, window, _| {
+            let top = v.iter().copied().fold(20f32, f32::max) * 1.25;
+            if let Some(p) = line(b, &v, top, 2.) {
+                window.paint_path(p, color);
+            }
+        },
+    )
+    .size_full()
+}
+
+/// How late packets were over time. Lost ones are marks at the bottom.
+fn trace(v: Vec<f32>, color: Hsla, bad: Hsla) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |b, _, window, _| {
+            let top = v.iter().copied().fold(8f32, f32::max) * 1.1;
+            let w = f32::from(b.size.width) / v.len().max(1) as f32;
+            for (i, y) in v.iter().enumerate() {
+                let x = b.left() + px(i as f32 * w);
+                let (tall, c) = if *y < 0. {
+                    (b.size.height, bad.opacity(0.7))
+                } else {
+                    (b.size.height * (y / top).clamp(0.03, 1.), color)
+                };
+                let at = Bounds::new(point(x, b.bottom() - tall), size(px((w * 0.7).max(1.)), tall));
+                window.paint_quad(fill(at, c).corner_radii(px(1.5)));
+            }
+        },
+    )
+    .size_full()
+}
+
+/// A score as a ring that fills up.
+fn ring(share: f32, color: Hsla, rest: Hsla, score: u32) -> impl IntoElement {
+    div()
+        .relative()
+        .size(rems(6.5))
+        .child(
+            canvas(
+                |_, _, _| (),
+                move |b, _, window, _| {
+                    let r = f32::from(b.size.width) / 2. - 7.;
+                    for (share, c) in [(1., rest), (share.clamp(0.01, 1.), color)] {
+                        let mut p =
+                            PathBuilder::stroke(px(10.)).with_style(PathStyle::Stroke(StrokeOptions {
+                                line_width: 10.,
+                                line_cap: LineCap::Round,
+                                ..Default::default()
+                            }));
+                        const N: usize = 72;
+                        for i in 0..=N {
+                            let a = i as f32 / N as f32 * share * std::f32::consts::TAU;
+                            let c = b.center();
+                            let at = point(c.x + px(a.sin() * r), c.y - px(a.cos() * r));
+                            if i == 0 { p.move_to(at) } else { p.line_to(at) }
+                        }
+                        if let Ok(p) = p.build() {
+                            window.paint_path(p, c);
+                        }
+                    }
+                },
+            )
+            .size_full(),
+        )
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(rems(1.8))
+                .font_weight(FontWeight::BOLD)
+                .child(score.to_string()),
+        )
+}
+
+/// Choose a speaker or microphone from a menu.
+fn device_row(
+    name: &'static str,
+    help: &'static str,
+    id: &'static str,
+    all: &[Device],
+    now: &Option<String>,
+    cx: &App,
+    set: fn(&mut zrstream_core::store::Config, Option<String>),
+) -> Div {
+    use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+    let all = all.to_vec();
+    let own = all.iter().find(|d| d.default).map(|d| d.name.clone());
+    let label = now.clone().unwrap_or_else(|| own.map_or("The system's".into(), |n| format!("{n} (system)")));
+    let now = now.clone();
+    let button = Button::new(id).small().label(label).dropdown_menu(move |mut m, _, _| {
+        let item = |label: String, v: Option<String>, on: bool| {
+            PopupMenuItem::new(label).checked(on).on_click(move |_, _, cx| {
+                let v = v.clone();
+                edit(cx, |c| set(c, v))
+            })
+        };
+        m = m.item(item("What the system uses".into(), None, now.is_none()));
+        for d in &all {
+            let label = if d.cable { format!("{} · virtual cable", d.name) } else { d.name.clone() };
+            m = m.item(item(label, Some(d.id.clone()), now.as_ref() == Some(&d.id)));
+        }
+        m
+    });
+    row(name, help, div().max_w(rems(18.)).child(button), cx)
+}
+
+impl Render for Shell {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let k = skin(cx);
+        window.set_rem_size(px(16. * look(cx).scale));
+        let ask = self.hub.read(cx).snap.asks.first().cloned();
+        let page = match self.page {
+            Page::Home => self.home(cx),
+            Page::Sound => self.sound(cx),
+            Page::Quality => self.quality(cx),
+            Page::Test => self.test(cx),
+            Page::Settings => self.settings(cx),
+        };
+        let key = SharedString::from(format!("{:?}", self.page));
+        v_flex()
+            .relative()
+            .size_full()
+            .bg(k.backdrop())
+            .text_color(k.text)
+            .font_family(UI_FONT)
+            .child(self.title_bar(cx))
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .items_stretch()
+                    .gap_3()
+                    .px_3()
+                    .pb_3()
+                    .child(self.rail(cx))
+                    .when(self.page == Page::Home, |d| d.child(self.devices(cx)))
+                    .child(
+                        div().id(key.clone()).flex_1().min_w_0().h_full().overflow_y_scroll().child(reveal(
+                            key,
+                            div().w_full().max_w(rems(66.)).mx_auto().child(page),
+                            cx,
+                        )),
+                    ),
+            )
+            .children(ask.map(|a| self.question(&a, cx)))
+    }
+}

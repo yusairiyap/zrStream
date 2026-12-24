@@ -920,7 +920,8 @@ impl Engine {
         let c = self.config();
         self.set_sound(&link, &c);
         let _ = link.say(&Ctl::VolumeIs { v: self.volume_of(&link.peer.id, &c) });
-        if let Some(way) = way {
+        // Who only calls back says nothing: the other side knows what should flow.
+        if let Some(way) = way.filter(|w| *w != Way::default()) {
             self.go(&link, way);
         }
         self.run("link", move |e| {

@@ -1,0 +1,95 @@
+//! The whole window, driven without ever being shown.
+
+use crate::hub::{self, Mode, config, hub, look};
+use crate::shell::{Page, Shell};
+use gpui_kit::base::Root;
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext, px, size};
+use std::sync::Arc;
+use zrstream_core::demo::Demo;
+use zrstream_core::engine::Engine;
+use zrstream_core::model::{Kind, Level};
+
+/// A window on its own data folder, on a computer that does not really make sound.
+pub fn open(name: &str, cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<Shell>) {
+    let dir = std::env::temp_dir().join(format!("zrstream-window-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let host = Demo { name: "Desk".into(), kind: Kind::Pc, os: "Test".into() };
+    let engine = Engine::start_at(&dir, Arc::new(host), 0).unwrap();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        hub::init(engine, cx);
+        hub::edit_look(cx, |l| l.animations = false);
+    });
+    let mut shell = None;
+    let w = cx.open_window(size(px(1240.), px(840.)), |window, cx| {
+        let s = cx.new(|cx| Shell::new(window, cx));
+        shell = Some(s.clone());
+        Root::new(s, window, cx)
+    });
+    cx.run_until_parked();
+    (w.into(), shell.unwrap())
+}
+
+fn click(w: AnyWindowHandle, id: &'static str, cx: &mut TestAppContext) {
+    cx.update_window(w, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(id, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn every_page_shows_at_every_level(cx: &mut TestAppContext) {
+    let (w, shell) = open("pages", cx);
+    for level in [Level::Basic, Level::More, Level::Power] {
+        cx.update(|cx| hub::edit(cx, |c| c.level = level));
+        for (name, page) in [
+            ("Sound", Page::Sound),
+            ("Quality", Page::Quality),
+            ("Test", Page::Test),
+            ("Settings", Page::Settings),
+            ("Home", Page::Home),
+        ] {
+            click(w, name, cx);
+            cx.read(|cx| assert_eq!(shell.read(cx).page, page));
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn what_to_do_and_the_preset_are_remembered(cx: &mut TestAppContext) {
+    let (w, _) = open("modes", cx);
+    click(w, "Headset", cx);
+    click(w, "Home", cx);
+    cx.update_window(w, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(gpui_kit::SharedString::from("preset-game"), cx);
+    })
+    .unwrap();
+    cx.read(|cx| {
+        assert_eq!(look(cx).mode, Mode::Headset);
+        assert_eq!(config(cx).music, "game");
+        // As it will be read at the next start.
+        assert_eq!(hub::Look::of(&hub(cx).read(cx).engine.config()).mode, Mode::Headset);
+    });
+    // The video tile is a promise, not a button.
+    let video = cx.update_window(w, |_, window, _| window.try_find("video").is_some());
+    assert!(!video.unwrap());
+}
+
+#[gpui_kit::test]
+fn turning_a_knob_makes_a_preset_of_ones_own(cx: &mut TestAppContext) {
+    let (w, _) = open("knobs", cx);
+    cx.update(|cx| {
+        hub::edit(cx, |c| c.level = Level::Power);
+        hub::edit(cx, |c| crate::knobs::retune(c, false, |t| t.kbps = 96));
+    });
+    click(w, "Quality", cx);
+    cx.read(|cx| {
+        let c = config(cx);
+        assert_eq!(c.own.len(), 1);
+        assert_eq!((c.music.as_str(), c.own[0].tuning.kbps), (c.own[0].id.as_str(), 96));
+    });
+}

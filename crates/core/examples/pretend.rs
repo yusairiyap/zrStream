@@ -1,0 +1,47 @@
+//! A device that is not there, to try the app with:
+//! `cargo run -p zrstream-core --features demo --example pretend -- "Pixel 10" phone 192.168.1.20 play`
+//!
+//! The last two are who to call and what for: `play`, `mic`, `hear`, `headset` or `none`.
+
+use std::sync::Arc;
+use std::time::Duration;
+use zrstream_core::demo::Demo;
+use zrstream_core::engine::{Command, Engine};
+use zrstream_core::model::{Kind, Source, Way};
+
+fn main() -> anyhow::Result<()> {
+    let a: Vec<String> = std::env::args().skip(1).collect();
+    let get = |i: usize, d: &str| a.get(i).cloned().unwrap_or(d.into());
+    let kind = match get(1, "phone").as_str() {
+        "pc" => Kind::Pc,
+        "tablet" => Kind::Tablet,
+        _ => Kind::Phone,
+    };
+    let name = get(0, "Pretend phone");
+    let dir = std::env::temp_dir().join(format!("zrstream-pretend-{}", name.replace(' ', "-")));
+    let os = if kind == Kind::Pc { "Windows" } else { "Android 16" };
+    let e = Engine::start(&dir, Arc::new(Demo { name, kind, os: os.into() }))?;
+    // Nobody is there to be asked.
+    let (system, mic) = (Some(Source::System), Some(Source::Mic));
+    let way = match get(3, "none").as_str() {
+        "play" => Way { give: None, take: system },
+        "mic" => Way { give: mic, take: None },
+        "hear" => Way { give: system, take: None },
+        "headset" => Way { give: mic, take: system },
+        _ => Way::default(),
+    };
+    if let Some(at) = a.get(2).filter(|a| *a != "-") {
+        e.send(Command::Open { at: at.clone(), way });
+    }
+    loop {
+        std::thread::sleep(Duration::from_millis(300));
+        let s = e.snapshot();
+        for q in s.asks {
+            e.send(Command::Answer { ask: q.id, yes: true, always: true });
+        }
+        for n in s.notices {
+            println!("{}", n.text);
+            e.send(Command::Seen { notice: n.id });
+        }
+    }
+}

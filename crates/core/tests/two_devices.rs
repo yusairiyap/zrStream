@@ -178,7 +178,7 @@ fn sound_goes_from_pc_to_phone_and_back() {
     phone.e.send(Command::Disconnect { peer: pc.e.id.clone() });
     wait("the end", &pc, |s| s.links.is_empty().then_some(()));
     phone.e.send(Command::Open { at: port(&pc), way: LISTEN });
-    wait("the second time", &phone, |s| link(s));
+    wait("the second time", &phone, link);
     assert!(pc.e.snapshot().asks.is_empty());
 }
 
@@ -188,7 +188,7 @@ fn a_scanned_code_needs_no_question_and_the_test_has_a_verdict() {
     let me = pc.e.snapshot().me;
     let at = me.link.replace("?h=", "?h=127.0.0.1,");
     phone.e.send(Command::Open { at, way: LISTEN });
-    wait("a connection", &phone, |s| link(s));
+    wait("a connection", &phone, link);
     phone.e.send(Command::Test { peer: pc.e.id.clone(), seconds: 3 });
     let t = wait("the verdict", &phone, |s| s.test.as_ref()?.done.clone());
     assert!(t.down.loss < 5. && t.up.loss < 5., "{t:?}");
@@ -216,7 +216,7 @@ fn a_broken_connection_comes_back() {
     let mut pc = device("pc", Kind::Pc, 41_808);
     let at = pc.e.snapshot().me.link.replace("?h=", "?h=127.0.0.1,");
     phone.e.send(Command::Open { at, way: LISTEN });
-    let l = wait("a connection", &phone, |s| link(s));
+    let l = wait("a connection", &phone, link);
     // The same computer, started again: same key, same port.
     let port = pc.e.snapshot().me.port;
     pc.e.edit(|c| c.port = port);

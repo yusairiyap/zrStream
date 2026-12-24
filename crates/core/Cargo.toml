@@ -5,6 +5,14 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+# A device without real sound, for pictures and for trying things.
+demo = []
+
+[[example]]
+name = "pretend"
+required-features = ["demo"]
+
 [dependencies]
 anyhow = "1"
 if-addrs = "0.16"

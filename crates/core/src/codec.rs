@@ -200,9 +200,9 @@ mod tests {
                 let e: f32 = (tail..heard.len()).map(|i| (heard[i] - tone((i - l) as i64)).powi(2)).sum();
                 (e * 1000.) as i64
             });
-            for i in tail..heard.len() {
+            for (i, h) in heard.iter().enumerate().skip(tail) {
                 power += tone(i as i64).powi(2);
-                error += (heard[i] - tone((i - late.unwrap()) as i64)).powi(2);
+                error += (h - tone((i - late.unwrap()) as i64)).powi(2);
             }
             assert!(error / power < 0.02, "{t:?}: {}", error / power);
         }

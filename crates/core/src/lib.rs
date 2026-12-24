@@ -2,6 +2,8 @@ pub mod aim;
 pub mod clock;
 pub mod codec;
 pub mod crypt;
+#[cfg(feature = "demo")]
+pub mod demo;
 pub mod dsp;
 pub mod engine;
 pub mod find;
