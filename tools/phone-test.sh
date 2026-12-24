@@ -9,6 +9,10 @@ mkdir -p "$OUT"
 adb install -r "$APK" && adb install -r "$TONE" || exit 1
 for p in RECORD_AUDIO POST_NOTIFICATIONS; do adb shell pm grant com.zr.zrstream android.permission.$p; done
 
+# A slow emulator says that its own home screen does not respond, on top of our app. Ours is
+# looked for in the log at the end.
+adb shell settings put global hide_error_dialogs 1
+
 mkfifo "$OUT/typed"
 "$PRETEND" "Studio PC" pc - none < "$OUT/typed" > "$OUT/pc.log" 2>&1 &
 pc=$!
@@ -26,16 +30,29 @@ fail() {
 since=1
 from_here() { since=$(($(wc -l < "$OUT/pc.log") + 1)); }
 until_says() { for _ in $(seq "$2"); do tail -n +"$since" "$OUT/pc.log" | grep -qE "$1" && return; sleep 1; done; fail "never said: $1"; }
+# Where a text in the last look at the screen is: left, top, right, bottom.
+where() {
+    # text="Yes" ... bounds="[x1,y1][x2,y2]"
+    adb exec-out cat /sdcard/ui.xml 2> /dev/null | tr '>' '\n' | sed -nE 's/.*text="('"$1"')".*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\2 \3 \4 \5/p' | head -1
+}
+press() { adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2)); }
 # Taps the first button with one of these words, if it shows up in time.
 tap() {
-    local at= said=
+    local at= said= other=
     for _ in $(seq "$2"); do
         # Without a new one, the old one would be read again.
         adb shell rm -f /sdcard/ui.xml
         said=$(adb shell uiautomator dump /sdcard/ui.xml 2>&1)
-        # text="Yes" ... bounds="[x1,y1][x2,y2]"
-        at=$(adb exec-out cat /sdcard/ui.xml 2> /dev/null | tr '>' '\n' | sed -nE 's/.*text="('"$1"')".*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\2 \3 \4 \5/p' | head -1)
+        at=$(where "$1")
         [ -n "$at" ] && break
+        # One that was there before they were hidden.
+        other=$(where "[^\"]*isn't responding")
+        if [ -n "$other" ]; then
+            adb exec-out cat /sdcard/ui.xml | grep "zrStream isn" > /dev/null && fail "the app does not respond"
+            echo "another app does not respond, going on"
+            other=$(where Wait)
+            [ -n "$other" ] && press $other
+        fi
         sleep 1
     done
     if [ -z "$at" ]; then
@@ -44,8 +61,7 @@ tap() {
         return 1
     fi
     picture "${3:-tap}"
-    read -r a b c d <<< "$at"
-    adb shell input tap $(((a + c) / 2)) $(((b + d) / 2))
+    press $at
 }
 
 until_says "^link" 20
@@ -104,5 +120,5 @@ until_says "^loud" 20
 sleep 3
 tail -n +"$since" "$OUT/pc.log" | tac | sed "/^hears/q" | grep -q "^trouble" && fail "it still complains"
 echo "ok: it says when an app keeps its sound to itself"
-adb logcat -d | grep -E "FATAL EXCEPTION|JNI DETECTED" && fail "it crashed"
+adb logcat -d | grep -E "FATAL EXCEPTION|JNI DETECTED|ANR in com.zr.zrstream" && fail "it crashed"
 exit 0
