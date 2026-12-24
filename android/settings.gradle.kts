@@ -15,4 +15,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "zrStream"
-include(":app")
+include(":app", ":tone")

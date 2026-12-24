@@ -1,0 +1,13 @@
+#Thu Dec 24 19:17:05 UTC 2026
+base.0=/home/user/zrStream/android/tone/build/intermediates/dex/debug/mergeExtDexDebug/classes.dex
+base.1=/home/user/zrStream/android/tone/build/intermediates/dex/debug/mergeProjectDexDebug/0/classes.dex
+base.2=/home/user/zrStream/android/tone/build/intermediates/dex/debug/mergeProjectDexDebug/11/classes.dex
+base.3=/home/user/zrStream/android/tone/build/intermediates/global_synthetics_dex/debug/generateDebugGlobalSynthetics/classes.dex
+path.0=classes.dex
+path.1=0/classes.dex
+path.2=11/classes.dex
+path.3=classes.dex
+renamed.0=classes.dex
+renamed.1=classes2.dex
+renamed.2=classes3.dex
+renamed.3=classes4.dex

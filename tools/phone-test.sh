@@ -1,12 +1,12 @@
 #!/bin/bash
 # The real app on an Android emulator, connected to a pretend computer on this machine: scans a
-# code, plays its sound, and then lends it the microphone. CI runs this on every pull request.
-# Usage: tools/phone-test.sh app.apk path/to/pretend
+# code, plays its sound, lends it the microphone, and sends what another app plays. CI runs this
+# on every pull request. Usage: tools/phone-test.sh app.apk path/to/pretend tone.apk
 set -uo pipefail
-APK=$1 PRETEND=$2
+APK=$1 PRETEND=$2 TONE=$3
 OUT=${OUT:-phone-test}
 mkdir -p "$OUT"
-adb install -r "$APK" || exit 1
+adb install -r "$APK" && adb install -r "$TONE" || exit 1
 for p in RECORD_AUDIO POST_NOTIFICATIONS; do adb shell pm grant com.zr.zrstream android.permission.$p; done
 
 mkfifo "$OUT/typed"
@@ -22,7 +22,25 @@ fail() {
     adb logcat -d | grep -iE "zrstream|AndroidRuntime|AAudio" | tail -150
     exit 1
 }
-until_says() { for _ in $(seq "$2"); do grep -q "$1" "$OUT/pc.log" && return; sleep 1; done; fail "never said: $1"; }
+# Waits for a line, only among those after the last `from_here`.
+since=1
+from_here() { since=$(($(wc -l < "$OUT/pc.log") + 1)); }
+until_says() { for _ in $(seq "$2"); do tail -n +"$since" "$OUT/pc.log" | grep -qE "$1" && return; sleep 1; done; fail "never said: $1"; }
+# Taps the first button with one of these words, if it shows up in time.
+tap() {
+    local at=
+    for _ in $(seq "$2"); do
+        adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
+        # text="Yes" ... bounds="[x1,y1][x2,y2]"
+        at=$(adb exec-out cat /sdcard/ui.xml | tr '>' '\n' | sed -nE 's/.*text="('"$1"')".*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\2 \3 \4 \5/p' | head -1)
+        [ -n "$at" ] && break
+        sleep 1
+    done
+    [ -n "$at" ] || return 1
+    picture "${3:-tap}"
+    read -r a b c d <<< "$at"
+    adb shell input tap $(((a + c) / 2)) $(((b + d) / 2))
+}
 
 until_says "^link" 20
 # Inside the emulator this machine is 10.0.2.2.
@@ -34,18 +52,7 @@ sleep 3
 picture playing
 
 echo mic >&3
-yes=
-for _ in $(seq 30); do
-    adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
-    # text="Yes" ... bounds="[x1,y1][x2,y2]"
-    yes=$(adb exec-out cat /sdcard/ui.xml | tr '>' '\n' | sed -n 's/.*text="Yes".*bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]".*/\1 \2 \3 \4/p' | head -1)
-    [ -n "$yes" ] && break
-    sleep 1
-done
-[ -n "$yes" ] || fail "no question about the microphone"
-picture question
-read -r a b c d <<< "$yes"
-adb shell input tap $(((a + c) / 2)) $(((b + d) / 2))
+tap Yes 30 question || fail "no question about the microphone"
 until_says "^hears .*: playing" 40
 echo "ok: the computer hears the phone's microphone"
 
@@ -54,5 +61,28 @@ sleep 5
 adb shell dumpsys activity services com.zr.zrstream | grep -q "isForeground=true" || fail "it does not go on in the background"
 tail -2 "$OUT/pc.log" | grep -q playing || fail "sound stopped in the background"
 echo "ok: it goes on in the background"
+
+# What another app plays, which goes through Android's own question first.
+from_here
+echo system >&3
+adb shell am start -W -n com.zr.zrstream/.MainActivity > /dev/null
+tap Yes 30 question-2 || fail "no question about what the phone plays"
+tap "Start now|Start|Start recording|Share screen" 20 android-asks || echo "Android did not ask"
+sleep 2
+from_here
+adb shell am start -W -n com.zr.tone/.Tone > /dev/null
+until_says "^loud" 20
+echo "ok: the computer hears what another app plays"
+from_here
+adb shell am start -W -n com.zr.tone/.Tone --ez private true > /dev/null
+until_says "^trouble: The app that plays keeps" 25
+adb shell am start -W -n com.zr.zrstream/.MainActivity > /dev/null
+sleep 2
+picture private
+from_here
+adb shell am start -W -n com.zr.tone/.Tone > /dev/null
+until_says "^loud" 20
+tail -3 "$OUT/pc.log" | grep -q "^trouble" && fail "it still complains"
+echo "ok: it says when an app keeps its sound to itself"
 adb logcat -d | grep -E "FATAL EXCEPTION|JNI DETECTED" && fail "it crashed"
 exit 0

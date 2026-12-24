@@ -89,7 +89,7 @@ pub enum Ctl {
         rev: u32,
         flow: Flow,
     },
-    /// A lane cannot start, and why.
+    /// A lane cannot start or stays silent, and why. Empty when that is over.
     Trouble {
         source: Source,
         why: String,

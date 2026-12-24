@@ -19,6 +19,7 @@ import android.view.KeyEvent
 import java.net.Inet4Address
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.math.abs
 
 /** What the core needs from Android. */
 class Phone(private val app: Context) : Core.Host {
@@ -31,6 +32,10 @@ class Phone(private val app: Context) : Core.Host {
     }
     private val awake = app.getSystemService(PowerManager::class.java)
         .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "zrStream:sound").apply { setReferenceCounted(false) }
+
+    init {
+        Capture.audio = audio
+    }
 
     override fun mayRecord() = app.allowed(Manifest.permission.RECORD_AUDIO)
 
@@ -109,41 +114,93 @@ object Capture {
 
     @Volatile private var thread: Thread? = null
 
-    fun allow(p: MediaProjection) {
+    /** The core wants to hear it, whether or not that is possible now. */
+    @Volatile private var wanted = false
+
+    @Synchronized fun allow(p: MediaProjection) {
         p.registerCallback(
             object : MediaProjection.Callback() {
-                override fun onStop() {
-                    stop()
-                    projection = null
-                }
+                override fun onStop() = ended(p)
             },
             null,
         )
         projection = p
+        // Android had stopped it, and here it is again.
+        if (wanted) begin(p)
     }
 
     /** Android shows a sign for as long as this is kept, so let go when nobody listens. */
-    fun release() {
-        projection?.stop()
+    @Synchronized fun release() {
+        val p = projection
         projection = null
+        p?.stop()
     }
 
-    @SuppressLint("MissingPermission") // Checked in mayCapture.
-    fun start() {
-        val p = projection ?: return
-        stop()
+    /** Not by us: newer Androids stop it when the screen locks, and the person can at any time. */
+    @Synchronized private fun ended(p: MediaProjection) {
+        if (projection !== p) return
+        projection = null
+        thread = null
+        if (wanted) Core.unheard("Android stopped sharing the sound, which it may do when the screen locks. Choose it again on this phone".mine)
+    }
+
+    @Synchronized fun start() {
+        wanted = true
+        projection?.let(::begin)
+    }
+
+    @Synchronized fun stop() {
+        wanted = false
+        thread = null
+    }
+
+    private fun begin(p: MediaProjection) {
         val t = Thread({ record(p) }, "zr-capture")
         thread = t
         t.start()
     }
 
-    fun stop() {
-        thread = null
+    @SuppressLint("MissingPermission") // Checked in mayCapture.
+    private fun record(p: MediaProjection) {
+        Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
+        val me = Thread.currentThread()
+        val from = runCatching { recorder(p).apply { startRecording() } }.getOrNull()
+        if (from?.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+            from?.release()
+            if (thread === me) Core.unheard(REFUSED)
+            return
+        }
+        val sound = ByteBuffer.allocateDirect(FRAMES * 8).order(ByteOrder.nativeOrder())
+        val floats = sound.asFloatBuffer()
+        // If it was stopped before, that is over.
+        Core.unheard("")
+        var silent = 0
+        var told = false
+        try {
+            while (thread === me) {
+                sound.clear()
+                val n = from.read(sound, FRAMES * 8)
+                if (n < 0) {
+                    if (thread === me) Core.unheard(REFUSED)
+                    break
+                }
+                Core.heard(sound, n / 8)
+                if ((0 until n / 4).any { abs(floats.get(it)) > 1e-5f }) {
+                    silent = 0
+                    if (told) Core.unheard("")
+                    told = false
+                } else if (++silent % PATIENCE == 0 && !told && playing()) {
+                    Core.unheard("The app that plays keeps its sound to itself. Spotify and most video services do. Try another app")
+                    told = true
+                }
+            }
+        } finally {
+            from.release()
+        }
     }
 
     @SuppressLint("MissingPermission")
-    private fun record(p: MediaProjection) {
-        Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
+    private fun recorder(p: MediaProjection): AudioRecord {
         val what = AudioPlaybackCaptureConfiguration.Builder(p)
             .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
             .addMatchingUsage(AudioAttributes.USAGE_GAME)
@@ -154,27 +211,20 @@ object Capture {
         val format = AudioFormat.Builder().setSampleRate(48_000)
             .setChannelMask(AudioFormat.CHANNEL_IN_STEREO).setEncoding(AudioFormat.ENCODING_PCM_FLOAT).build()
         val least = AudioRecord.getMinBufferSize(48_000, AudioFormat.CHANNEL_IN_STEREO, AudioFormat.ENCODING_PCM_FLOAT)
-        val from = runCatching {
-            AudioRecord.Builder().setAudioPlaybackCaptureConfig(what).setAudioFormat(format)
-                .setBufferSizeInBytes(maxOf(least, FRAMES * 8 * 4)).build()
-        }.getOrNull() ?: return
-        val me = Thread.currentThread()
-        val sound = ByteBuffer.allocateDirect(FRAMES * 8).order(ByteOrder.nativeOrder())
-        try {
-            from.startRecording()
-            while (thread === me) {
-                sound.clear()
-                val n = from.read(sound, FRAMES * 8)
-                if (n < 0) break
-                Core.heard(sound, n / 8)
-            }
-        } catch (_: IllegalStateException) {
-            // Another app took it. The core notices the silence.
-        } finally {
-            from.release()
-        }
+        return AudioRecord.Builder().setAudioPlaybackCaptureConfig(what).setAudioFormat(format)
+            .setBufferSizeInBytes(maxOf(least, FRAMES * 8 * 4)).build()
     }
+
+    /** Whether another app plays. Ours counts too, so then nobody can tell. */
+    private fun playing() = Hub.snap.links.none { it.take != null } && audio?.isMusicActive == true
+
+    var audio: AudioManager? = null
 
     /** Five milliseconds. */
     private const val FRAMES = 240
+
+    /** Four seconds of nothing is no pause in a song. */
+    private const val PATIENCE = 800
+
+    private const val REFUSED = "Android does not let zrStream hear what plays. Disconnect and try once more"
 }

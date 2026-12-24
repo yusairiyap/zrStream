@@ -119,6 +119,12 @@ fn home() -> PathBuf {
 }
 
 fn main() {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().is_some_and(|a| a == "--try-sound") {
+        let (good, said) = sound::try_out();
+        let _ = std::fs::write(args.next().unwrap_or("zrstream-sound.txt".into()), said);
+        std::process::exit(!good as i32);
+    }
     let dir = home();
     if tray::wake(&dir) {
         return;

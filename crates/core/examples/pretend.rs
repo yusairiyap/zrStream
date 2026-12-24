@@ -2,7 +2,8 @@
 //! `cargo run -p zrstream-core --features demo --example pretend -- "Pixel 10" phone 192.168.1.20 play`
 //!
 //! The last two are who to call (or `-`) and what for: `play`, `mic`, `hear`, `headset` or `none`.
-//! It says what it does, for tools/phone-test.sh. `mic` typed into it asks for a microphone.
+//! It says what it does, for tools/phone-test.sh. `mic` or `system` typed into it asks for
+//! a microphone, or for what the other one plays.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -38,8 +39,13 @@ fn main() -> anyhow::Result<()> {
     let typed = e.clone();
     std::thread::spawn(move || {
         for line in std::io::stdin().lines().map_while(Result::ok) {
-            for l in typed.snapshot().links.into_iter().filter(|_| line == "mic") {
-                typed.send(Command::Way { peer: l.peer, way: Way { give: system, take: mic } });
+            let way = match line.as_str() {
+                "mic" => Way { give: system, take: mic },
+                "system" => Way { give: None, take: system },
+                _ => continue,
+            };
+            for l in typed.snapshot().links {
+                typed.send(Command::Way { peer: l.peer, way });
             }
         }
     });
@@ -53,6 +59,12 @@ fn main() -> anyhow::Result<()> {
                 let Some(r) = lane.as_ref().map(|l| l.report) else { continue };
                 let how = if r.playing && r.delay_ms > 0. { "playing" } else { "waiting" };
                 now += &format!("{what} {}: {how}\n", l.name);
+            }
+            if l.take.is_some() && e.meters(&l.peer, &mut [0.; 24])[0] > 0.1 {
+                now += "loud\n";
+            }
+            if let Some(why) = &l.trouble {
+                now += &format!("trouble: {why}\n");
             }
         }
         if now != last {

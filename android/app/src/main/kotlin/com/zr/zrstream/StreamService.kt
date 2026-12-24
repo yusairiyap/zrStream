@@ -100,6 +100,7 @@ class StreamService : Service() {
         }
         val text = when {
             l != null && l.paused -> "Paused"
+            l?.trouble != null -> l.trouble
             l != null -> Mode.of(l)?.title ?: "Connected"
             s.calling != null -> s.calling.step
             else -> "They can connect to this phone".mine

@@ -1126,7 +1126,9 @@ impl Engine {
                         self.run("arrange", move |_| e.arrange(&l));
                     }
                 }
-                Ctl::Trouble { why, .. } => *l.trouble.lock().unwrap() = Some(why),
+                Ctl::Trouble { why, .. } => {
+                    *l.trouble.lock().unwrap() = Some(why).filter(|w| !w.is_empty());
+                }
                 Ctl::Inline => l.inline.store(true, Relaxed),
                 Ctl::Report(r) => {
                     *l.theirs.lock().unwrap() = r;
@@ -1197,22 +1199,53 @@ impl Engine {
         }
         let flow = l.flow.lock().unwrap().1.clone();
         let c = self.config();
+        let was_stuck = l.stuck.load(Relaxed) > 0;
+        let mut stuck = false;
         if let Err(e) = self.arrange_give(l, flow.give.as_ref().filter(|l| !l.paused), &c) {
             let lane = flow.give.as_ref().expect("only then it can fail");
             let why = if e.downcast_ref::<NeedsYes>().is_some() {
                 self.ask_to_listen(l, lane.source);
                 "Waiting for a yes on the other device".to_owned()
             } else {
-                self.notice(format!("{e:#}"), true);
+                stuck = true;
+                if !was_stuck {
+                    self.notice(format!("{e:#}"), true);
+                }
+                *l.trouble.lock().unwrap() = Some(format!("{e:#}"));
                 format!("{e:#}")
             };
             let _ = l.say(&Ctl::Trouble { source: lane.source, why });
         }
         if let Err(e) = self.arrange_take(l, flow.take.as_ref().filter(|l| !l.paused), &c) {
-            self.notice(format!("The speaker does not open: {e:#}"), true);
-            *l.trouble.lock().unwrap() = Some(format!("{e:#}"));
+            stuck = true;
+            let why = format!("{e:#}");
+            if !was_stuck {
+                self.notice(why.clone(), true);
+            }
+            *l.trouble.lock().unwrap() = Some(why.clone());
+            // Or the other side waits, and wonders.
+            let _ =
+                l.say(&Ctl::Trouble { source: flow.take.as_ref().map_or(Source::System, |l| l.source), why });
         }
+        if was_stuck && !stuck {
+            *l.trouble.lock().unwrap() = None;
+            let _ = l.say(&Ctl::Trouble { source: Source::System, why: String::new() });
+        }
+        l.stuck.store(stuck as u32, Relaxed);
         self.settle();
+    }
+
+    /// Something is in the way of hearing what this device plays, or not any more. Both sides show it.
+    pub fn unheard(self: &Arc<Self>, why: String) {
+        // Not on the thread that asks: it may be the one with the sound, or the one that draws.
+        self.run("unheard", move |e| {
+            for l in e.links() {
+                let source = l.flow.lock().unwrap().1.give.as_ref().map(|g| g.source);
+                let Some(source) = source.filter(|s| s.has_system()) else { continue };
+                *l.trouble.lock().unwrap() = Some(why.clone()).filter(|w| !w.is_empty());
+                let _ = l.say(&Ctl::Trouble { source, why: why.clone() });
+            }
+        });
     }
 
     fn ask_to_listen(&self, l: &Link, source: Source) {
@@ -1681,6 +1714,8 @@ impl Engine {
             l.inline.store(true, Relaxed);
             let _ = l.say(&Ctl::Inline);
         }
+        // What did not open may do so later: another app had it, or the system was not ready.
+        let again = l.stuck.load(Relaxed) > 0 && l.stuck.fetch_add(1, Relaxed) >= 3;
         // Unplugged, or another one became the default.
         let lost_speaker = self.speakers.lock().unwrap().get(&l.session).is_some_and(|s| s.stream.lost());
         let source = l.give.lock().unwrap().as_ref().map(|g| g.0);
@@ -1688,7 +1723,7 @@ impl Engine {
             let casters = self.casters.lock().unwrap();
             casters.iter().find(|c| c.source == s).is_none_or(|c| c.lost())
         });
-        if lost_speaker || lost_ear {
+        if lost_speaker || lost_ear || again {
             if lost_ear {
                 let _one = self.arranging.lock().unwrap();
                 self.close_casters(|c| c.lost());

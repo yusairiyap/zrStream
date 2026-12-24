@@ -57,7 +57,23 @@ fn pick(speaker: bool, wanted: Option<&str>) -> Result<(cpal::Device, bool)> {
         }
     }
     let d = if speaker { h.default_output_device() } else { h.default_input_device() };
-    Ok((d.with_context(|| format!("This computer has no {what}"))?, true))
+    let d = d.with_context(|| format!("This computer has no {what}"))?;
+    Ok((itself(&h, speaker, d), true))
+}
+
+/// The device behind Windows' "default one". That one has a way of opening of its own, which fails
+/// from the second time on when the driver has effects in it: "Cannot change thread mode after it
+/// is set". We notice ourselves when another one becomes the default, see `lost`.
+fn itself(h: &cpal::Host, speaker: bool, default: cpal::Device) -> cpal::Device {
+    if !cfg!(windows) {
+        return default;
+    }
+    let Ok(id) = default.id() else { return default };
+    let all = h.devices().into_iter().flatten();
+    let same = |d: &cpal::Device| d.id().is_ok_and(|i| i == id);
+    all.filter(|d| if speaker { d.supports_output() } else { d.supports_input() })
+        .find(same)
+        .unwrap_or(default)
 }
 
 /// What the computer plays, as something to listen to.
@@ -259,4 +275,55 @@ impl Host for Computer {
         #[cfg(not(windows))]
         let _ = on;
     }
+}
+
+/// Plays a tone on the speaker and listens to what the computer plays, again and again, as pausing
+/// and going on does. `zrstream --try-sound file` writes down how it went: for CI, and for anyone
+/// whose computer stays silent.
+pub fn try_out() -> (bool, String) {
+    use std::sync::atomic::AtomicU32;
+    use std::time::Duration;
+    let mut said = format!("{:#?}\n", Computer.devices());
+    let mut good = true;
+    let cable = Computer.devices().microphones.into_iter().find(|d| d.cable).map(|d| d.id);
+    for round in 1..=6 {
+        // The engine opens things on a new thread each time.
+        let cable = cable.clone();
+        let t = std::thread::spawn(move || -> Result<Vec<(String, f32)>> {
+            let mut n = 0u32;
+            let speaker = Computer.speaker(None, true, &mut |rate| {
+                Ok(Box::new(move |out, _| {
+                    for f in out.as_chunks_mut::<2>().0 {
+                        *f = [(n as f32 * 440. * std::f32::consts::TAU / rate as f32).sin() * 0.3; 2];
+                        n = (n + 1) % (rate * 10);
+                    }
+                }))
+            })?;
+            let hear = |ear: Ear, device: Option<&str>| -> Result<f32> {
+                let top = Arc::new(AtomicU32::new(0));
+                let t = top.clone();
+                let open = Computer.listen(ear, device, true, &mut |_| {
+                    let t = t.clone();
+                    Box::new(move |x| {
+                        let v = x.iter().fold(0f32, |a, v| a.max(v.abs()));
+                        t.fetch_max((v * 1000.) as u32, Relaxed);
+                    })
+                })?;
+                std::thread::sleep(Duration::from_millis(900));
+                drop(open);
+                Ok(top.load(Relaxed) as f32 / 1000.)
+            };
+            let mut all = vec![("what the computer plays".to_owned(), hear(Ear::System, None)?)];
+            if let Some(c) = cable {
+                all.push((c.clone(), hear(Ear::Mic, Some(&c))?));
+            }
+            drop(speaker);
+            Ok(all)
+        });
+        let r = t.join().unwrap_or_else(|_| Err(anyhow!("it panicked")));
+        good &= r.as_ref().is_ok_and(|all| all.iter().all(|a| a.1 > 0.05));
+        said += &format!("{round}: {r:?}\n");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    (good, said + if good { "All good\n" } else { "Something is wrong\n" })
 }

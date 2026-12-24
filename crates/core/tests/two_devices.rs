@@ -17,6 +17,8 @@ struct Room {
     keys: Mutex<Vec<MediaKey>>,
     /// The system has not allowed listening yet.
     shy: AtomicBool,
+    /// Neither speaker nor microphone opens.
+    broken: AtomicBool,
 }
 
 struct Thread(Arc<AtomicBool>, Option<std::thread::JoinHandle<()>>);
@@ -51,6 +53,7 @@ impl Host for Fake {
         (self.1.into(), self.0.kind, "Test".into())
     }
     fn speaker(&self, _: Option<&str>, _: bool, make: MakeRender) -> anyhow::Result<Box<dyn Running>> {
+        anyhow::ensure!(!self.0.broken.load(Relaxed), "The speaker does not open");
         let (mut render, room) = (make(48_000)?, self.0.clone());
         let mut b = [0f32; 480];
         Ok(every(5, move || {
@@ -63,6 +66,7 @@ impl Host for Fake {
         if self.0.shy.load(Relaxed) {
             return Err(NeedsYes.into());
         }
+        anyhow::ensure!(!self.0.broken.load(Relaxed), "The microphone does not open");
         // A device with a rate of its own.
         let mut to = make(44_100);
         let mut n = 0;
@@ -279,5 +283,27 @@ fn both_calling_at_once_is_one_connection() {
         for d in [&pc, &phone] {
             wait("the end", d, |s| (s.links.is_empty() && s.calling.is_none()).then_some(()));
         }
+    }
+}
+
+#[test]
+fn what_does_not_open_is_said_and_tried_again() {
+    let (pc, phone) = (device("pc", Kind::Pc, 41_811), device("phone", Kind::Phone, 41_811));
+    let at = pc.e.snapshot().me.link.replace("?h=", "?h=127.0.0.1,");
+    phone.e.send(Command::Open { at, way: LISTEN });
+    wait("sound", &phone, |s| link(s).filter(hears));
+    for (broken, why) in [(&pc, "The microphone does not open"), (&phone, "The speaker does not open")] {
+        let peer = pc.e.id.clone();
+        phone.e.send(Command::Pause { peer: peer.clone(), on: true });
+        wait("silence", &phone, |s| link(s).filter(|l| l.paused && !hears(l)));
+        broken.room.broken.store(true, Relaxed);
+        phone.e.send(Command::Pause { peer, on: false });
+        // Both sides know, and nobody has to do anything once it works.
+        for d in [&pc, &phone] {
+            wait("the reason", d, |s| link(s)?.trouble.filter(|t| t.contains(why)));
+        }
+        broken.room.broken.store(false, Relaxed);
+        wait("sound again", &phone, |s| link(s).filter(|l| hears(l) && l.trouble.is_none()));
+        wait("no complaint", &pc, |s| link(s).filter(|l| l.trouble.is_none()));
     }
 }

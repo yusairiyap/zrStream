@@ -30,5 +30,8 @@ object Core {
     external fun devices(): String
     external fun meters(peer: String, bands: FloatArray)
     external fun echo(cancel: Boolean)
+
+    /** Why nothing is [heard], or nothing if all is well. */
+    external fun unheard(why: String)
     external fun heard(sound: ByteBuffer, frames: Int)
 }

@@ -239,6 +239,15 @@ pub extern "system" fn Java_com_zr_zrstream_Core_echo(_: JNIEnv, _: JClass, canc
     ECHO.store(cancel != 0, Relaxed);
 }
 
+/// Why what the phone plays cannot be heard. Empty when it can.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_zr_zrstream_Core_unheard(mut env: JNIEnv, _: JClass, why: JString) {
+    let why = text(&mut env, &why);
+    if let Some(e) = ENGINE.get() {
+        e.unheard(why);
+    }
+}
+
 /// Sound the phone plays: a direct buffer with this many stereo frames of floats.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_zr_zrstream_Core_heard(

@@ -1,0 +1,31 @@
+1<?xml version="1.0" encoding="utf-8"?>
+2<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+3    package="com.zr.tone"
+4    android:versionCode="1"
+5    android:versionName="1" >
+6
+7    <uses-sdk
+7-->INJECTED
+8        android:minSdkVersion="29"
+8-->INJECTED
+9        android:targetSdkVersion="36" />
+9-->INJECTED
+10
+11    <application
+11-->/home/user/zrStream/android/tone/src/main/AndroidManifest.xml:3:5-5:19
+12        android:debuggable="true"
+13        android:extractNativeLibs="false"
+13-->INJECTED
+14        android:label="Tone" >
+14-->/home/user/zrStream/android/tone/src/main/AndroidManifest.xml:3:18-38
+15        <activity
+15-->/home/user/zrStream/android/tone/src/main/AndroidManifest.xml:4:9-98
+16            android:name="com.zr.tone.Tone"
+16-->/home/user/zrStream/android/tone/src/main/AndroidManifest.xml:4:19-39
+17            android:exported="true"
+17-->/home/user/zrStream/android/tone/src/main/AndroidManifest.xml:4:40-63
+18            android:launchMode="singleTask" />
+18-->/home/user/zrStream/android/tone/src/main/AndroidManifest.xml:4:64-95
+19    </application>
+20
+21</manifest>

@@ -31,6 +31,14 @@ The first is the PC app playing a tune that does not exist. The second pretends 
 
 `ZRSTREAM_HOME=folder` gives the PC app its own settings, for a fresh start or a second copy.
 
+## A PC that stays silent
+
+```
+zrstream.exe --try-sound sound.txt
+```
+
+It plays a quiet tone six times, listens to what the PC plays, and writes down what it heard. CI runs it on Windows with a virtual cable.
+
 ## Tests
 
 - `crates/core/src/playout_tests.rs` plays minutes of made-up network, with jitter, loss, hiccups and clocks that drift, and listens for clicks.

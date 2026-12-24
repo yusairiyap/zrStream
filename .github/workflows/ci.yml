@@ -49,6 +49,15 @@ jobs:
           name: zrStream-windows
           path: target/release/zrstream.exe
           if-no-files-found: error
+      # The runner has no sound of its own. This gives it a virtual cable: what is played into one
+      # end comes out of the other. After the upload, so that nothing of it gets near the exe.
+      - uses: LABSN/sound-ci-helpers@v1
+      - name: Play and listen for real, over and over
+        shell: pwsh
+        run: |
+          $p = Start-Process target/release/zrstream.exe -ArgumentList '--try-sound','sound.txt' -PassThru -Wait
+          Get-Content sound.txt
+          exit $p.ExitCode
 
   android:
     runs-on: ubuntu-latest
@@ -83,7 +92,7 @@ jobs:
           if [ -z "$KEYSTORE" ]; then echo "::notice::No keystore in the secrets, signing with a debug key"; exit 0; fi
           echo "$KEYSTORE" | base64 -d > release.jks
           printf 'storeFile=release.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' "$PASSWORD" "$ALIAS" "$KEY_PASSWORD" > key.properties
-      - run: ./gradlew --no-daemon testDebugUnitTest assembleRelease
+      - run: ./gradlew --no-daemon testDebugUnitTest :app:assembleRelease :tone:assembleDebug
         working-directory: android
       - name: Check the signature
         run: |
@@ -93,6 +102,12 @@ jobs:
         with:
           name: zrStream-android
           path: zrStream.apk
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tone
+          path: android/tone/build/outputs/apk/debug/tone-debug.apk
           if-no-files-found: error
 
   # The finished app on an emulator, playing sound from a pretend computer and lending it its
@@ -107,7 +122,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           merge-multiple: true
-          pattern: "{pretend,zrStream-android}"
+          pattern: "{pretend,tone,zrStream-android}"
       - name: Let the emulator use the processor directly
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -121,7 +136,7 @@ jobs:
           target: google_apis
           profile: pixel_7
           emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: tools/phone-test.sh zrStream.apk ./pretend
+          script: tools/phone-test.sh zrStream.apk ./pretend tone-debug.apk
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -169,7 +169,7 @@ private fun Headline(link: LinkView?, mode: Mode?) {
     val calling = Hub.snap.calling
     val r = link?.main?.report
     Box(Modifier.fillMaxWidth().heightIn(min = 52.dp), Alignment.Center) {
-        if (link != null && !link.paused && r != null && r.playing && r.delayMs > 0) {
+        if (link != null && !link.paused && link.trouble == null && r != null && r.playing && r.delayMs > 0) {
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                 Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     val color = if (r.delayMs < 45) signs.good else if (r.delayMs < 120) signs.warn else c.onSurface
