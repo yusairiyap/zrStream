@@ -1,6 +1,18 @@
 [package]
-name="zrstream-android"
-version.workspace=true
-edition.workspace=true
+name = "zrstream-android"
+description = "The core as a library for the Android app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
 [lib]
-crate-type=["cdylib"]
+crate-type = ["cdylib"]
+
+[target.'cfg(target_os = "android")'.dependencies]
+zrstream-core = { path = "../core" }
+anyhow = "1"
+serde_json = "1"
+libc = "0.2"
+jni = "0.21"
+# AAudio, Android's way to its quickest sound path.
+ndk = { version = "0.9", default-features = false, features = ["audio", "api-level-29"] }

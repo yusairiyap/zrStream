@@ -1,0 +1,34 @@
+package com.zr.zrstream
+
+import java.nio.ByteBuffer
+
+/** The Rust core. See crates/android. Everything but [start] is quick. */
+object Core {
+    /** What the core asks of Android. Called from threads of its own. */
+    interface Host {
+        fun mayRecord(): Boolean
+        fun mayCapture(): Boolean
+
+        /** Start or stop handing what the phone plays to [heard]. */
+        fun capture(on: Boolean)
+        fun key(name: String)
+        fun gateways(): String
+        fun devices(): String
+        fun busy(on: Boolean)
+        fun mute(on: Boolean)
+    }
+
+    /** False in tests and previews, where there is no library to load. */
+    val there = runCatching { System.loadLibrary("zrstream_android") }.isSuccess
+
+    external fun start(dir: String, name: String, tablet: Boolean, os: String, host: Host): String
+    external fun send(command: String)
+    external fun snapshot(): String
+    external fun config(): String
+    external fun setConfig(json: String)
+    external fun presets(): String
+    external fun devices(): String
+    external fun meters(peer: String, bands: FloatArray)
+    external fun echo(cancel: Boolean)
+    external fun heard(sound: ByteBuffer, frames: Int)
+}

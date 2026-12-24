@@ -1,0 +1,9 @@
+// Google's mirror of Maven Central first: Central itself often answers 429 (too many requests)
+// to cloud machines. Only used by the scripts here, never by CI.
+def M = "https://maven-central.storage-download.googleapis.com/maven2/"
+beforeSettings { s ->
+    s.pluginManagement.repositories { maven { url = uri(M) }; google(); gradlePluginPortal() }
+    s.dependencyResolutionManagement.repositories { maven { url = uri(M) } }
+}
+// Robolectric fetches Android itself while tests run.
+allprojects { tasks.withType(Test).configureEach { systemProperty("robolectric.dependency.repo.url", M) } }

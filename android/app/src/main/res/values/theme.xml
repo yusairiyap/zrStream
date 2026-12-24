@@ -1,0 +1,9 @@
+<resources>
+    <style name="Theme.ZrStream" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/start</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+    <color name="start">#F6F5F4</color>
+    <color name="icon_back">#17181D</color>
+</resources>

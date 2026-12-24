@@ -1,0 +1,181 @@
+package com.zr.zrstream
+
+import android.content.Context
+import android.content.res.Configuration
+import android.os.Build
+import android.provider.Settings
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.put
+
+/** What the whole app looks at: a fresh picture of the core, and the settings. */
+object Hub {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    var snap by mutableStateOf(Snapshot())
+    var config by mutableStateOf(Config())
+        private set
+    var devices by mutableStateOf(Devices())
+    var presets by mutableStateOf(emptyList<Preset>())
+    var broken by mutableStateOf<String?>(null)
+        private set
+
+    /** The device on the stage, when more than one is connected. */
+    var picked by mutableStateOf<String?>(null)
+    val link by derivedStateOf { snap.links.find { it.peer == picked } ?: snap.links.firstOrNull() }
+    val look by derivedStateOf {
+        config.look["android"]?.let { runCatching { json.decodeFromJsonElement<Look>(it) }.getOrNull() } ?: Look()
+    }
+
+    /** The app is on screen. */
+    var watched = false
+        set(v) {
+            field = v
+            if (Core.there) send("watch") { put("on", v) }
+            hurry()
+        }
+    private val nudge = Channel<Unit>(Channel.CONFLATED)
+    private var started = false
+
+    /** Told about every change, also while the app is not on screen. */
+    var follower: ((Snapshot) -> Unit)? = null
+
+    fun start(app: Context) {
+        if (started || !Core.there) return
+        started = true
+        val name = Settings.Global.getString(app.contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL
+        val size = app.resources.configuration.screenLayout and Configuration.SCREENLAYOUT_SIZE_MASK
+        val tablet = size >= Configuration.SCREENLAYOUT_SIZE_LARGE
+        val why = Core.start(app.filesDir.path, name, tablet, "Android ${Build.VERSION.RELEASE}", Phone(app))
+        broken = why.ifEmpty { null }
+        presets = json.decodeFromString(Core.presets())
+        config = json.decodeFromString(Core.config())
+        Core.echo(look.echo)
+        lookForDevices()
+        scope.launch { follow() }
+    }
+
+    private suspend fun follow() {
+        var seen = ""
+        while (true) {
+            val new = withContext(Dispatchers.Default) {
+                val s = Core.snapshot()
+                if (s == seen) null else json.decodeFromString<Snapshot>(s).also { seen = s }
+            }
+            if (new != null) {
+                val was = snap
+                snap = new
+                // Connecting writes to the settings too.
+                if (was.links.size != new.links.size) reload()
+                follower?.invoke(new)
+            }
+            val calm = new == null && snap.links.isEmpty() && snap.calling == null
+            withTimeoutOrNull(if (watched) (if (calm) 300 else 120) else 1000) { nudge.receive() }
+        }
+    }
+
+    /** Look again now rather than in a moment. */
+    fun hurry() = nudge.trySend(Unit)
+
+    fun reload() {
+        if (Core.there) config = json.decodeFromString(Core.config())
+    }
+
+    fun lookForDevices() = scope.launch {
+        if (Core.there) devices = withContext(Dispatchers.Default) { json.decodeFromString(Core.devices()) }
+    }
+
+    fun send(what: String, more: JsonObjectBuilder.() -> Unit = {}) {
+        if (!Core.there) return
+        Core.send(buildJsonObject { put("do", what); more() }.toString())
+        scope.launch {
+            kotlinx.coroutines.delay(40)
+            hurry()
+        }
+    }
+
+    /** Change settings: saved, and followed by running sound at once. */
+    fun edit(f: Config.() -> Config) {
+        config = config.f()
+        if (Core.there) Core.setConfig(json.encodeToString(Config.serializer(), config))
+    }
+
+    fun editLook(f: Look.() -> Look) {
+        val l = look.f()
+        if (l.echo != look.echo && Core.there) Core.echo(l.echo)
+        edit { copy(look = this.look + ("android" to json.encodeToJsonElement(l))) }
+    }
+
+    // ---- What can be done
+
+    private fun JsonObjectBuilder.way(w: Way) = put("way", json.encodeToJsonElement(w))
+
+    fun connect(id: String, mode: Mode = look.mode) {
+        picked = id
+        send("connect") { put("id", id); way(mode.way) }
+    }
+
+    fun open(at: String, mode: Mode = look.mode) = send("open") { put("at", at.trim()); way(mode.way) }
+
+    fun way(peer: String, mode: Mode) = send("way") { put("peer", peer); way(mode.way) }
+
+    fun pause(peer: String, on: Boolean) = send("pause") { put("peer", peer); put("on", on) }
+
+    fun disconnect(peer: String) = send("disconnect") { put("peer", peer) }
+
+    fun answer(ask: Int, yes: Boolean, always: Boolean = false) =
+        send("answer") { put("ask", ask); put("yes", yes); put("always", always) }
+
+    fun volume(peer: String, v: Float) = send("volume") { put("peer", peer); put("v", v) }
+
+    fun theirVolume(peer: String, v: Float) = send("their_volume") { put("peer", peer); put("v", v) }
+
+    fun key(peer: String, key: String) = send("key") { put("peer", peer); put("key", key) }
+
+    fun test(peer: String, seconds: Int) = send("test") { put("peer", peer); put("seconds", seconds) }
+
+    fun chime(peer: String?) = send("chime") { put("peer", JsonPrimitive(peer)) }
+
+    fun forget(id: String) {
+        send("forget") { put("id", id) }
+        scope.launch {
+            kotlinx.coroutines.delay(200)
+            reload()
+        }
+    }
+
+    // ---- Presets
+
+    fun tuning(id: String): Tuning =
+        config.own.find { it.id == id }?.tuning ?: presets.find { it.id == id }?.tuning ?: presets.firstOrNull()?.tuning ?: Tuning()
+
+    fun nameOf(id: String) = config.own.find { it.id == id }?.name ?: presets.find { it.id == id }?.name ?: "Auto"
+
+    fun choose(id: String, voice: Boolean) = edit { if (voice) copy(voice = id) else copy(music = id) }
+
+    /** Turning a knob of a preset that came with the app makes a copy to change. */
+    fun retune(voice: Boolean, f: Tuning.() -> Tuning) = edit {
+        val id = if (voice) this.voice else music
+        val mine = own.find { it.id == id }
+        if (mine != null) {
+            copy(own = own.map { if (it.id == id) it.copy(tuning = it.tuning.f()) else it })
+        } else {
+            val new = generateSequence(own.size + 1) { it + 1 }.map { "custom-$it" }.first { n -> own.none { it.id == n } }
+            val made = Own(new, "My ${nameOf(id).lowercase()}", tuning(id).f())
+            copy(own = own + made).let { if (voice) it.copy(voice = new) else it.copy(music = new) }
+        }
+    }
+}

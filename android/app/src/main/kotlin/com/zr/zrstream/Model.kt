@@ -1,0 +1,190 @@
+package com.zr.zrstream
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNamingStrategy
+
+// The same shapes as in crates/core: model.rs, store.rs, dsp.rs and engine.rs.
+
+val json = Json {
+    namingStrategy = JsonNamingStrategy.SnakeCase
+    ignoreUnknownKeys = true
+    coerceInputValues = true
+    encodeDefaults = true
+}
+
+@Serializable enum class Codec { @SerialName("opus") OPUS, @SerialName("pcm16") PCM16, @SerialName("pcm24") PCM24 }
+
+@Serializable enum class Source { @SerialName("system") SYSTEM, @SerialName("mic") MIC, @SerialName("both") BOTH }
+
+@Serializable enum class Kind { @SerialName("phone") PHONE, @SerialName("tablet") TABLET, @SerialName("pc") PC }
+
+@Serializable enum class Level { @SerialName("basic") BASIC, @SerialName("more") MORE, @SerialName("power") POWER }
+
+@Serializable
+enum class Road {
+    @SerialName("adb") ADB, @SerialName("usb") USB, @SerialName("cable") CABLE, @SerialName("wifi") WIFI, @SerialName("vpn") VPN
+}
+
+@Serializable
+data class Tuning(
+    val codec: Codec = Codec.OPUS, val kbps: Int = 192, val stereo: Boolean = true, val frame: Int = 240,
+    val autoBuffer: Boolean = true, val bufferMs: Int = 6, val maxMs: Int = 250, val onTime: Int = 995,
+    val copies: Int = 0, val resend: Boolean = true, val adapt: Boolean = true, val quick: Boolean = true,
+    val wakeMs: Int = 20, val fastPath: Boolean = true, val effort: Int = 6,
+) {
+    /** What it takes from the network, in kbit/s. */
+    val traffic: Int
+        get() {
+            val channels = if (stereo) 2 else 1
+            val sound = when (codec) {
+                Codec.OPUS -> kbps * (1 + copies)
+                Codec.PCM16 -> 48 * 16 * channels
+                Codec.PCM24 -> 48 * 24 * channels
+            }
+            return sound + 78 * 8 * (48000 / frame) / 1000
+        }
+}
+
+@Serializable data class Preset(val id: String, val name: String, val line: String, val tuning: Tuning)
+
+@Serializable data class Own(val id: String, val name: String, val tuning: Tuning)
+
+@Serializable data class Way(val give: Source? = null, val take: Source? = null)
+
+@Serializable data class Lane(val source: Source, val preset: String = "", val tuning: Tuning = Tuning(), val paused: Boolean = false)
+
+@Serializable
+data class Friend(
+    val id: String, val name: String = "", val kind: Kind = Kind.PC, val mayListen: Boolean = false,
+    val auto: Boolean = false, val way: Way = Way(), val volume: Float? = null, val addr: String? = null,
+)
+
+@Serializable
+data class SoundConfig(
+    val volume: Float = 1f, val balance: Float = 0f, val mono: Boolean = false,
+    val eqOn: Boolean = false, val eq: List<Float> = List(10) { 0f },
+)
+
+@Serializable
+data class MicConfig(
+    val gainDb: Float = 0f, val denoise: Boolean = true, val gateOn: Boolean = false,
+    val gateDb: Float = -50f, val muted: Boolean = false,
+)
+
+@Serializable
+data class Config(
+    val name: String = "", val level: Level = Level.BASIC, val music: String = "auto", val voice: String = "voice",
+    val own: List<Own> = emptyList(), val sound: SoundConfig = SoundConfig(), val mic: MicConfig = MicConfig(),
+    val speaker: String? = null, val microphone: String? = null, val capture: String? = null,
+    val micSpeaker: String? = null, val muteHere: Boolean = false, val visible: Boolean = true,
+    val reconnect: Boolean = true, val port: Int = 47801, val friends: List<Friend> = emptyList(),
+    val look: Map<String, JsonElement> = emptyMap(),
+)
+
+@Serializable data class Me(val id: String = "", val name: String = "", val kind: Kind = Kind.PHONE, val port: Int = 0, val link: String = "")
+
+@Serializable data class Net(val name: String, val ip: String, val mask: String = "", val road: Road = Road.WIFI)
+
+@Serializable
+data class Found(
+    val id: String, val name: String, val kind: Kind, val os: String = "", val roads: List<List<String>> = emptyList(),
+    val online: Boolean = false, val friend: Boolean = false, val auto: Boolean = false, val linked: Boolean = false,
+) {
+    val road: Road? get() = roads.firstOrNull()?.firstOrNull()?.let { r -> Road.entries.find { it.name.equals(r, true) } }
+}
+
+@Serializable
+data class Report(
+    val playing: Boolean = false, val delayMs: Float = 0f, val heldMs: Float = 0f, val jitterMs: Float = 0f,
+    val loss: Float = 0f, val glitches: Long = 0,
+)
+
+@Serializable data class LaneView(val lane: Lane, val report: Report = Report(), val kbps: Float = 0f, val now: List<Int>? = null)
+
+@Serializable
+data class LinkView(
+    val peer: String, val name: String, val kind: Kind = Kind.PC, val os: String = "", val road: Road = Road.WIFI,
+    val addr: String = "", val inline: Boolean = false, val seconds: Long = 0, val give: LaneView? = null,
+    val take: LaneView? = null, val paused: Boolean = false, val rttMs: Float = 0f, val volume: Float = 1f,
+    val theirVolume: Float? = null, val trouble: String? = null, val past: List<Float> = emptyList(),
+) {
+    /** The direction whose numbers are worth showing: what is heard here, or else over there. */
+    val main: LaneView? get() = take?.takeIf { it.report.playing } ?: give ?: take
+}
+
+@Serializable data class Calling(val id: String? = null, val name: String, val step: String, val code: String? = null)
+
+@Serializable
+data class Ask(val id: Int, val name: String, val kind: Kind, val peer: String, val code: String? = null, val source: Source? = null)
+
+@Serializable data class Notice(val id: Int, val text: String, val bad: Boolean)
+
+@Serializable
+data class Measured(
+    val loss: Float = 0f, val middle: Float = 0f, val most: Float = 0f, val worst: Float = 0f, val line: List<Float> = emptyList(),
+)
+
+@Serializable data class Verdict(val preset: String, val name: String, val score: Int, val delayMs: Float, val dropouts: Float)
+
+@Serializable
+data class TestResult(
+    val rttMs: Float = 0f, val down: Measured = Measured(), val up: Measured = Measured(),
+    val presets: List<Verdict> = emptyList(), val best: String? = null,
+)
+
+@Serializable data class TestView(val peer: String = "", val name: String = "", val progress: Float = 0f, val done: TestResult? = null)
+
+@Serializable
+data class Snapshot(
+    val me: Me = Me(), val nets: List<Net> = emptyList(), val devices: List<Found> = emptyList(),
+    val links: List<LinkView> = emptyList(), val asks: List<Ask> = emptyList(), val notices: List<Notice> = emptyList(),
+    val calling: Calling? = null, val test: TestView? = null,
+)
+
+@Serializable data class Device(val id: String, val name: String, val default: Boolean = false, val cable: Boolean = false)
+
+@Serializable data class Devices(val speakers: List<Device> = emptyList(), val microphones: List<Device> = emptyList())
+
+@Serializable enum class Mood { SYSTEM, LIGHT, DARK, BLACK }
+
+@Serializable enum class Visual { WAVES, BARS, DOTS, CALM }
+
+/** Settings only this app has. The core keeps them along with the others. */
+@Serializable
+data class Look(
+    val mood: Mood = Mood.SYSTEM,
+    /** An accent's name, or "You" for the colours of the wallpaper. */
+    val accent: String = "Ember",
+    val visual: Visual = Visual.WAVES, val motion: Boolean = true, val haptics: Boolean = true,
+    val mode: Mode = Mode.HEAR,
+    /** Stay in the notifications, so others can connect while the app is closed. */
+    val stay: Boolean = false,
+    /** Hold the sound while another app plays or the phone rings. */
+    val giveWay: Boolean = false,
+    val screenOn: Boolean = false,
+    /** Take the phone's own loudspeaker out of its microphone. */
+    val echo: Boolean = false,
+    /** The first steps are done, or skipped. */
+    val welcomed: Boolean = false,
+)
+
+/** What to do, seen from the phone. */
+@Serializable
+enum class Mode(val title: String, val line: String, val way: Way) {
+    HEAR("Hear the PC", "Its sound plays here", Way(take = Source.SYSTEM)),
+    MIC("Be its mic", "Speak here, heard there", Way(give = Source.MIC)),
+    PLAY("Play on the PC", "This phone's sound goes there", Way(give = Source.SYSTEM)),
+    HEADSET("Headset", "Hear the PC and speak to it", Way(give = Source.MIC, take = Source.SYSTEM)),
+    ROOM("Hear its mic", "The room the PC is in", Way(take = Source.MIC)),
+    ;
+
+    /** Which of the two presets counts. */
+    val voice get() = this == MIC || this == ROOM
+
+    companion object {
+        fun of(l: LinkView): Mode? = entries.find { it.way == Way(l.give?.lane?.source, l.take?.lane?.source) }
+    }
+}

@@ -1,0 +1,423 @@
+package com.zr.zrstream.ui
+
+import android.Manifest
+import android.os.Build
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BatterySaver
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.HeadsetMic
+import androidx.compose.material.icons.rounded.Keyboard
+import androidx.compose.material.icons.rounded.LinkOff
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.Router
+import androidx.compose.material.icons.rounded.SettingsVoice
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.SportsEsports
+import androidx.compose.material.icons.rounded.TabletAndroid
+import androidx.compose.material.icons.rounded.Usb
+import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.WifiTethering
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilledIconToggleButton
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.layoutId
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.zr.zrstream.Found
+import com.zr.zrstream.Gate
+import com.zr.zrstream.Hub
+import com.zr.zrstream.Kind
+import com.zr.zrstream.Level
+import com.zr.zrstream.LinkView
+import com.zr.zrstream.Mode
+import com.zr.zrstream.OwnWifi
+import com.zr.zrstream.Source
+import com.zr.zrstream.Way
+import kotlin.math.roundToInt
+
+fun iconOf(k: Kind) = when (k) {
+    Kind.PHONE -> Icons.Rounded.PhoneAndroid
+    Kind.TABLET -> Icons.Rounded.TabletAndroid
+    Kind.PC -> Icons.Rounded.Computer
+}
+
+fun iconOf(m: Mode) = when (m) {
+    Mode.HEAR -> Icons.Rounded.Headphones
+    Mode.MIC -> Icons.Rounded.Mic
+    Mode.PLAY -> Icons.Rounded.CloudUpload
+    Mode.HEADSET -> Icons.Rounded.HeadsetMic
+    Mode.ROOM -> Icons.Rounded.SettingsVoice
+}
+
+fun iconOfPreset(id: String) = when (id) {
+    "auto" -> Icons.Rounded.AutoAwesome
+    "game" -> Icons.Rounded.SportsEsports
+    "movie" -> Icons.Rounded.Movie
+    "hifi" -> Icons.Rounded.MusicNote
+    "voice" -> Icons.Rounded.Mic
+    "solid" -> Icons.Rounded.Shield
+    "saver" -> Icons.Rounded.BatterySaver
+    else -> Icons.Rounded.Bolt
+}
+
+@Composable
+fun Home(gate: Gate) {
+    val link = Hub.link
+    Pane(modifier = Modifier.layoutId(ACROSS)) { Stage(high = if (LocalWide.current) 250.dp else 172.dp) }
+    if (link != null) Controls(link) else Devices(gate)
+    Modes(gate)
+    Presets((link?.let { Mode.of(it) } ?: Hub.look.mode).voice)
+    if (link != null && Hub.config.level >= Level.MORE) Numbers(link)
+    if (link != null) Devices(gate)
+}
+
+// ---- What to do
+
+@Composable
+private fun Modes(gate: Gate) {
+    val link = Hub.link
+    val now = if (link != null) Mode.of(link) else Hub.look.mode
+    val shown = Mode.entries.filter { it != Mode.ROOM || Hub.config.level == Level.POWER }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (pair in shown.chunked(2)) {
+            Row(Modifier.height(IntrinsicSize.Min), Arrangement.spacedBy(8.dp)) {
+                for (m in pair) {
+                    Tile(m.title, m.line, iconOf(m), m == now, Modifier.weight(1f).fillMaxHeight()) {
+                        Hub.editLook { copy(mode = m) }
+                        if (link != null) gate.pass(m.way) { Hub.way(link.peer, m) }
+                    }
+                }
+                if (pair.size == 1) Later(Modifier.weight(1f).fillMaxHeight())
+            }
+        }
+        if (shown.size % 2 == 0) Later(Modifier.fillMaxWidth())
+    }
+}
+
+@Composable
+private fun Tile(title: String, line: String, icon: ImageVector, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    Pick(on, onClick, modifier) {
+        Column(Modifier.padding(14.dp), Arrangement.spacedBy(3.dp)) {
+            Icon(icon, null, Modifier.size(24.dp))
+            Text(title, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.titleSmall)
+            Text(line, Modifier.alpha(0.8f), style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+/** Pictures come later. See the roadmap. */
+@Composable
+private fun Later(modifier: Modifier) {
+    val c = MaterialTheme.colorScheme
+    Column(
+        modifier.alpha(0.55f).clip(RoundedCornerShape(18.dp)).border(1.dp, c.outlineVariant, RoundedCornerShape(18.dp)).padding(14.dp),
+        Arrangement.spacedBy(3.dp),
+    ) {
+        Icon(Icons.Rounded.Videocam, null, Modifier.size(24.dp))
+        Text("Video", Modifier.padding(top = 4.dp), style = MaterialTheme.typography.titleSmall)
+        Text("On the roadmap", style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+fun Presets(voice: Boolean, modifier: Modifier = Modifier) {
+    val c = Hub.config
+    val now = if (voice) c.voice else c.music
+    val all = Hub.presets.map { it.id to it.name } + c.own.map { it.id to it.name }
+    val row = rememberLazyListState()
+    // The chosen one may be past the edge.
+    LaunchedEffect(now) { row.animateScrollToItem((all.indexOfFirst { it.first == now } - 1).coerceAtLeast(0)) }
+    LazyRow(modifier.fillMaxWidth(), row, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        items(all, { it.first }) { (id, name) ->
+            Pick(id == now, { Hub.choose(id, voice) }, rest = 22.dp, chosen = 14.dp) {
+                Row(Modifier.padding(horizontal = 14.dp, vertical = 11.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                    Icon(iconOfPreset(id), null, Modifier.size(18.dp))
+                    Text(name, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+// ---- While connected
+
+@Composable
+private fun Controls(l: LinkView) {
+    val hears = l.take != null
+    val tap = rememberTap()
+    Pane {
+        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
+            val media = l.take?.lane?.source == Source.SYSTEM
+            if (media) FilledTonalIconButton({ tap(); Hub.key(l.peer, "previous") }) { Icon(Icons.Rounded.SkipPrevious, "Previous on ${l.name}") }
+            // A square while it plays, round when it waits.
+            FilledIconToggleButton(
+                !l.paused, { tap(); Hub.pause(l.peer, !l.paused) }, IconButtonDefaults.toggleableShapes(),
+                Modifier.size(width = 104.dp, height = 60.dp),
+            ) {
+                Icon(if (l.paused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause, if (l.paused) "Go on" else "Pause", Modifier.size(32.dp))
+            }
+            if (media) FilledTonalIconButton({ tap(); Hub.key(l.peer, "next") }) { Icon(Icons.Rounded.SkipNext, "Next on ${l.name}") }
+            FilledTonalIconButton({ tap(); Hub.disconnect(l.peer) }) { Icon(Icons.Rounded.LinkOff, "Disconnect") }
+        }
+        if (hears) Loudness(Icons.Rounded.VolumeUp, "Loudness here", l.volume, 1.5f) { Hub.volume(l.peer, it) }
+        if (l.give != null) Loudness(iconOf(l.kind), "Loudness over there", l.theirVolume ?: 1f, 1f) { Hub.theirVolume(l.peer, it) }
+    }
+}
+
+@Composable
+private fun Loudness(icon: ImageVector, name: String, v: Float, most: Float, set: (Float) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, Modifier.size(22.dp), MaterialTheme.colorScheme.onSurfaceVariant)
+        Box(Modifier.weight(1f)) { Knob(name, v, 0f..most, { "${(it * 100).roundToInt()} %" }, live = true, onChange = set) }
+    }
+}
+
+@Composable
+private fun Numbers(l: LinkView) {
+    val m = l.main ?: return
+    val r = m.report
+    val all = buildList {
+        add("Held back" to "${ms(r.heldMs)} ms")
+        add("Jitter" to "${ms(r.jitterMs)} ms")
+        add("Lost" to "${(r.loss * 10).roundToInt() / 10f} %")
+        add("Dropouts" to "${r.glitches}")
+        add("Traffic" to rate(m.kbps))
+        add("Round trip" to "${ms(l.rttMs)} ms")
+        if (Hub.config.level == Level.POWER) {
+            val codec = when (m.lane.tuning.codec) {
+                com.zr.zrstream.Codec.OPUS -> "Opus ${m.now?.firstOrNull() ?: m.lane.tuning.kbps}"
+                com.zr.zrstream.Codec.PCM16 -> "PCM 16"
+                com.zr.zrstream.Codec.PCM24 -> "PCM 24"
+            }
+            add("Codec" to codec)
+            add("Address" to l.addr)
+            add("Connected" to "${l.seconds / 60} min")
+        }
+    }
+    Pane {
+        for (row in all.chunked(3)) {
+            Row {
+                for ((name, v) in row) {
+                    Column(Modifier.weight(1f)) {
+                        Text(name, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(v, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+        if (l.past.size > 2) Spark(l.past, Modifier.fillMaxWidth().height(40.dp))
+    }
+}
+
+// ---- Who to connect to
+
+@Composable
+private fun Devices(gate: Gate) {
+    val list = Hub.snap.devices.filter { it.online || it.linked || Hub.config.level >= Level.MORE }
+    var address by rememberSaveable { mutableStateOf(false) }
+    var cable by rememberSaveable { mutableStateOf(false) }
+    val more = Hub.config.level >= Level.MORE
+    Pane("Devices", Icons.Rounded.Router) {
+        for (d in list) DeviceLine(d, gate)
+        if (Hub.snap.calling != null) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                LoadingIndicator(Modifier.size(40.dp))
+                Text("${Hub.snap.calling?.step} ${Hub.snap.calling?.name}…", Modifier.weight(1f))
+                TextButton({ Hub.send("stop") }) { Text("Stop") }
+            }
+        } else if (list.none { it.online }) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                LoadingIndicator(Modifier.size(40.dp))
+                Text(
+                    "Looking for computers. Open zrStream there, on the same Wi-Fi or on this phone's hotspot.",
+                    Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            FilledTonalButton({ gate.scan() }) { ButtonFace(Icons.Rounded.QrCodeScanner, "Scan code") }
+            FilledTonalButton({ address = !address; cable = false }) { ButtonFace(Icons.Rounded.Keyboard, "Address") }
+            FilledTonalButton({ cable = !cable; address = false }) { ButtonFace(Icons.Rounded.Usb, "Cable") }
+        }
+        AnimatedVisibility(address) { Address(gate) }
+        AnimatedVisibility(cable) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("A cable is the steadiest way, and there are two:", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    "1. Turn on USB tethering in Android's hotspot settings. The computer then shows up here.\n" +
+                        "2. With USB debugging on, click \u201cUSB cable\u201d in the computer's window.",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (more) DirectWifi(gate)
+    }
+}
+
+@Composable
+fun ButtonFace(icon: ImageVector, text: String) {
+    Icon(icon, null, Modifier.size(18.dp))
+    Text(text, Modifier.padding(start = 8.dp))
+}
+
+@Composable
+private fun DeviceLine(d: Found, gate: Gate) {
+    val c = MaterialTheme.colorScheme
+    val more = Hub.config.level >= Level.MORE
+    val state = when {
+        d.linked -> "Connected"
+        d.online -> d.road?.let { roadOf(it).second } ?: "Ready"
+        else -> "Not here now"
+    }
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(if (d.linked) c.primaryContainer else c.surfaceContainerHigh)
+            .clickable {
+                if (d.linked) Hub.picked = d.id else gate.pass(Hub.look.mode.way) { Hub.connect(d.id) }
+            }.padding(10.dp),
+        Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+    ) {
+        Dot(iconOf(d.kind), if (d.linked) c.primary else c.surfaceContainerHighest, if (d.linked) c.onPrimary else c.onSurface)
+        Column(Modifier.weight(1f).alpha(if (d.online || d.linked) 1f else 0.6f)) {
+            Text(d.name.ifEmpty { d.id }, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(state, style = MaterialTheme.typography.bodySmall, color = if (d.linked) c.primary else c.onSurfaceVariant)
+        }
+        if (more && d.friend) {
+            IconButton({ Hub.edit { copy(friends = friends.map { if (it.id == d.id) it.copy(auto = !d.auto) else it }) } }) {
+                Icon(Icons.Rounded.Bolt, if (d.auto) "Connects by itself. Stop that" else "Connect by itself", tint = if (d.auto) c.primary else c.onSurfaceVariant.copy(alpha = 0.5f))
+            }
+        }
+        if (d.linked && Hub.snap.links.size > 1) {
+            IconButton({ Hub.disconnect(d.id) }) { Icon(Icons.Rounded.LinkOff, "Disconnect ${d.name}") }
+        }
+    }
+}
+
+@Composable
+private fun Address(gate: Gate) {
+    var text by rememberSaveable { mutableStateOf("") }
+    val open = { if (text.isNotBlank()) gate.pass(Hub.look.mode.way) { Hub.open(text) } }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(
+            text, { text = it }, Modifier.weight(1f), placeholder = { Text("192.168.1.20") }, singleLine = true, shape = RoundedCornerShape(16.dp),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go), keyboardActions = KeyboardActions { open() },
+        )
+        Button({ open() }) { Text("Go") }
+    }
+}
+
+/** Without a router: the computer joins a Wi-Fi made here. */
+@Composable
+private fun DirectWifi(gate: Gate) {
+    val context = LocalContext.current
+    val name = OwnWifi.name
+    Line(
+        "Direct Wi-Fi",
+        OwnWifi.trouble ?: if (name == null) "No router, no detour. The computer joins this phone" else "Join this Wi-Fi on the computer, then come back",
+    ) {
+        FilledTonalButton({
+            if (name != null) {
+                OwnWifi.stop()
+            } else {
+                gate.ask(listOf(if (Build.VERSION.SDK_INT >= 33) Manifest.permission.NEARBY_WIFI_DEVICES else Manifest.permission.ACCESS_FINE_LOCATION)) { OwnWifi.start(context) }
+            }
+        }) { ButtonFace(Icons.Rounded.WifiTethering, if (name == null) "Start" else "Stop") }
+    }
+    if (name != null) {
+        Column(Modifier.clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.primaryContainer).padding(14.dp).fillMaxWidth()) {
+            Text(name, style = MaterialTheme.typography.titleMedium)
+            Text("Password: ${OwnWifi.password}", style = MaterialTheme.typography.bodyLarge)
+        }
+    }
+}
+
+// ---- Questions
+
+@Composable
+fun Questions(gate: Gate) {
+    val a = Hub.snap.asks.firstOrNull() ?: return
+    val source = a.source
+    val title = when (source) {
+        null -> "Let ${a.name} in?"
+        Source.MIC -> "Let ${a.name} hear this microphone?"
+        Source.SYSTEM -> "Send this phone's sound to ${a.name}?"
+        Source.BOTH -> "Let ${a.name} hear this phone and its microphone?"
+    }
+    val text = if (source == null) "Say yes only if it shows the same code. You are asked once for each device." else "Android asks once more after this."
+    fun yes(always: Boolean) = gate.pass(Way(give = source)) { Hub.answer(a.id, true, always) }
+    AlertDialog(
+        { Hub.answer(a.id, false) },
+        icon = { Icon(iconOf(a.kind), null) }, title = { Text(title) },
+        text = {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                a.code?.let { Text(it, style = MaterialTheme.typography.displaySmall, color = MaterialTheme.colorScheme.primary) }
+                Text(text, Modifier.widthIn(max = 320.dp))
+            }
+        },
+        confirmButton = { Button({ yes(false) }) { Text("Yes") } },
+        dismissButton = {
+            Row {
+                if (source != null) TextButton({ yes(true) }) { Text("Always") }
+                TextButton({ Hub.answer(a.id, false) }) { Text("No") }
+            }
+        },
+    )
+}

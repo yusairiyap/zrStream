@@ -1,0 +1,188 @@
+package com.zr.zrstream.ui
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.zr.zrstream.Hub
+import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
+
+/** Short words at the bottom of the screen. */
+object Talk {
+    val host = SnackbarHostState()
+    fun say(text: String) {
+        Hub.scope.launch { host.showSnackbar(text, withDismissAction = true) }
+    }
+}
+
+/** A small tap to feel, if the person likes that. */
+@Composable
+fun rememberTap(): () -> Unit {
+    val h = LocalHapticFeedback.current
+    return { if (Hub.look.haptics) h.performHapticFeedback(HapticFeedbackType.SegmentTick) }
+}
+
+/** Rounder when touched or chosen, as Material 3 Expressive likes it. */
+@Composable
+fun morph(on: Boolean, pressed: Boolean, rest: Dp = 18.dp, chosen: Dp = 28.dp): RoundedCornerShape {
+    val r by animateDpAsState(if (pressed) 10.dp else if (on) chosen else rest, MaterialTheme.motionScheme.fastSpatialSpec(), label = "corner")
+    return RoundedCornerShape(r.coerceAtLeast(0.dp))
+}
+
+/** Something to pick, that changes shape and colour with it. */
+@Composable
+fun Pick(
+    on: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, rest: Dp = 18.dp, chosen: Dp = 28.dp,
+    color: Color = MaterialTheme.colorScheme.surfaceContainer, content: @Composable ColumnScope.() -> Unit,
+) {
+    val touch = remember { MutableInteractionSource() }
+    val pressed by touch.collectIsPressedAsState()
+    val c = MaterialTheme.colorScheme
+    val back by animateColorAsState(if (on) c.primary else color, MaterialTheme.motionScheme.defaultEffectsSpec(), label = "back")
+    val ink by animateColorAsState(if (on) c.onPrimary else c.onSurface, MaterialTheme.motionScheme.defaultEffectsSpec(), label = "ink")
+    val tap = rememberTap()
+    Column(
+        modifier.clip(morph(on, pressed, rest, chosen)).background(back)
+            .clickable(touch, null, enabled) { tap(); onClick() }.semantics { role = Role.RadioButton; selected = on },
+    ) {
+        CompositionLocalProvider(LocalContentColor provides if (enabled) ink else ink.copy(alpha = 0.4f)) { content() }
+    }
+}
+
+/** A few options in a row, joined together. */
+@Composable
+fun <T> Choice(options: List<Pair<T, String>>, now: T, modifier: Modifier = Modifier, wide: Boolean = true, onPick: (T) -> Unit) {
+    Row(modifier.then(if (wide) Modifier.fillMaxWidth() else Modifier), Arrangement.spacedBy(3.dp)) {
+        for ((v, name) in options) {
+            Pick(
+                v == now, { onPick(v) }, if (wide) Modifier.weight(1f) else Modifier, rest = 10.dp, chosen = 22.dp,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            ) {
+                Text(
+                    name, Modifier.align(Alignment.CenterHorizontally).padding(horizontal = 12.dp, vertical = 10.dp),
+                    style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun Pane(title: String? = null, icon: ImageVector? = null, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surfaceContainer).padding(16.dp),
+        Arrangement.spacedBy(12.dp),
+    ) {
+        if (title != null) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (icon != null) Icon(icon, null, Modifier.size(20.dp), MaterialTheme.colorScheme.primary)
+                Text(title, style = MaterialTheme.typography.titleMedium)
+            }
+        }
+        content()
+    }
+}
+
+/** A setting: its name, what it does, and something to change it with. */
+@Composable
+fun Line(name: String, help: String = "", modifier: Modifier = Modifier, end: @Composable RowScope.() -> Unit = {}) {
+    Row(modifier.fillMaxWidth().heightIn(min = 44.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(name, style = MaterialTheme.typography.bodyLarge)
+            if (help.isNotEmpty()) Text(help, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        end()
+    }
+}
+
+@Composable
+fun Flip(name: String, help: String, on: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+    val tap = rememberTap()
+    Line(name, help, Modifier.clip(RoundedCornerShape(12.dp)).clickable(enabled, role = Role.Switch) { tap(); onChange(!on) }) {
+        Switch(on, null, enabled = enabled)
+    }
+}
+
+/** Shows the value while it moves, and tells about it when the finger is lifted, unless it is [live]. */
+@Composable
+fun Knob(
+    name: String, value: Float, range: ClosedFloatingPointRange<Float>, text: (Float) -> String, help: String = "",
+    live: Boolean = false, onChange: (Float) -> Unit,
+) {
+    var held by remember { mutableStateOf<Float?>(null) }
+    val v = held ?: value
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+            Text(text(v), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+        }
+        if (help.isNotEmpty()) Text(help, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Slider(
+            v.coerceIn(range), { held = it; if (live) onChange(it) }, Modifier.semantics { contentDescription = name },
+            onValueChangeFinished = { held?.let(onChange); held = null }, valueRange = range,
+        )
+    }
+}
+
+@Composable
+fun Dot(icon: ImageVector, back: Color, ink: Color, size: Dp = 44.dp) {
+    Box(Modifier.size(size).clip(CircleShape).background(back), Alignment.Center) { Icon(icon, null, Modifier.size(size * 0.5f), ink) }
+}
+
+@Composable
+fun Tag(text: String, color: Color, icon: ImageVector? = null) {
+    Row(
+        Modifier.clip(CircleShape).background(color.copy(alpha = 0.16f)).padding(horizontal = 10.dp, vertical = 4.dp),
+        Arrangement.spacedBy(5.dp), Alignment.CenterVertically,
+    ) {
+        if (icon != null) Icon(icon, null, Modifier.size(13.dp), color)
+        Text(text, style = MaterialTheme.typography.labelMedium, color = color, maxLines = 1)
+    }
+}
+
+fun ms(v: Float) = if (v < 10) "${(v * 10).roundToInt() / 10f}" else "${v.roundToInt()}"
+
+fun rate(kbps: Float) = if (kbps >= 1000) "${(kbps / 100).roundToInt() / 10f} Mbit/s" else "${kbps.roundToInt()} kbit/s"

@@ -1,0 +1,159 @@
+package com.zr.zrstream.ui
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.layoutId
+import androidx.compose.ui.unit.dp
+import com.zr.zrstream.Codec
+import com.zr.zrstream.Hub
+import com.zr.zrstream.Level
+import com.zr.zrstream.Mode
+import com.zr.zrstream.Tuning
+import kotlin.math.pow
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
+
+@Composable
+fun Quality() {
+    var voice by rememberSaveable { mutableStateOf((Hub.link?.let { Mode.of(it) } ?: Hub.look.mode).voice) }
+    val c = Hub.config
+    val id = if (voice) c.voice else c.music
+    val t = Hub.tuning(id)
+    val lv = c.level
+    val set = { f: Tuning.() -> Tuning -> Hub.retune(voice, f) }
+
+    Choice(listOf(false to "Music and all", true to "Microphones"), voice, Modifier.layoutId(ACROSS)) { voice = it }
+    Presets(voice, Modifier.layoutId(ACROSS))
+    Pane("What to expect", Icons.Rounded.Speed) { Expect(t) }
+    if (lv == Level.BASIC) {
+        Pane {
+            Line("A preset is all you need", "To turn every knob yourself, show more") {
+                FilledTonalButton({ Hub.edit { copy(level = Level.MORE) } }) { Text("Show more") }
+            }
+        }
+        return
+    }
+    Pane("Sound", Icons.Rounded.MusicNote) {
+        Text("Opus is small and hard to tell from the original. PCM is the original.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Choice(listOf(Codec.OPUS to "Opus", Codec.PCM16 to "PCM 16", Codec.PCM24 to "PCM 24"), t.codec) { v ->
+            // Uncompressed sound only fits in short packets.
+            set { copy(codec = v, frame = if (v == Codec.PCM24) 120 else if (v == Codec.PCM16) minOf(frame, 240) else frame, copies = if (v == Codec.OPUS) copies else 0) }
+        }
+        if (t.codec == Codec.OPUS) Knob("Bitrate", t.kbps.toFloat(), 32f..510f, { "${it.roundToInt()} kbit/s" }) { v -> set { copy(kbps = v.roundToInt()) } }
+        Flip("Stereo", "", t.stereo) { set { copy(stereo = it) } }
+    }
+    Pane("Delay", Icons.Rounded.Timer) {
+        Flip("Follow the network", "Holds back just enough, all the time", t.autoBuffer) { set { copy(autoBuffer = it) } }
+        // More room for small numbers, where it matters.
+        val bend = { v: Float -> (v * v * 400).roundToInt() }
+        Knob(if (t.autoBuffer) "At least" else "Always", sqrt(t.bufferMs / 400f), 0f..1f, { "${bend(it)} ms" }) { v -> set { copy(bufferMs = bend(v), maxMs = maxOf(maxMs, bend(v))) } }
+        if (t.autoBuffer) Knob("At most", t.maxMs.toFloat(), 20f..1500f, { "${it.roundToInt()} ms" }) { v -> set { copy(maxMs = maxOf(v.roundToInt(), bufferMs)) } }
+        if (lv == Level.POWER) {
+            Text("Packet", style = MaterialTheme.typography.bodyLarge)
+            Text("Short ones are quicker, long ones save power", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val sizes = listOf(120 to "2.5 ms", 240 to "5 ms", 480 to "10 ms", 960 to "20 ms")
+            Choice(sizes.filter { t.codec == Codec.OPUS || it.first <= (if (t.codec == Codec.PCM24) 120 else 240) }, t.frame) { set { copy(frame = it) } }
+            Knob("In time", t.onTime.toFloat(), 900f..999f, { "${it.roundToInt() / 10f} % of packets" }, "More means fewer dropouts and more delay") { v -> set { copy(onTime = v.roundToInt()) } }
+            Flip("Catch up quickly", "Cuts tiny pieces after a hiccup. Off: only plays a little faster", t.quick) { set { copy(quick = it) } }
+        }
+    }
+    if (lv == Level.POWER) {
+        Pane("Bad networks", Icons.Rounded.Shield) {
+            if (t.codec == Codec.OPUS) {
+                Text("Copies in every packet", style = MaterialTheme.typography.bodyLarge)
+                Text("Repair losses at once, for more traffic", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Choice(listOf(0 to "None", 1 to "One", 2 to "Two"), t.copies) { set { copy(copies = it) } }
+            }
+            Flip("Ask again", "Costs nothing until something is lost", t.resend) { set { copy(resend = it) } }
+            Flip("Give way", "Less quality and more copies while the network struggles", t.adapt) { set { copy(adapt = it) } }
+        }
+        Pane("Devices", Icons.Rounded.Memory) {
+            Flip("Fast path", "Android's quickest way to the speaker", t.fastPath) { set { copy(fastPath = it) } }
+            Knob("Keep the Wi-Fi awake", t.wakeMs.toFloat(), 0f..100f, { if (it < 5) "Never" else "Every ${it.roundToInt()} ms" }, "Phones doze between packets, which costs up to 100 ms") { v -> set { copy(wakeMs = if (v < 5) 0 else v.roundToInt()) } }
+            if (t.codec == Codec.OPUS) Knob("Opus effort", t.effort.toFloat(), 0f..10f, { "${it.roundToInt()}" }) { v -> set { copy(effort = v.roundToInt()) } }
+        }
+    }
+    val own = c.own.find { it.id == id }
+    if (own != null) {
+        Pane("This preset", Icons.Rounded.Edit) {
+            var name by remember(id) { mutableStateOf(own.name) }
+            OutlinedTextField(name, { v ->
+                name = v.take(24)
+                if (v.isNotBlank()) Hub.edit { copy(own = this.own.map { if (it.id == id) it.copy(name = v.trim().take(24)) else it }) }
+            }, Modifier.fillMaxWidth(), label = { Text("Name") }, singleLine = true)
+            FilledTonalButton({
+                Hub.edit {
+                    copy(own = this.own.filter { it.id != id }, music = if (music == id) "auto" else music, voice = if (this.voice == id) "voice" else this.voice)
+                }
+            }) { Text("Remove") }
+        }
+    } else {
+        Text("Change anything and it becomes your own preset.", Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** What a choice is about, in three bars. */
+@Composable
+private fun Expect(t: Tuning) {
+    val c = MaterialTheme.colorScheme
+    val signs = LocalSigns.current
+    val quick = 1 - sqrt((t.bufferMs + t.frame / 48f) / 200f)
+    val nice = when (t.codec) {
+        Codec.OPUS -> (t.kbps / 400f).pow(0.6f).coerceAtMost(0.92f)
+        Codec.PCM16 -> 0.96f
+        Codec.PCM24 -> 1f
+    }
+    val steady = sqrt(t.bufferMs / 150f).coerceAtMost(1f) * 0.6f + (t.onTime - 950) / 50f * 0.2f + t.copies * 0.1f + if (t.resend) 0.1f else 0f
+    Bar("Quick", quick, c.primary)
+    Bar("Good sound", nice, signs.incoming)
+    Bar("Steady", steady, signs.good)
+    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+        Text("Traffic", style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant)
+        Text(rate(t.traffic.toFloat()), style = MaterialTheme.typography.labelLarge)
+    }
+}
+
+@Composable
+private fun Bar(name: String, v: Float, color: Color) {
+    val shown by animateFloatAsState(v.coerceIn(0.03f, 1f), MaterialTheme.motionScheme.slowSpatialSpec(), label = name)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(name, Modifier.width(96.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Meter(shown, color, Modifier.weight(1f))
+    }
+}
+
+@Composable
+fun Meter(v: Float, color: Color, modifier: Modifier = Modifier) {
+    Box(modifier.height(10.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
+        Column(Modifier.fillMaxWidth(v.coerceIn(0f, 1f)).height(10.dp).clip(CircleShape).background(color)) {}
+    }
+}

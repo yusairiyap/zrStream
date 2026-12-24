@@ -1,0 +1,915 @@
+{
+  "asks": {
+    "asks": [
+      {
+        "code": "282 904",
+        "id": 1,
+        "kind": "phone",
+        "name": "Pixel 10",
+        "peer": "f03324cbe2116496",
+        "source": null
+      }
+    ],
+    "calling": null,
+    "devices": [
+      {
+        "auto": false,
+        "friend": false,
+        "id": "f03324cbe2116496",
+        "kind": "phone",
+        "linked": false,
+        "name": "Pixel 10",
+        "online": true,
+        "os": "Android 16",
+        "roads": [
+          [
+            "cable",
+            "192.0.2.2"
+          ]
+        ]
+      }
+    ],
+    "links": [],
+    "me": {
+      "id": "802a067812bce075",
+      "kind": "pc",
+      "link": "zrstream://connect?h=192.0.2.2&p=38899&k=4ab4631a2540b506b02274d433e9cb617d2f289276ea118361bab9aea71ede5c&t=7f238e143a6e9d0c&n=Studio%20PC",
+      "name": "Studio PC",
+      "port": 38899
+    },
+    "nets": [
+      {
+        "ip": "192.0.2.2",
+        "mask": "255.255.255.0",
+        "name": "eth0",
+        "road": "cable"
+      }
+    ],
+    "notices": [],
+    "test": null
+  },
+  "calling": {
+    "asks": [],
+    "calling": {
+      "code": "282 904",
+      "id": null,
+      "name": "127.0.0.1",
+      "step": "Say yes on the other device"
+    },
+    "devices": [
+      {
+        "auto": false,
+        "friend": false,
+        "id": "802a067812bce075",
+        "kind": "pc",
+        "linked": false,
+        "name": "Studio PC",
+        "online": true,
+        "os": "Windows 11",
+        "roads": [
+          [
+            "cable",
+            "192.0.2.2"
+          ]
+        ]
+      }
+    ],
+    "links": [],
+    "me": {
+      "id": "f03324cbe2116496",
+      "kind": "phone",
+      "link": "zrstream://connect?h=192.0.2.2&p=38687&k=05ca0b50ace1f4b41801cf3fde9eb270096fbe07d6ac3c4ac1f4b5b3a4d50125&t=c3aab8b9956c054b&n=Pixel%2010",
+      "name": "Pixel 10",
+      "port": 38687
+    },
+    "nets": [
+      {
+        "ip": "192.0.2.2",
+        "mask": "255.255.255.0",
+        "name": "eth0",
+        "road": "cable"
+      }
+    ],
+    "notices": [],
+    "test": null
+  },
+  "config": {
+    "capture": null,
+    "friends": [
+      {
+        "addr": null,
+        "auto": false,
+        "id": "802a067812bce075",
+        "kind": "pc",
+        "may_listen": false,
+        "name": "Studio PC",
+        "volume": null,
+        "way": {
+          "give": "mic",
+          "take": "system"
+        }
+      }
+    ],
+    "level": "basic",
+    "look": {},
+    "mic": {
+      "denoise": true,
+      "gain_db": 0.0,
+      "gate_db": -50.0,
+      "gate_on": false,
+      "muted": false
+    },
+    "mic_speaker": null,
+    "microphone": null,
+    "music": "auto",
+    "mute_here": false,
+    "name": "",
+    "own": [],
+    "port": 47801,
+    "reconnect": true,
+    "sound": {
+      "balance": 0.0,
+      "eq": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "eq_on": false,
+      "mono": false,
+      "volume": 1.0
+    },
+    "speaker": null,
+    "visible": true,
+    "voice": "voice"
+  },
+  "connected": {
+    "asks": [],
+    "calling": null,
+    "devices": [
+      {
+        "auto": false,
+        "friend": true,
+        "id": "802a067812bce075",
+        "kind": "pc",
+        "linked": true,
+        "name": "Studio PC",
+        "online": true,
+        "os": "Windows 11",
+        "roads": [
+          [
+            "cable",
+            "192.0.2.2"
+          ]
+        ]
+      }
+    ],
+    "links": [
+      {
+        "addr": "127.0.0.1",
+        "give": {
+          "kbps": 123.0,
+          "lane": {
+            "paused": false,
+            "preset": "voice",
+            "source": "mic",
+            "tuning": {
+              "adapt": true,
+              "auto_buffer": true,
+              "buffer_ms": 8,
+              "codec": "opus",
+              "copies": 0,
+              "effort": 6,
+              "fast_path": true,
+              "frame": 480,
+              "kbps": 64,
+              "max_ms": 250,
+              "on_time": 990,
+              "quick": true,
+              "resend": true,
+              "stereo": false,
+              "wake_ms": 20
+            }
+          },
+          "now": [
+            64,
+            0
+          ],
+          "report": {
+            "delay_ms": 27.327999114990234,
+            "glitches": 0,
+            "held_ms": 18.55500030517578,
+            "jitter_ms": 0.3230000138282776,
+            "loss": 0.0,
+            "playing": true
+          }
+        },
+        "inline": false,
+        "kind": "pc",
+        "name": "Studio PC",
+        "os": "Windows 11",
+        "past": [
+          21.862998962402344,
+          22.9739990234375,
+          22.468000411987305,
+          21.791000366210938,
+          21.334999084472656,
+          20.963001251220703,
+          20.81800079345703,
+          20.505001068115234,
+          20.26599884033203
+        ],
+        "paused": false,
+        "peer": "802a067812bce075",
+        "road": "adb",
+        "rtt_ms": 0.1720000058412552,
+        "seconds": 9,
+        "take": {
+          "kbps": 318.0,
+          "lane": {
+            "paused": false,
+            "preset": "auto",
+            "source": "system",
+            "tuning": {
+              "adapt": true,
+              "auto_buffer": true,
+              "buffer_ms": 6,
+              "codec": "opus",
+              "copies": 0,
+              "effort": 6,
+              "fast_path": true,
+              "frame": 240,
+              "kbps": 192,
+              "max_ms": 250,
+              "on_time": 995,
+              "quick": true,
+              "resend": true,
+              "stereo": true,
+              "wake_ms": 20
+            }
+          },
+          "now": null,
+          "report": {
+            "delay_ms": 20.26599884033203,
+            "glitches": 0,
+            "held_ms": 11.522000312805176,
+            "jitter_ms": 0.4009999930858612,
+            "loss": 0.0,
+            "playing": true
+          }
+        },
+        "their_volume": 1.0,
+        "trouble": null,
+        "volume": 1.0
+      }
+    ],
+    "me": {
+      "id": "f03324cbe2116496",
+      "kind": "phone",
+      "link": "zrstream://connect?h=192.0.2.2&p=38687&k=05ca0b50ace1f4b41801cf3fde9eb270096fbe07d6ac3c4ac1f4b5b3a4d50125&t=c3aab8b9956c054b&n=Pixel%2010",
+      "name": "Pixel 10",
+      "port": 38687
+    },
+    "nets": [
+      {
+        "ip": "192.0.2.2",
+        "mask": "255.255.255.0",
+        "name": "eth0",
+        "road": "cable"
+      }
+    ],
+    "notices": [],
+    "test": {
+      "done": {
+        "best": "auto",
+        "down": {
+          "line": [
+            0.10499999672174454,
+            1.1019999980926514,
+            0.13699999451637268,
+            0.13699999451637268,
+            0.19599999487400055,
+            1.1480000019073486,
+            0.2770000100135803,
+            1.159000039100647,
+            0.15399999916553497,
+            0.16099999845027924,
+            0.11599999666213989,
+            0.0820000022649765,
+            1.3489999771118164,
+            0.1120000034570694,
+            0.921999990940094,
+            0.10899999737739563,
+            0.1509999930858612,
+            0.15399999916553497,
+            0.10300000011920929,
+            0.14100000262260437,
+            0.07100000232458115,
+            0.0860000029206276,
+            0.10000000149011612,
+            0.13899999856948853,
+            0.10300000011920929,
+            0.16599999368190765,
+            0.12700000405311584,
+            1.1519999504089355,
+            0.12300000339746475,
+            0.10199999809265137,
+            0.13600000739097595,
+            0.12800000607967377,
+            1.1510000228881836,
+            0.10300000011920929,
+            0.13600000739097595,
+            0.07500000298023224,
+            0.1459999978542328,
+            0.0860000029206276,
+            0.11500000208616257,
+            0.11500000208616257,
+            0.1420000046491623,
+            0.11100000143051147,
+            0.10700000077486038,
+            0.12200000137090683,
+            1.687000036239624,
+            0.1720000058412552,
+            0.1420000046491623,
+            0.20900000631809235,
+            0.05900000035762787,
+            0.04600000008940697,
+            1.1419999599456787,
+            0.16599999368190765,
+            0.12600000202655792,
+            1.1519999504089355,
+            0.14900000393390656,
+            1.1579999923706055,
+            0.07599999755620956,
+            0.20200000703334808,
+            0.15299999713897705,
+            0.17599999904632568,
+            0.0949999988079071,
+            1.6979999542236328,
+            0.1679999977350235,
+            0.16200000047683716,
+            0.0989999994635582,
+            0.1509999930858612,
+            1.218000054359436,
+            0.12700000405311584,
+            0.11400000005960464,
+            0.0989999994635582,
+            0.1120000034570694,
+            0.0949999988079071,
+            0.12600000202655792,
+            0.0560000017285347,
+            0.14499999582767487,
+            0.15000000596046448,
+            0.16500000655651093,
+            0.050999999046325684,
+            0.05900000035762787,
+            0.06300000101327896,
+            0.1120000034570694,
+            0.19499999284744263,
+            0.10400000214576721,
+            0.10599999874830246,
+            0.10199999809265137,
+            0.13699999451637268,
+            0.13099999725818634,
+            0.15700000524520874,
+            1.0800000429153442,
+            0.13899999856948853,
+            0.12999999523162842,
+            0.19200000166893005,
+            0.11299999803304672,
+            0.34599998593330383,
+            0.10000000149011612,
+            0.1679999977350235,
+            0.11500000208616257,
+            0.10599999874830246,
+            0.10499999672174454,
+            1.1480000019073486,
+            0.1120000034570694,
+            1.0640000104904175,
+            0.09700000286102295,
+            0.04899999871850014,
+            0.06700000166893005,
+            0.10700000077486038,
+            0.25600001215934753,
+            0.09200000017881393,
+            0.18199999630451202,
+            0.45100000500679016,
+            0.10700000077486038,
+            0.08500000089406967,
+            0.968999981880188,
+            0.07900000363588333,
+            0.10000000149011612,
+            0.11400000005960464,
+            0.07100000232458115,
+            0.08500000089406967,
+            0.10199999809265137,
+            0.12300000339746475
+          ],
+          "loss": 0.0,
+          "middle": 0.05999999865889549,
+          "most": 0.1459999978542328,
+          "worst": 1.6979999542236328
+        },
+        "presets": [
+          {
+            "delay_ms": 28.35251808166504,
+            "dropouts": 0.0,
+            "name": "Auto",
+            "preset": "auto",
+            "score": 100
+          },
+          {
+            "delay_ms": 22.908174514770508,
+            "dropouts": 14.999999046325684,
+            "name": "Gaming",
+            "preset": "game",
+            "score": 29
+          },
+          {
+            "delay_ms": 51.58599853515625,
+            "dropouts": 0.0,
+            "name": "Movies",
+            "preset": "movie",
+            "score": 100
+          },
+          {
+            "delay_ms": 76.58599853515625,
+            "dropouts": 0.0,
+            "name": "Hi-Fi",
+            "preset": "hifi",
+            "score": 100
+          },
+          {
+            "delay_ms": 34.898799896240234,
+            "dropouts": 0.0,
+            "name": "Voice",
+            "preset": "voice",
+            "score": 100
+          },
+          {
+            "delay_ms": 216.58599853515625,
+            "dropouts": 0.0,
+            "name": "Rock solid",
+            "preset": "solid",
+            "score": 100
+          },
+          {
+            "delay_ms": 176.58599853515625,
+            "dropouts": 0.0,
+            "name": "Battery saver",
+            "preset": "saver",
+            "score": 100
+          }
+        ],
+        "rtt_ms": 0.1720000058412552,
+        "up": {
+          "line": [
+            0.10000000149011612,
+            1.0,
+            0.4000000059604645,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.20000000298023224,
+            0.20000000298023224,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.20000000298023224,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.0,
+            0.0,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.0,
+            0.0,
+            1.100000023841858,
+            0.0,
+            0.10000000149011612,
+            0.0,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.10000000149011612,
+            1.2000000476837158,
+            0.10000000149011612,
+            0.10000000149011612,
+            1.100000023841858,
+            0.0,
+            0.0,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.10000000149011612,
+            1.2000000476837158,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.10000000149011612,
+            1.2999999523162842,
+            0.4000000059604645,
+            0.10000000149011612,
+            0.8999999761581421,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.800000011920929,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.20000000298023224,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.8999999761581421,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.10000000149011612,
+            1.100000023841858,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.0,
+            0.0,
+            0.0,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.10000000149011612,
+            2.200000047683716,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.0,
+            0.10000000149011612,
+            0.0,
+            0.10000000149011612,
+            0.10000000149011612,
+            1.399999976158142,
+            0.10000000149011612,
+            0.5,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.10000000149011612,
+            0.10000000149011612
+          ],
+          "loss": 0.0,
+          "middle": 0.0,
+          "most": 0.10000000149011612,
+          "worst": 2.200000047683716
+        }
+      },
+      "name": "Studio PC",
+      "peer": "802a067812bce075",
+      "progress": 1.0
+    }
+  },
+  "devices": {
+    "microphones": [
+      {
+        "cable": false,
+        "default": true,
+        "id": "Microphone (Realtek Audio)",
+        "name": "Microphone (Realtek Audio)"
+      }
+    ],
+    "speakers": [
+      {
+        "cable": false,
+        "default": true,
+        "id": "Speakers (Realtek Audio)",
+        "name": "Speakers (Realtek Audio)"
+      },
+      {
+        "cable": true,
+        "default": false,
+        "id": "CABLE Input (VB-Audio)",
+        "name": "CABLE Input (VB-Audio)"
+      }
+    ]
+  },
+  "first": {
+    "asks": [],
+    "calling": null,
+    "devices": [
+      {
+        "auto": false,
+        "friend": true,
+        "id": "802a067812bce075",
+        "kind": "pc",
+        "linked": true,
+        "name": "Studio PC",
+        "online": true,
+        "os": "Windows 11",
+        "roads": [
+          [
+            "cable",
+            "192.0.2.2"
+          ]
+        ]
+      }
+    ],
+    "links": [
+      {
+        "addr": "127.0.0.1",
+        "give": {
+          "kbps": 121.0,
+          "lane": {
+            "paused": false,
+            "preset": "voice",
+            "source": "mic",
+            "tuning": {
+              "adapt": true,
+              "auto_buffer": true,
+              "buffer_ms": 8,
+              "codec": "opus",
+              "copies": 0,
+              "effort": 6,
+              "fast_path": true,
+              "frame": 480,
+              "kbps": 64,
+              "max_ms": 250,
+              "on_time": 990,
+              "quick": true,
+              "resend": true,
+              "stereo": false,
+              "wake_ms": 20
+            }
+          },
+          "now": [
+            64,
+            0
+          ],
+          "report": {
+            "delay_ms": 30.344999313354492,
+            "glitches": 0,
+            "held_ms": 21.490999221801758,
+            "jitter_ms": 0.39100000262260437,
+            "loss": 0.0,
+            "playing": true
+          }
+        },
+        "inline": false,
+        "kind": "pc",
+        "name": "Studio PC",
+        "os": "Windows 11",
+        "past": [
+          21.862998962402344
+        ],
+        "paused": false,
+        "peer": "802a067812bce075",
+        "road": "adb",
+        "rtt_ms": 0.19699999690055847,
+        "seconds": 0,
+        "take": {
+          "kbps": 301.0,
+          "lane": {
+            "paused": false,
+            "preset": "auto",
+            "source": "system",
+            "tuning": {
+              "adapt": true,
+              "auto_buffer": true,
+              "buffer_ms": 6,
+              "codec": "opus",
+              "copies": 0,
+              "effort": 6,
+              "fast_path": true,
+              "frame": 240,
+              "kbps": 192,
+              "max_ms": 250,
+              "on_time": 995,
+              "quick": true,
+              "resend": true,
+              "stereo": true,
+              "wake_ms": 20
+            }
+          },
+          "now": null,
+          "report": {
+            "delay_ms": 21.862998962402344,
+            "glitches": 0,
+            "held_ms": 12.868000030517578,
+            "jitter_ms": 0.4259999990463257,
+            "loss": 0.0,
+            "playing": true
+          }
+        },
+        "their_volume": 1.0,
+        "trouble": null,
+        "volume": 1.0
+      }
+    ],
+    "me": {
+      "id": "f03324cbe2116496",
+      "kind": "phone",
+      "link": "zrstream://connect?h=192.0.2.2&p=38687&k=05ca0b50ace1f4b41801cf3fde9eb270096fbe07d6ac3c4ac1f4b5b3a4d50125&t=c3aab8b9956c054b&n=Pixel%2010",
+      "name": "Pixel 10",
+      "port": 38687
+    },
+    "nets": [
+      {
+        "ip": "192.0.2.2",
+        "mask": "255.255.255.0",
+        "name": "eth0",
+        "road": "cable"
+      }
+    ],
+    "notices": [],
+    "test": null
+  },
+  "presets": [
+    {
+      "id": "auto",
+      "line": "Follows your network",
+      "name": "Auto",
+      "tuning": {
+        "adapt": true,
+        "auto_buffer": true,
+        "buffer_ms": 6,
+        "codec": "opus",
+        "copies": 0,
+        "effort": 6,
+        "fast_path": true,
+        "frame": 240,
+        "kbps": 192,
+        "max_ms": 250,
+        "on_time": 995,
+        "quick": true,
+        "resend": true,
+        "stereo": true,
+        "wake_ms": 20
+      }
+    },
+    {
+      "id": "game",
+      "line": "The least delay",
+      "name": "Gaming",
+      "tuning": {
+        "adapt": true,
+        "auto_buffer": true,
+        "buffer_ms": 2,
+        "codec": "opus",
+        "copies": 0,
+        "effort": 4,
+        "fast_path": true,
+        "frame": 120,
+        "kbps": 160,
+        "max_ms": 80,
+        "on_time": 970,
+        "quick": true,
+        "resend": true,
+        "stereo": true,
+        "wake_ms": 10
+      }
+    },
+    {
+      "id": "movie",
+      "line": "Smooth, lips in time",
+      "name": "Movies",
+      "tuning": {
+        "adapt": true,
+        "auto_buffer": true,
+        "buffer_ms": 25,
+        "codec": "opus",
+        "copies": 0,
+        "effort": 6,
+        "fast_path": true,
+        "frame": 480,
+        "kbps": 224,
+        "max_ms": 200,
+        "on_time": 998,
+        "quick": true,
+        "resend": true,
+        "stereo": true,
+        "wake_ms": 20
+      }
+    },
+    {
+      "id": "hifi",
+      "line": "Every bit, 24 of them",
+      "name": "Hi-Fi",
+      "tuning": {
+        "adapt": false,
+        "auto_buffer": true,
+        "buffer_ms": 60,
+        "codec": "pcm24",
+        "copies": 0,
+        "effort": 6,
+        "fast_path": true,
+        "frame": 120,
+        "kbps": 192,
+        "max_ms": 400,
+        "on_time": 999,
+        "quick": false,
+        "resend": true,
+        "stereo": true,
+        "wake_ms": 20
+      }
+    },
+    {
+      "id": "voice",
+      "line": "For the microphone",
+      "name": "Voice",
+      "tuning": {
+        "adapt": true,
+        "auto_buffer": true,
+        "buffer_ms": 8,
+        "codec": "opus",
+        "copies": 0,
+        "effort": 6,
+        "fast_path": true,
+        "frame": 480,
+        "kbps": 64,
+        "max_ms": 250,
+        "on_time": 990,
+        "quick": true,
+        "resend": true,
+        "stereo": false,
+        "wake_ms": 20
+      }
+    },
+    {
+      "id": "solid",
+      "line": "For weak or busy Wi-Fi",
+      "name": "Rock solid",
+      "tuning": {
+        "adapt": true,
+        "auto_buffer": true,
+        "buffer_ms": 180,
+        "codec": "opus",
+        "copies": 1,
+        "effort": 6,
+        "fast_path": true,
+        "frame": 960,
+        "kbps": 128,
+        "max_ms": 800,
+        "on_time": 999,
+        "quick": false,
+        "resend": true,
+        "stereo": true,
+        "wake_ms": 20
+      }
+    },
+    {
+      "id": "saver",
+      "line": "Lets the phone rest",
+      "name": "Battery saver",
+      "tuning": {
+        "adapt": true,
+        "auto_buffer": true,
+        "buffer_ms": 140,
+        "codec": "opus",
+        "copies": 0,
+        "effort": 3,
+        "fast_path": false,
+        "frame": 960,
+        "kbps": 96,
+        "max_ms": 600,
+        "on_time": 998,
+        "quick": false,
+        "resend": true,
+        "stereo": true,
+        "wake_ms": 0
+      }
+    }
+  ]
+}

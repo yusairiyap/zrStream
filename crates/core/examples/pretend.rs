@@ -1,7 +1,8 @@
 //! A device that is not there, to try the app with:
 //! `cargo run -p zrstream-core --features demo --example pretend -- "Pixel 10" phone 192.168.1.20 play`
 //!
-//! The last two are who to call and what for: `play`, `mic`, `hear`, `headset` or `none`.
+//! The last two are who to call (or `-`) and what for: `play`, `mic`, `hear`, `headset` or `none`.
+//! It says what it does, for tools/phone-test.sh. `mic` typed into it asks for a microphone.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -33,9 +34,31 @@ fn main() -> anyhow::Result<()> {
     if let Some(at) = a.get(2).filter(|a| *a != "-") {
         e.send(Command::Open { at: at.clone(), way });
     }
+    println!("link {}", e.snapshot().me.link);
+    let typed = e.clone();
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lines().map_while(Result::ok) {
+            for l in typed.snapshot().links.into_iter().filter(|_| line == "mic") {
+                typed.send(Command::Way { peer: l.peer, way: Way { give: system, take: mic } });
+            }
+        }
+    });
+    let mut last = String::new();
     loop {
         std::thread::sleep(Duration::from_millis(300));
         let s = e.snapshot();
+        let mut now = String::new();
+        for l in &s.links {
+            for (what, lane) in [("sends to", &l.give), ("hears", &l.take)] {
+                let Some(r) = lane.as_ref().map(|l| l.report) else { continue };
+                let how = if r.playing && r.delay_ms > 0. { "playing" } else { "waiting" };
+                now += &format!("{what} {}: {how}\n", l.name);
+            }
+        }
+        if now != last {
+            print!("{now}");
+            last = now;
+        }
         for q in s.asks {
             e.send(Command::Answer { ask: q.id, yes: true, always: true });
         }

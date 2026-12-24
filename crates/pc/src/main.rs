@@ -7,11 +7,13 @@ mod frost;
 mod hub;
 mod knobs;
 mod shell;
+#[cfg_attr(feature = "demo", allow(dead_code))]
 mod sound;
 mod stage;
 mod theme;
 mod tray;
 mod ui;
+mod welcome;
 #[cfg(windows)]
 mod win;
 #[cfg(test)]

@@ -1,0 +1,124 @@
+package com.zr.zrstream.ui
+
+import android.Manifest
+import android.os.Build
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import com.zr.zrstream.BuildConfig
+import com.zr.zrstream.Gate
+import com.zr.zrstream.Hub
+import com.zr.zrstream.Level
+import com.zr.zrstream.Mood
+import com.zr.zrstream.Visual
+
+const val PROJECT = "https://github.com/yusairiyap/zrStream"
+
+@Composable
+fun SettingsPage(gate: Gate) {
+    val c = Hub.config
+    val l = Hub.look
+    val lv = c.level
+    Pane("Look", Icons.Rounded.Palette) {
+        Choice(listOf(Mood.SYSTEM to "System", Mood.LIGHT to "Light", Mood.DARK to "Dark", Mood.BLACK to "Black"), l.mood) { Hub.editLook { copy(mood = it) } }
+        Colours(l.accent)
+        Text("Sound as", style = MaterialTheme.typography.bodyLarge)
+        Choice(listOf(Visual.WAVES to "Waves", Visual.BARS to "Bars", Visual.DOTS to "Dots", Visual.CALM to "Still"), l.visual) { Hub.editLook { copy(visual = it) } }
+        if (lv >= Level.MORE) {
+            Flip("Motion", "Off saves a little power", l.motion) { Hub.editLook { copy(motion = it) } }
+            Flip("Small taps to feel", "", l.haptics) { Hub.editLook { copy(haptics = it) } }
+            Flip("Keep the screen on", "While connected", l.screenOn) { Hub.editLook { copy(screenOn = it) } }
+        }
+    }
+    Pane("This phone", Icons.Rounded.PhoneAndroid) {
+        var name by remember { mutableStateOf(c.name) }
+        OutlinedTextField(name, { v -> name = v.take(40); Hub.edit { copy(name = v.take(40)) } }, Modifier.fillMaxWidth(), label = { Text("Name that others see") }, placeholder = { Text(Hub.snap.me.name) }, singleLine = true)
+        Flip("Let others find it", "Off: only by address or code", c.visible) { Hub.edit { copy(visible = it) } }
+        Flip("Reconnect", "When the connection breaks", c.reconnect) { Hub.edit { copy(reconnect = it) } }
+        Flip("Stay ready", "Your computers can connect while the app is closed", l.stay) { on ->
+            val need = if (Build.VERSION.SDK_INT >= 33) listOf(Manifest.permission.POST_NOTIFICATIONS) else emptyList()
+            gate.ask(need) {
+                Hub.editLook { copy(stay = on) }
+                Hub.follower?.invoke(Hub.snap)
+            }
+        }
+        if (lv == Level.POWER) {
+            for (n in Hub.snap.nets) Line(roadOf(n.road).second, "${n.ip}:${Hub.snap.me.port}")
+        }
+    }
+    if (c.friends.isNotEmpty()) {
+        Pane("Known devices", Icons.Rounded.VerifiedUser) {
+            for (f in c.friends) {
+                Line(f.name.ifEmpty { f.id }, if (lv == Level.POWER) f.id else "") { TextButton({ Hub.forget(f.id) }) { Text("Forget") } }
+                if (lv >= Level.MORE) {
+                    Flip("May listen without asking", "To this phone and its microphone", f.mayListen) { on ->
+                        Hub.edit { copy(friends = friends.map { if (it.id == f.id) it.copy(mayListen = on) else it }) }
+                    }
+                }
+            }
+        }
+    }
+    Pane("About", Icons.Rounded.Info) {
+        val web = LocalUriHandler.current
+        Line("zrStream ${BuildConfig.VERSION_NAME}", "Free, no account, no ads. Nothing leaves your network") { FilledTonalButton({ web.openUri(PROJECT) }) { Text("Project") } }
+        Line("First steps", "The welcome from the start") { FilledTonalButton({ Hub.editLook { copy(welcomed = false) } }) { Text("Show") } }
+        Flip("Video", "Not there yet, it is on the roadmap", on = false, enabled = false) {}
+    }
+}
+
+@Composable
+private fun Colours(now: String) {
+    val signs = LocalSigns.current
+    val context = LocalContext.current
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (Build.VERSION.SDK_INT >= 31) {
+            val you = remember(signs.dark) { (if (signs.dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)).primary }
+            Swatch("Your wallpaper", you, now == YOU, star = true) { Hub.editLook { copy(accent = YOU) } }
+        }
+        for ((name, dark, light) in ACCENTS) Swatch(name, if (signs.dark) dark else light, now == name) { Hub.editLook { copy(accent = name) } }
+    }
+}
+
+@Composable
+private fun Swatch(name: String, color: Color, on: Boolean, star: Boolean = false, onClick: () -> Unit) {
+    val tap = rememberTap()
+    Box(
+        Modifier.size(42.dp).clip(CircleShape).border(2.5.dp, if (on) color else Color.Transparent, CircleShape)
+            .clickable { tap(); onClick() }.padding(6.dp).clip(CircleShape).background(color).semantics { contentDescription = name },
+    ) {
+        // The wallpaper's own colour looks like any other, so it gets a mark.
+        if (star) Box(Modifier.padding(10.dp).size(10.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surface))
+    }
+}

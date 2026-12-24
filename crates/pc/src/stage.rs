@@ -13,8 +13,8 @@ pub struct Stage {
     bands: [f32; BANDS],
     peaks: [f32; 2],
     time: f32,
-    /// Shown instead of real sound, for pictures and tests.
-    pub still: Option<f32>,
+    /// Made-up sound instead of real, to show what this is about.
+    pub show: bool,
     _tick: Task<()>,
 }
 
@@ -40,12 +40,25 @@ impl Stage {
                 cx.background_executor().timer(Duration::from_millis(wait)).await;
             }
         });
-        Self { hub, bands: [0.; BANDS], peaks: [0.; 2], time: 0., still: None, _tick: tick }
+        Self { hub, bands: [0.; BANDS], peaks: [0.; 2], time: 0., show: false, _tick: tick }
     }
 
     fn step(&mut self, cx: &mut Context<Self>) -> bool {
         let h = self.hub.read(cx);
         let l = h.look.clone();
+        if self.show {
+            if l.animations {
+                self.time += 0.033;
+                cx.notify();
+            }
+            for (i, b) in self.bands.iter_mut().enumerate() {
+                let x = i as f32 / BANDS as f32;
+                let t = self.time;
+                *b = (0.62 - 0.35 * x + 0.24 * (x * 19. + t * 2.3).sin() + 0.12 * (x * 47. - t * 3.1).cos())
+                    .clamp(0.08, 0.95);
+            }
+            return l.animations;
+        }
         let Some(link) = h.link() else {
             let moving = h.snap.calling.is_some() && l.animations;
             if moving {
@@ -172,14 +185,7 @@ impl Render for Stage {
         let me = h.snap.me.name.clone();
         let mode = link.as_ref().map_or(Some(l.mode), Mode::of);
         let way = mode.map(Mode::way).unwrap_or_default();
-        let live = link.as_ref().is_some_and(|l| !l.paused) || self.still.is_some();
-        if let Some(t) = self.still {
-            self.time = t;
-            for (i, b) in self.bands.iter_mut().enumerate() {
-                let x = i as f32 / BANDS as f32;
-                *b = (0.72 - 0.4 * x + 0.24 * (x * 19. + t).sin() + 0.1 * (x * 47.).cos()).clamp(0.08, 0.95);
-            }
-        }
+        let live = link.as_ref().is_some_and(|l| !l.paused) || self.show;
         let loud = self.bands.iter().sum::<f32>() / BANDS as f32;
         let level = if live { (loud * 1.5).min(1.) } else { 0. };
         let faint = k.muted.opacity(0.16);
@@ -219,7 +225,7 @@ impl Render for Stage {
             (_, Some(c)) => (c.name.clone(), Kind::Phone, String::new()),
             _ => ("Your phone".into(), Kind::Phone, String::new()),
         };
-        let there = link.is_some() || calling.is_some() || self.still.is_some();
+        let there = link.is_some() || calling.is_some() || self.show;
         let (w, high) = match kind {
             Kind::Phone => (5.6, 10.6),
             Kind::Tablet => (12., 9.),
@@ -267,6 +273,7 @@ impl Render for Stage {
             Some(lane.report)
         });
         let words = match (&link, &calling) {
+            _ if self.show => String::new(),
             (Some(l), _) if l.paused => "Paused".to_owned(),
             (Some(l), _) if l.trouble.is_some() => l.trouble.clone().unwrap_or_default(),
             (Some(_), _) if mode.is_none() => "Connected. Choose what to do".into(),

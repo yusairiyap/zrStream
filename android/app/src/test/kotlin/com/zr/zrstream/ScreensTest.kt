@@ -1,0 +1,115 @@
+package com.zr.zrstream
+
+import android.graphics.Bitmap
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.graphics.asAndroidBitmap
+import com.zr.zrstream.ui.App
+import com.zr.zrstream.ui.Page
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config as Robo
+import org.robolectric.annotation.GraphicsMode
+
+/**
+ * Opens every screen without a phone. With `SHOTS=folder` in the environment it saves pictures,
+ * which is also where those in the README come from.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Robo(sdk = [36], qualifiers = "w411dp-h891dp-xxhdpi")
+class ScreensTest {
+    @get:Rule val rule = createComposeRule()
+
+    @Before fun fill() {
+        Hub.presets = Shapes.read("presets")
+        Hub.snap = connected()
+        look { copy(welcomed = true, motion = false) }
+    }
+
+    /** As it would be at home. */
+    private fun connected(): Snapshot {
+        val s = Shapes.read<Snapshot>("connected")
+        return s.copy(links = s.links.map { it.copy(road = Road.WIFI, inline = false, addr = "192.168.1.20") })
+    }
+
+    private fun look(level: Level = Level.BASIC, f: Look.() -> Look) {
+        Hub.edit { Shapes.read<Config>("config").copy(level = level) }
+        Hub.editLook(f)
+    }
+
+    private fun shot(name: String) {
+        rule.waitForIdle()
+        val image = rule.onRoot().captureToImage().asAndroidBitmap()
+        val to = System.getenv("SHOTS") ?: return
+        File(to, "$name.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    private fun page(p: Page, level: Level, name: String, f: Look.() -> Look = { this }) {
+        look(level) { copy(welcomed = true, motion = false).f() }
+        rule.setContent { App(Gate.Open, p) }
+        shot(name)
+    }
+
+    @Test fun home() = page(Page.HOME, Level.BASIC, "home")
+
+    @Test fun homeDark() = page(Page.HOME, Level.POWER, "home-dark") { copy(mood = Mood.DARK) }
+
+    @Test fun sound() = page(Page.SOUND, Level.POWER, "sound")
+
+    @Test fun quality() = page(Page.QUALITY, Level.POWER, "quality")
+
+    @Test fun test() = page(Page.TEST, Level.MORE, "test") { copy(mood = Mood.DARK) }
+
+    @Test fun settings() = page(Page.SETTINGS, Level.POWER, "settings") { copy(mood = Mood.BLACK, accent = "Orchid") }
+
+    @Robo(qualifiers = "w1280dp-h800dp-land-xhdpi")
+    @Test fun tablet() {
+        Hub.snap = Hub.snap.copy(me = Hub.snap.me.copy(name = "Galaxy Tab", kind = Kind.TABLET))
+        page(Page.HOME, Level.MORE, "tablet") { copy(accent = "Lagoon") }
+    }
+
+    @Robo(qualifiers = "w1280dp-h800dp-land-xhdpi")
+    @Test fun tabletSound() = page(Page.SOUND, Level.POWER, "tablet-sound") { copy(mood = Mood.DARK) }
+
+    // As small as phones get.
+    @Robo(qualifiers = "w320dp-h568dp-xhdpi")
+    @Test fun tiny() = page(Page.HOME, Level.POWER, "tiny")
+
+    @Test fun nobodyThere() {
+        Hub.snap = Snapshot(me = Hub.snap.me)
+        page(Page.HOME, Level.BASIC, "alone")
+    }
+
+    @Test fun aQuestion() {
+        Hub.snap = Shapes.read("asks")
+        page(Page.HOME, Level.BASIC, "question")
+    }
+
+    @Test fun theWelcomeLeadsToTheApp() {
+        Hub.snap = Snapshot(me = Hub.snap.me)
+        look { copy(motion = false) }
+        rule.setContent { App(Gate.Open) }
+        shot("welcome-1")
+        rule.onNodeWithText("Let's go").performClick()
+        shot("welcome-2")
+        rule.onNodeWithText("Be its mic").performClick()
+        rule.onNodeWithText("Next").performClick()
+        shot("welcome-3")
+        assertEquals(Mode.MIC, Hub.look.mode)
+        // The computer connects, and the welcome goes on by itself.
+        Hub.snap = connected()
+        shot("welcome-4")
+        rule.onNodeWithText("Done").performClick()
+        rule.onNodeWithText("Devices").assertExists()
+        assertEquals(true, Hub.look.welcomed)
+    }
+}

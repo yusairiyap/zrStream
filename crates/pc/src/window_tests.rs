@@ -19,7 +19,7 @@ pub fn open(name: &str, cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<She
     cx.update(|cx| {
         gpui_kit::init(cx);
         hub::init(engine, cx);
-        hub::edit_look(cx, |l| l.animations = false);
+        hub::edit_look(cx, |l| (l.animations, l.seen_welcome) = (false, true));
     });
     let mut shell = None;
     let w = cx.open_window(size(px(1240.), px(840.)), |window, cx| {
@@ -92,4 +92,22 @@ fn turning_a_knob_makes_a_preset_of_ones_own(cx: &mut TestAppContext) {
         assert_eq!(c.own.len(), 1);
         assert_eq!((c.music.as_str(), c.own[0].tuning.kbps), (c.own[0].id.as_str(), 96));
     });
+}
+
+#[gpui_kit::test]
+fn the_welcome_leads_to_the_app(cx: &mut TestAppContext) {
+    let (w, shell) = open("welcome", cx);
+    cx.update(|cx| hub::edit_look(cx, |l| l.seen_welcome = false));
+    cx.run_until_parked();
+    click(w, "Phone as mic", cx);
+    click(w, "next", cx);
+    cx.read(|cx| {
+        assert_eq!((look(cx).mode, shell.read(cx).step), (Mode::Mic, 1));
+        assert!(!look(cx).seen_welcome);
+    });
+    // Nobody is here to connect to, and that must not lock anyone out.
+    click(w, "skip", cx);
+    cx.read(|cx| assert!(look(cx).seen_welcome));
+    click(w, "Sound", cx);
+    cx.read(|cx| assert_eq!(shell.read(cx).page, Page::Sound));
 }

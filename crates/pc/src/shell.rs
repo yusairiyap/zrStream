@@ -43,7 +43,9 @@ pub struct Shell {
     address: Entity<InputState>,
     name: Entity<InputState>,
     preset_name: Entity<InputState>,
-    qr: Option<(String, qrcode::QrCode)>,
+    pub qr: Option<(String, qrcode::QrCode)>,
+    /// How far the welcome is.
+    pub step: usize,
     noticed: u32,
     seconds: u32,
     _subs: Vec<Subscription>,
@@ -130,9 +132,14 @@ impl Shell {
             }),
             cx.observe_in(&hub, window, |this, _, window, cx| this.follow(window, cx)),
         ];
+        let show = !look(cx).seen_welcome;
         Self {
             page: Page::Home,
-            stage: cx.new(Stage::new),
+            stage: cx.new(|cx| {
+                let mut s = Stage::new(cx);
+                s.show = show;
+                s
+            }),
             knobs: cx.new(|cx| Knobs::new(window, cx)),
             here,
             there,
@@ -141,6 +148,7 @@ impl Shell {
             name,
             preset_name,
             qr: None,
+            step: 0,
             noticed: 0,
             seconds: 10,
             hub,
@@ -166,6 +174,7 @@ impl Shell {
                 .ok()
                 .map(|q| (link, q));
         }
+        self.move_on(cx);
         for n in new {
             self.noticed = n.id;
             use gpui_kit::component::notification::Notification;
@@ -198,22 +207,24 @@ impl Shell {
                         .child(logo(1.5, cx))
                         .child(div().font_weight(FontWeight::BOLD).child("zrStream")),
                 )
-                .child(
-                    div()
-                        .id("level")
-                        .child(segmented(
-                            "levels",
-                            [
-                                (Level::Basic, "Basic".into()),
-                                (Level::More, "More".into()),
-                                (Level::Power, "Power".into()),
-                            ],
-                            level(cx),
-                            cx,
-                            |v, _, cx| edit(cx, |c| c.level = v),
-                        ))
-                        .tip("How much of zrStream you see"),
-                )
+                .when(look(cx).seen_welcome, |d| {
+                    d.child(
+                        div()
+                            .id("level")
+                            .child(segmented(
+                                "levels",
+                                [
+                                    (Level::Basic, "Basic".into()),
+                                    (Level::More, "More".into()),
+                                    (Level::Power, "Power".into()),
+                                ],
+                                level(cx),
+                                cx,
+                                |v, _, cx| edit(cx, |c| c.level = v),
+                            ))
+                            .tip("How much of zrStream you see"),
+                    )
+                })
                 .text_color(k.text),
         )
     }
@@ -1557,6 +1568,15 @@ impl Shell {
                         cx,
                     ))
                     .child(row(
+                        "First steps",
+                        "The welcome from the start",
+                        Button::new("steps").small().label("Show").on_click(cx.listener(|this, _, _, cx| {
+                            this.step = 0;
+                            cx.defer(|cx| edit_look(cx, |l| l.seen_welcome = false));
+                        })),
+                        cx,
+                    ))
+                    .child(row(
                         "Video",
                         "Not there yet, it is on the roadmap",
                         Switch::new("video").checked(false).disabled(true),
@@ -1670,7 +1690,7 @@ pub fn logo(size: f32, cx: &App) -> impl IntoElement + use<> {
 }
 
 /// The code to scan. Always dark on white, or cameras do not see it.
-fn qr_code(q: &qrcode::QrCode) -> impl IntoElement + use<> {
+pub fn qr_code(q: &qrcode::QrCode) -> impl IntoElement + use<> {
     let n = q.width();
     let dark: Vec<bool> = q.to_colors().iter().map(|c| *c == qrcode::Color::Dark).collect();
     div().p_2().rounded(px(12.)).bg(white()).child(
@@ -1828,6 +1848,17 @@ impl Render for Shell {
             Page::Settings => self.settings(cx),
         };
         let key = SharedString::from(format!("{:?}", self.page));
+        if !look(cx).seen_welcome {
+            return v_flex()
+                .relative()
+                .size_full()
+                .bg(k.backdrop())
+                .text_color(k.text)
+                .font_family(UI_FONT)
+                .child(self.title_bar(cx))
+                .child(div().flex_1().min_h_0().child(self.welcome(cx)))
+                .children(ask.map(|a| self.question(&a, cx)));
+        }
         v_flex()
             .relative()
             .size_full()
