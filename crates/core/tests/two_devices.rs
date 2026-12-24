@@ -336,3 +336,27 @@ fn a_long_test_brings_back_all_it_measured() {
     let t = wait("the verdict", &phone, |s| s.test.as_ref()?.done.clone());
     assert!(t.up.loss < 5. && t.down.loss < 5., "{} {}", t.up.loss, t.down.loss);
 }
+
+#[test]
+fn two_phones_hear_each_other() {
+    let (tablet, phone) = (device("tablet", Kind::Tablet, 41_814), device("phone", Kind::Phone, 41_814));
+    let at = tablet.e.snapshot().me.link.replace("?h=", "?h=127.0.0.1,");
+    phone.e.send(Command::Open { at, way: LISTEN });
+    // Unlike a computer, a tablet does not hand out what it plays without a yes, code or not.
+    let ask = wait("the question", &tablet, |s| s.asks.first().cloned());
+    assert_eq!((ask.source, ask.kind), (Some(Source::System), Kind::Phone));
+    assert!(phone.e.snapshot().links.first().is_some_and(|l| !hears(l)));
+    tablet.e.send(Command::Answer { ask: ask.id, yes: true, always: true });
+    wait("the tablet's sound", &phone, |s| link(s).filter(|l| hears(l) && l.trouble.is_none()));
+    // The other way round, as a headset: its sound there, the phone's voice here.
+    let way = Way { give: Some(Source::Mic), take: Some(Source::System) };
+    phone.e.send(Command::Way { peer: tablet.e.id.clone(), way });
+    wait("the phone's voice", &tablet, |s| link(s).filter(hears));
+    wait("still its sound", &phone, |s| link(s).filter(hears));
+    // Now the phone sends what it plays, which was its own choice.
+    let way = Way { give: Some(Source::System), take: None };
+    phone.e.send(Command::Way { peer: tablet.e.id.clone(), way });
+    wait("the phone's sound", &tablet, |s| {
+        link(s).filter(|l| hears(l) && l.take.as_ref().is_some_and(|t| t.lane.source == Source::System))
+    });
+}

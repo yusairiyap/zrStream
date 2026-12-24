@@ -13,6 +13,7 @@ zrstream-core = { path = "../core" }
 anyhow = "1"
 serde_json = "1"
 libc = "0.2"
+qrcode = { version = "0.14", default-features = false }
 jni = "0.21"
 # AAudio, Android's way to its quickest sound path.
 ndk = { version = "0.9", default-features = false, features = ["audio", "api-level-29"] }

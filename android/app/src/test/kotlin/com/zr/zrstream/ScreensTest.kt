@@ -98,9 +98,7 @@ class ScreensTest {
 
     /** A tablet does not call itself a phone. */
     private fun noPhone() {
-        val said = rule.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text), useUnmergedTree = true).fetchSemanticsNodes()
-            .flatMap { n -> n.config[SemanticsProperties.Text].map { it.text } }
-        assertEquals(emptyList<String>(), said.filter { Regex("\\b[Pp]hones?\\b").containsMatchIn(it) })
+        assertEquals(emptyList<String>(), texts().filter { Regex("\\b[Pp]hones?\\b").containsMatchIn(it) })
     }
 
     // As small as phones get.
@@ -135,6 +133,36 @@ class ScreensTest {
         rule.onNodeWithText("Devices").assertExists()
         assertEquals(true, Hub.look.welcomed)
     }
+
+    /** Two phones, or a phone and a tablet: nobody is called a PC. */
+    @Test fun phoneAndTablet() {
+        val s = connected()
+        val l = s.links.first().copy(name = "Galaxy Tab", kind = Kind.TABLET, os = "Android 16")
+        Hub.snap = s.copy(links = listOf(l), devices = s.devices.take(1).map { it.copy(id = l.peer, name = l.name, kind = Kind.TABLET, linked = true, online = true) })
+        page(Page.HOME, Level.BASIC, "with-tablet")
+        rule.onNodeWithText("Hear the tablet").assertExists()
+        // The tablet hears this phone and speaks to it, which this phone would not pick by itself.
+        Hub.snap = Hub.snap.copy(links = listOf(l.copy(give = l.give?.copy(lane = Lane(Source.SYSTEM)), take = l.take?.copy(lane = Lane(Source.MIC)))))
+        shot("with-tablet-back")
+        rule.onNodeWithText("Headset there").assertExists()
+        noPc()
+        Hub.snap = Hub.snap.copy(links = listOf(l.copy(name = "Pixel 8", kind = Kind.PHONE)))
+        shot("with-phone")
+        rule.onNodeWithText("Hear the other phone").assertExists()
+        noPc()
+    }
+
+    @Test fun nobodyKnowsYetWhichOne() {
+        val some = connected().devices.first().copy(linked = false, online = true)
+        Hub.snap = Snapshot(me = Hub.snap.me, devices = listOf(some.copy(id = "a", kind = Kind.PC), some.copy(id = "b", kind = Kind.TABLET)))
+        page(Page.HOME, Level.BASIC, "several")
+        rule.onNodeWithText("Hear the other device").assertExists()
+    }
+
+    private fun texts() = rule.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text), useUnmergedTree = true).fetchSemanticsNodes()
+        .flatMap { n -> n.config[SemanticsProperties.Text].map { it.text } }
+
+    private fun noPc() = assertEquals(emptyList<String>(), texts().filter { Regex("PC|[Cc]omputer").containsMatchIn(it) })
 
     /** With everything moving, as people have it: things come, go and trade places, and end up where they belong. */
     @Test fun moving() {

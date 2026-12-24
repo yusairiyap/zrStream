@@ -68,7 +68,7 @@ fun SettingsPage(gate: Gate) {
         OutlinedTextField(name, { v -> name = v.take(40); Hub.edit { copy(name = v.take(40)) } }, Modifier.fillMaxWidth(), label = { Text("Name that others see") }, placeholder = { Text(Hub.snap.me.name) }, singleLine = true)
         Flip("Let others find it", "Off: only by address or code", c.visible) { Hub.edit { copy(visible = it) } }
         Flip("Reconnect", "When the connection breaks", c.reconnect) { Hub.edit { copy(reconnect = it) } }
-        Flip("Stay ready", "Your computers can connect while the app is closed", l.stay) { on ->
+        Flip("Stay ready", "Your other devices can connect while the app is closed", l.stay) { on ->
             val need = if (Build.VERSION.SDK_INT >= 33) listOf(Manifest.permission.POST_NOTIFICATIONS) else emptyList()
             gate.ask(need) {
                 Hub.editLook { copy(stay = on) }

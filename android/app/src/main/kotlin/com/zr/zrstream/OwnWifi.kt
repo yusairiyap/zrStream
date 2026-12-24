@@ -54,6 +54,12 @@ object OwnWifi {
         runCatching { wifi.startLocalOnlyHotspot(back, null) }.onFailure { trouble = "Android asks for the permission and for Wi-Fi and location to be on" }
     }
 
+    /** What the camera of a phone understands. */
+    fun code(name: String): String {
+        fun safe(s: String) = s.replace(Regex("""[\\;,:"]""")) { "\\" + it.value }
+        return "WIFI:T:WPA;S:${safe(name)};P:${safe(password)};;"
+    }
+
     fun stop() {
         held?.close()
         end()

@@ -10086,6 +10086,7 @@ dependencies = [
  "jni 0.21.1",
  "libc",
  "ndk",
+ "qrcode",
  "serde_json",
  "zrstream-core",
 ]

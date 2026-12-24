@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -28,7 +29,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.Devices
+import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
@@ -42,6 +44,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -50,11 +53,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.zr.zrstream.mine
 import com.zr.zrstream.Gate
 import com.zr.zrstream.Hub
 import com.zr.zrstream.Level
 import com.zr.zrstream.Mode
+import com.zr.zrstream.line
+import com.zr.zrstream.mine
+import com.zr.zrstream.title
 
 private const val STEPS = 4
 
@@ -82,11 +87,11 @@ fun Welcome(gate: Gate, first: Int = 0) {
             label = "step",
         ) { s ->
             when (s) {
-                0 -> Step("Your PC and your phone, one sound".mine, "Hear the computer on this phone, or make the phone its microphone. Free, without ads, and nothing leaves your network.".mine, "Let's go", { step = 1 }) {
+                0 -> Step("Your PC and your phone, one sound".mine, "Hear the computer on this phone, or make the phone its microphone. Free, without ads, and nothing leaves your network.".mine + " It works between phones and tablets too.", "Let's go", { step = 1 }) {
                     Pane { Stage(high = 210.dp, show = true) }
                 }
                 1 -> Step("What first?", "You can switch at any time.", "Next", { step = 2 }) {
-                    for (mode in Mode.entries.filter { it != Mode.ROOM }) Wish(mode)
+                    for (mode in Mode.entries.filter { !it.rare }) Wish(mode)
                 }
                 2 -> Find(gate)
                 else -> Step("It works", "How much would you like to see? Basic is enough for most.", "Done", done) {
@@ -128,8 +133,8 @@ private fun Wish(m: Mode) {
         Row(Modifier.padding(16.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
             Icon(iconOf(m), null, Modifier.size(28.dp))
             Column {
-                Text(m.title, style = MaterialTheme.typography.titleMedium)
-                Text(m.line.mine, style = MaterialTheme.typography.bodyMedium)
+                Text(m.title(), style = MaterialTheme.typography.titleMedium)
+                Text(m.line(), style = MaterialTheme.typography.bodyMedium)
             }
         }
     }
@@ -148,14 +153,16 @@ private fun Amount(l: Level, name: String, line: String) {
     }
 }
 
-/** Get the other half, and connect. Computers show up by themselves. */
+/** Get the other half, and connect. Devices show up by themselves. */
 @Composable
 private fun Find(gate: Gate) {
     val context = LocalContext.current
     val c = MaterialTheme.colorScheme
     val calling = Hub.snap.calling
     val here = Hub.snap.devices.filter { it.online }
-    Step("Now your computer", "Open zrStream there, on the same Wi-Fi. It shows up here by itself.", null, {}) {
+    var mine by rememberSaveable { mutableStateOf(false) }
+    var get by rememberSaveable { mutableStateOf(false) }
+    Step("Now the other device", "A PC, a phone or a tablet. Open zrStream there, on the same Wi-Fi. It shows up here by itself.", null, {}) {
         Pane {
             Show(calling) { calling ->
                 Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) {
@@ -172,7 +179,7 @@ private fun Find(gate: Gate) {
             Show(calling == null && here.isEmpty()) {
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     LoadingIndicator(Modifier.size(56.dp))
-                    Text("Looking for your computer…", style = MaterialTheme.typography.titleMedium)
+                    Text("Looking for other devices…", style = MaterialTheme.typography.titleMedium)
                 }
             }
             Each(if (calling == null) here else emptyList(), { it.id }) { d ->
@@ -182,16 +189,23 @@ private fun Find(gate: Gate) {
                 }
             }
         }
-        Pane("Not on the computer yet?", Icons.Rounded.Computer) {
-            Text("Get it from github.com/yusairiyap/zrStream/releases. It is one file, there is nothing to install.", style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant)
-            FilledTonalButton({
+        Pane("Not on it yet?", Icons.Rounded.Devices) {
+            Text("Get it from github.com/yusairiyap/zrStream/releases: zrStream.exe for a PC, zrStream.apk for a phone or tablet.", style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant)
+            Show(get) { Box(Modifier.fillMaxWidth(), Alignment.Center) { Code("$PROJECT/releases/latest/download/zrStream.apk") } }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { FilledTonalButton({
                 val i = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "$PROJECT/releases/latest")
                 context.startActivity(Intent.createChooser(i, null))
             }) { ButtonFace(Icons.Rounded.Share, "Send me the link") }
+                FilledTonalButton({ get = !get }) { ButtonFace(Icons.Rounded.QrCode2, "Code for a phone") }
+            }
         }
         Pane("It does not show up?", Icons.Rounded.QrCodeScanner) {
-            Text("Scan the code in the computer's window. That also works across networks that hide devices from each other.", style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant)
-            FilledTonalButton({ gate.scan() }) { ButtonFace(Icons.Rounded.QrCodeScanner, "Scan code") }
+            Text("One scans the code of the other. A PC shows it in its window. That also works across networks that hide devices from each other.", style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant)
+            Show(mine) { MyCode() }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledTonalButton({ gate.scan() }) { ButtonFace(Icons.Rounded.QrCodeScanner, "Scan code") }
+                FilledTonalButton({ mine = !mine }) { ButtonFace(Icons.Rounded.QrCode2, "My code") }
+            }
         }
     }
 }

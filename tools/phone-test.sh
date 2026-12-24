@@ -49,6 +49,19 @@ tap() {
 }
 
 until_says "^link" 20
+# The code another phone scans, from the welcome.
+adb shell am start -W -n com.zr.zrstream/.MainActivity > /dev/null
+tap "Let[^\"]*go" 30 welcome && tap Next 20 what-first || fail "no welcome"
+sleep 1
+adb shell input swipe 300 1200 300 200 300
+tap "My code" 20 find || fail "no code to show"
+sleep 1
+adb shell input swipe 300 1200 300 200 300
+sleep 1
+picture code
+adb shell pidof com.zr.zrstream > /dev/null || fail "showing the code crashed it"
+echo "ok: it shows its code"
+
 # Inside the emulator this machine is 10.0.2.2.
 link=$(sed -n 's/^link //p' "$OUT/pc.log" | sed 's/h=[^&]*/h=10.0.2.2/')
 adb shell am start -W -a android.intent.action.VIEW -d "'$link'" com.zr.zrstream

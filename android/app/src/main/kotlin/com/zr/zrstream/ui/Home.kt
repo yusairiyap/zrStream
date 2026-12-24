@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Router
 import androidx.compose.material.icons.rounded.SettingsVoice
@@ -68,8 +69,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.movableContentOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -81,9 +82,9 @@ import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.zr.zrstream.mine
 import com.zr.zrstream.Found
 import com.zr.zrstream.Gate
 import com.zr.zrstream.Hub
@@ -94,6 +95,9 @@ import com.zr.zrstream.Mode
 import com.zr.zrstream.OwnWifi
 import com.zr.zrstream.Source
 import com.zr.zrstream.Way
+import com.zr.zrstream.line
+import com.zr.zrstream.mine
+import com.zr.zrstream.title
 import kotlin.math.roundToInt
 
 fun iconOf(k: Kind) = when (k) {
@@ -108,6 +112,7 @@ fun iconOf(m: Mode) = when (m) {
     Mode.PLAY -> Icons.Rounded.CloudUpload
     Mode.HEADSET -> Icons.Rounded.HeadsetMic
     Mode.ROOM -> Icons.Rounded.SettingsVoice
+    Mode.LEND -> Icons.Rounded.SettingsVoice
 }
 
 fun iconOfPreset(id: String) = when (id) {
@@ -141,13 +146,13 @@ fun Home(gate: Gate) {
 private fun Modes(gate: Gate) {
     val link = Hub.link
     val now = if (link != null) Mode.of(link) else Hub.look.mode
-    val shown = Mode.entries.filter { it != Mode.ROOM || Hub.config.level == Level.POWER }
+    val shown = Mode.entries.filter { !it.rare || it == now || Hub.config.level == Level.POWER }
     val later = remember { movableContentOf<Modifier> { Later(it) } }
     Column(Modifier.glide(), Arrangement.spacedBy(8.dp)) {
         for (pair in shown.chunked(2)) {
             Row(Modifier.height(IntrinsicSize.Min), Arrangement.spacedBy(8.dp)) {
                 for (m in pair) {
-                    Tile(m.title, m.line.mine, iconOf(m), m == now, Modifier.weight(1f).fillMaxHeight().arrive()) {
+                    Tile(m.title(), m.line(), iconOf(m), m == now, Modifier.weight(1f).fillMaxHeight().arrive()) {
                         Hub.editLook { copy(mode = m) }
                         if (link != null) gate.pass(m.way) { Hub.way(link.peer, m) }
                     }
@@ -283,6 +288,7 @@ private fun Devices(gate: Gate) {
     val list = Hub.snap.devices.filter { it.online || it.linked || Hub.config.level >= Level.MORE }
     var address by rememberSaveable { mutableStateOf(false) }
     var cable by rememberSaveable { mutableStateOf(false) }
+    var code by rememberSaveable { mutableStateOf(false) }
     val more = Hub.config.level >= Level.MORE
     Pane("Devices", Icons.Rounded.Router) {
         Each(list, { it.id }) { DeviceLine(it, gate) }
@@ -298,20 +304,22 @@ private fun Devices(gate: Gate) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 LoadingIndicator(Modifier.size(40.dp))
                 Text(
-                    "Looking for computers. Open zrStream there, on the same Wi-Fi or on this phone's hotspot.".mine,
+                    "Looking for other devices. Open zrStream there, on the same Wi-Fi or on this phone's hotspot.".mine,
                     Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             FilledTonalButton({ gate.scan() }) { ButtonFace(Icons.Rounded.QrCodeScanner, "Scan code") }
-            FilledTonalButton({ address = !address; cable = false }) { ButtonFace(Icons.Rounded.Keyboard, "Address") }
-            FilledTonalButton({ cable = !cable; address = false }) { ButtonFace(Icons.Rounded.Usb, "Cable") }
+            FilledTonalButton({ code = !code; address = false; cable = false }) { ButtonFace(Icons.Rounded.QrCode2, "My code") }
+            FilledTonalButton({ address = !address; cable = false; code = false }) { ButtonFace(Icons.Rounded.Keyboard, "Address") }
+            FilledTonalButton({ cable = !cable; address = false; code = false }) { ButtonFace(Icons.Rounded.Usb, "Cable") }
         }
+        Show(code) { MyCode() }
         Show(address) { Address(gate) }
         Show(cable) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("A cable is the steadiest way, and there are two:", style = MaterialTheme.typography.bodyMedium)
+                Text("A cable to a computer is the steadiest way, and there are two:", style = MaterialTheme.typography.bodyMedium)
                 Text(
                     "1. Turn on USB tethering in Android's hotspot settings. The computer then shows up here.\n" +
                         "2. With USB debugging on, click \u201cUSB cable\u201d in the computer's window.",
@@ -377,14 +385,24 @@ private fun Address(gate: Gate) {
     }
 }
 
-/** Without a router: the computer joins a Wi-Fi made here. */
+/** For another phone or tablet to scan. A PC finds us by itself. */
+@Composable
+fun MyCode() = Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) {
+    Code(Hub.snap.me.link)
+    Text(
+        "Scan it with zrStream or the camera of the other device, and they are connected", Modifier.widthIn(max = 300.dp),
+        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
+    )
+}
+
+/** Without a router: the other device joins a Wi-Fi made here. */
 @Composable
 private fun DirectWifi(gate: Gate) {
     val context = LocalContext.current
     val name = OwnWifi.name
     Line(
         "Direct Wi-Fi",
-        OwnWifi.trouble ?: if (name == null) "No router, no detour. The computer joins this phone".mine else "Join this Wi-Fi on the computer, then come back",
+        OwnWifi.trouble ?: if (name == null) "No router, no detour. The other device joins this phone".mine else "Join this Wi-Fi on the other device, then come back",
     ) {
         FilledTonalButton({
             if (name != null) {
@@ -398,6 +416,8 @@ private fun DirectWifi(gate: Gate) {
         Column(Modifier.clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.primaryContainer).padding(14.dp).fillMaxWidth()) {
             Text(n, style = MaterialTheme.typography.titleMedium)
             Text("Password: ${OwnWifi.password}", style = MaterialTheme.typography.bodyLarge)
+            Box(Modifier.fillMaxWidth().padding(top = 10.dp), Alignment.Center) { Code(OwnWifi.code(n)) }
+            Text("The camera of a phone or tablet joins with this code", Modifier.fillMaxWidth().padding(top = 8.dp), style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
         }
     }
 }

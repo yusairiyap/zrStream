@@ -31,6 +31,9 @@ object Core {
     external fun meters(peer: String, bands: FloatArray)
     external fun echo(cancel: Boolean)
 
+    /** A code to scan: a line for each row, `#` where it is dark. */
+    external fun code(text: String): String
+
     /** Why nothing is [heard], or nothing if all is well. */
     external fun unheard(why: String)
     external fun heard(sound: ByteBuffer, frames: Int)

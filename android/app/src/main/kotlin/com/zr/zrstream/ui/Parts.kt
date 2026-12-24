@@ -4,6 +4,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -37,6 +38,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -49,7 +52,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.zr.zrstream.Core
 import com.zr.zrstream.Hub
+import kotlin.math.floor
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
@@ -193,3 +198,22 @@ fun Tag(text: String, color: Color, icon: ImageVector? = null) {
 fun ms(v: Float) = if (v < 10) "${(v * 10).roundToInt() / 10f}" else "${v.roundToInt()}"
 
 fun rate(kbps: Float) = if (kbps >= 1000) "${(kbps / 100).roundToInt() / 10f} Mbit/s" else "${kbps.roundToInt()} kbit/s"
+
+/** A code to scan, always dark on light, or many cameras do not see it. */
+@Composable
+fun Code(text: String, modifier: Modifier = Modifier) {
+    val rows = remember(text) { if (Core.there) Core.code(text).lines() else emptyList() }
+    Squares(rows, modifier)
+}
+
+@Composable
+fun Squares(rows: List<String>, modifier: Modifier = Modifier) {
+    Canvas(modifier.size(208.dp).clip(RoundedCornerShape(16.dp)).background(Color.White).padding(16.dp).semantics { contentDescription = "A code to scan" }) {
+        // Whole pixels, so that no light lines show between the squares.
+        val side = floor(size.width / rows.size.coerceAtLeast(1))
+        val edge = (size.width - side * rows.size) / 2
+        rows.forEachIndexed { y, row ->
+            row.forEachIndexed { x, c -> if (c == '#') drawRect(Color.Black, Offset(edge + x * side, edge + y * side), Size(side, side)) }
+        }
+    }
+}

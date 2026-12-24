@@ -22,6 +22,7 @@ After that they find each other by themselves.
 ## What you can do
 
 - 🎧 **Four ways, one tap each.** PC to phone, phone as microphone, phone to PC, or headset: both together.
+- 🔁 **Phone to phone, too.** Or phone to tablet, either way round, without a PC. Scan the code of one with the other, even without a router: *More* has a Wi-Fi of its own.
 - 📱 **Several devices at once.** One PC on many phones, or many PCs on one phone, each with its own volume and pause.
 - 🎚️ **Presets that mean something.** Auto, Gaming, Movies, Hi-Fi, Voice, Rock solid and Battery saver. Move any slider and it becomes your own.
 - 🧪 **A test that gives you an answer.** It sends packets like those of real sound, plays back what arrived against *every* preset, and says which one holds on your network, and how quick it is.

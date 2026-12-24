@@ -50,8 +50,8 @@ class StreamService : Service() {
                     override fun onPlay() = hold(false)
                     override fun onPause() = hold(true)
                     override fun onStop() = all { Hub.disconnect(it.peer) }
-                    override fun onSkipToNext() = all { Hub.key(it.peer, "next") }
-                    override fun onSkipToPrevious() = all { Hub.key(it.peer, "previous") }
+                    override fun onSkipToNext() = skip("next")
+                    override fun onSkipToPrevious() = skip("previous")
                     override fun onCustomAction(action: String, extras: Bundle?) = onStop()
                 },
             )
@@ -63,8 +63,8 @@ class StreamService : Service() {
         when (i?.action) {
             PAUSE -> hold(true)
             PLAY -> hold(false)
-            NEXT -> all { Hub.key(it.peer, "next") }
-            PREVIOUS -> all { Hub.key(it.peer, "previous") }
+            NEXT -> skip("next")
+            PREVIOUS -> skip("previous")
             LEAVE -> {
                 all { Hub.disconnect(it.peer) }
                 Hub.send("stop")
@@ -88,20 +88,26 @@ class StreamService : Service() {
 
     private fun all(f: (LinkView) -> Unit) = Hub.snap.links.forEach(f)
 
+    /** Only to who plays for us. Two phones would otherwise pass the same key back and forth. */
+    private fun skip(key: String) = all { if (it.take?.lane?.source == Source.SYSTEM) Hub.key(it.peer, key) }
+
     private fun hold(on: Boolean) = all { Hub.pause(it.peer, on) }
 
     fun show(s: Snapshot, force: Boolean = false) {
         val l = s.links.firstOrNull()
+        val ask = s.asks.firstOrNull()
         val title = when {
+            ask != null -> ask.name
             s.links.size > 1 -> "${s.links.size} devices"
             l != null -> l.name
             s.calling != null -> s.calling.name
             else -> "Ready for others"
         }
         val text = when {
+            ask != null -> "Has a question. Tap to answer"
             l != null && l.paused -> "Paused"
             l?.trouble != null -> l.trouble
-            l != null -> Mode.of(l)?.title ?: "Connected"
+            l != null -> Mode.of(l)?.title(l.kind) ?: "Connected"
             s.calling != null -> s.calling.step
             else -> "They can connect to this phone".mine
         }

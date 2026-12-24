@@ -1,6 +1,6 @@
 # zrStream
 
-Sound between a PC and phones or tablets, both ways. One engine in Rust, a PC app in Rust with GPUI (`gpui-kit`), an Android app in Kotlin with Compose (Material 3 Expressive). The name is written zrStream.
+Sound between PCs, phones and tablets, both ways and in any pair. One engine in Rust, a PC app in Rust with GPUI (`gpui-kit`), an Android app in Kotlin with Compose (Material 3 Expressive). The name is written zrStream.
 
 Goals, in order: sound without holes, little delay, easy to start with, everything adjustable, small and light. When they clash, the earlier one wins.
 
@@ -62,7 +62,7 @@ CI does these, builds the exe on Windows, and runs the finished APK on an emulat
 - Changing a type in the snapshot, config or presets: change `Model.kt` too, then write the fixture again: `cargo run -q -p zrstream-core --features demo --example shapes > android/app/src/test/resources/shapes.json`. `ShapesTest` fails on a field Kotlin does not know.
 - Both apps have the same pages, names, levels (Basic, More, Power) and accents. Change one, change the other.
 - A new option belongs to a level. Basic stays: connect, pick a mode, pick a preset, volume.
-- Texts are short, plain and say what happens. On Android, words about this device go through `.mine`; on the PC, words about the other one through `their()`. Never "phone" on a tablet.
+- Texts are short, plain and say what happens. On Android, words about this device go through `.mine`, words about the other one say "the PC" and go through `.about(kind)`, or `Mode.title()` and `Mode.line()`; on the PC, words about the other one through `their()`. Never "phone" on a tablet.
 - Nothing jumps. Android: `Show`, `Each`, `Swap`, `Beside` and `Modifier.glide()` from `Motion.kt` instead of a bare `if`. PC: `reveal` and `glide` from `ui.rs`. Sizes never on a spring: it overshoots below zero and crashes. All of it obeys the Motion switch.
 - Windows: `sound.rs` opens devices through `host()` and `opened()`, never cpal directly. Drivers with effects are picky about threads. What is clickable in the title bar needs `.occlude()`, or Windows takes the click.
 - When there is no sound, the app says why, on both sides: `Engine::unheard`, `Ctl::Trouble`.

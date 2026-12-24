@@ -7,6 +7,7 @@ Versions are `major.minor.patch`: patch for fixes, minor for new things, major w
 The first one. Sound between your PC and your phone or tablet, both ways.
 
 - **Hear the PC on the phone**, use the phone as the PC's microphone, play the phone's sound on the PC, or both at once as a headset.
+- **Between phones and tablets too**, without a PC. Each shows a code the other can scan, and always asks before it lets others hear it.
 - **Little delay, few dropouts.** The buffer follows your network, clocks that differ are evened out, and what gets lost is asked for again or hidden.
 - **Seven presets**: Auto, Gaming, Movies, Hi-Fi (24 bit, uncompressed), Voice, Rock solid and Battery saver. Change anything and it becomes your own.
 - **A connection test** that plays your network back against every preset, then says which one to use. Nothing needs to play for it.

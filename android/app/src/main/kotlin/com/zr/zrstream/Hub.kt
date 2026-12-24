@@ -27,6 +27,23 @@ private val PHONE = Regex("\\b([Pp])hone(s?)\\b")
 val String.mine: String
     get() = if (Hub.snap.me.kind != Kind.TABLET) this else PHONE.replace(this) { (if (it.groupValues[1] == "P") "Tablet" else "tablet") + it.groupValues[2] }
 
+private val THE_PC = Regex("\\bthe PC\\b")
+
+/** Words about the other device, which are written for a PC. Comes after [mine], or a tablet's "other phone" is lost. */
+fun String.about(other: Kind?): String {
+    val name = when {
+        other == Kind.PC -> return this
+        other == null -> "other device"
+        else -> (if (other == Hub.snap.me.kind) "other " else "") + if (other == Kind.TABLET) "tablet" else "phone"
+    }
+    return THE_PC.replace(this, "the $name")
+}
+
+/** What a mode is called, and what it does, with the device it is for. */
+fun Mode.title(other: Kind? = Hub.other) = title.about(other)
+
+fun Mode.line(other: Kind? = Hub.other) = line.mine.about(other)
+
 /** What the whole app looks at: a fresh picture of the core, and the settings. */
 object Hub {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -41,6 +58,13 @@ object Hub {
     /** The device on the stage, when more than one is connected. */
     var picked by mutableStateOf<String?>(null)
     val link by derivedStateOf { snap.links.find { it.peer == picked } ?: snap.links.firstOrNull() }
+
+    /** What the other one is: connected, about to be, or the only kind around. Nothing when there are several. */
+    val other: Kind? by derivedStateOf {
+        val calling = snap.calling?.id?.let { id -> snap.devices.find { it.id == id } }
+        val around = snap.devices.filter { it.online }.map { it.kind }.distinct()
+        link?.kind ?: calling?.kind ?: if (around.isEmpty()) Kind.PC else around.singleOrNull()
+    }
     val look by derivedStateOf {
         config.look["android"]?.let { runCatching { json.decodeFromJsonElement<Look>(it) }.getOrNull() } ?: Look()
     }

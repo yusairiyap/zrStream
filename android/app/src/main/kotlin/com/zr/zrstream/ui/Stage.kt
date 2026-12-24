@@ -49,7 +49,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.zr.zrstream.mine
 import com.zr.zrstream.Core
 import com.zr.zrstream.Hub
 import com.zr.zrstream.Kind
@@ -57,6 +56,8 @@ import com.zr.zrstream.LinkView
 import com.zr.zrstream.Mode
 import com.zr.zrstream.Road
 import com.zr.zrstream.Visual
+import com.zr.zrstream.about
+import com.zr.zrstream.mine
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.pow
@@ -130,7 +131,7 @@ fun Stage(modifier: Modifier = Modifier, high: Dp = 172.dp, show: Boolean = fals
     val into = mode?.way?.take != null
     val live = show || link != null && !link.paused
     val pulse = rememberPulse(link, calling != null, signs.motion && look.visual != Visual.CALM, show)
-    val other = link?.kind ?: Kind.PC
+    val other = Hub.other ?: Kind.PC
     val me = Hub.snap.me
 
     // Lines come, go and change colour instead of being there at once.
@@ -167,7 +168,7 @@ fun Stage(modifier: Modifier = Modifier, high: Dp = 172.dp, show: Boolean = fals
             }
         }
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-            Name(link?.name ?: calling?.name ?: "Your computer", TextAlign.Start)
+            Name(link?.name ?: calling?.name ?: if (Hub.other == Kind.PC) "Your computer" else "the PC".about(Hub.other).removePrefix("the ").replaceFirstChar { it.uppercase() }, TextAlign.Start)
             Name(me.name.ifEmpty { "This phone".mine }, TextAlign.End)
         }
     }
@@ -203,7 +204,7 @@ private fun Headline(link: LinkView?, mode: Mode?) {
         link != null -> Head.Words("Waiting for sound", true)
         calling?.code != null -> Head.Code(calling.code, calling.step)
         calling != null -> Head.Words("${calling.step} ${calling.name}", true)
-        else -> Head.Words("Pick your computer below", false)
+        else -> Head.Words("Pick a device below", false)
     }
     // Another delay is the same headline, other words are not.
     Swap(head, Modifier.fillMaxWidth(), Alignment.Center, { if (it is Head.Words) it.text else it::class }) { h ->

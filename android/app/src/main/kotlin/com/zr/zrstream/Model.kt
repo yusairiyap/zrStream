@@ -171,7 +171,7 @@ data class Look(
     val welcomed: Boolean = false,
 )
 
-/** What to do, seen from the phone. */
+/** What to do, seen from this device. The words are for a PC, see `about` in Hub.kt. */
 @Serializable
 enum class Mode(val title: String, val line: String, val way: Way) {
     HEAR("Hear the PC", "Its sound plays here", Way(take = Source.SYSTEM)),
@@ -179,7 +179,13 @@ enum class Mode(val title: String, val line: String, val way: Way) {
     PLAY("Play on the PC", "This phone's sound goes there", Way(give = Source.SYSTEM)),
     HEADSET("Headset", "Hear the PC and speak to it", Way(give = Source.MIC, take = Source.SYSTEM)),
     ROOM("Hear its mic", "The room the PC is in", Way(take = Source.MIC)),
+
+    /** The other end of [HEADSET], for when two phones are connected. */
+    LEND("Headset there", "Plays this phone, speaks to it", Way(give = Source.SYSTEM, take = Source.MIC)),
     ;
+
+    /** Not among the first choices. */
+    val rare get() = this == ROOM || this == LEND
 
     /** Which of the two presets counts. */
     val voice get() = this == MIC || this == ROOM

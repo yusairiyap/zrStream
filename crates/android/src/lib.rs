@@ -239,6 +239,17 @@ pub extern "system" fn Java_com_zr_zrstream_Core_echo(_: JNIEnv, _: JClass, canc
     ECHO.store(cancel != 0, Relaxed);
 }
 
+/// A code to scan: a line for each row, `#` where it is dark.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_zr_zrstream_Core_code(mut env: JNIEnv, _: JClass, what: JString) -> jstring {
+    let what = text(&mut env, &what);
+    let rows = qrcode::QrCode::with_error_correction_level(what, qrcode::EcLevel::L).map(|q| {
+        let row = |r: &[qrcode::Color]| r.iter().map(|c| c.select('#', ' ')).collect::<String>();
+        q.to_colors().chunks(q.width()).map(row).collect::<Vec<_>>().join("\n")
+    });
+    give(&mut env, rows.unwrap_or_default())
+}
+
 /// Why what the phone plays cannot be heard. Empty when it can.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_zr_zrstream_Core_unheard(mut env: JNIEnv, _: JClass, why: JString) {

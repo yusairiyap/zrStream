@@ -83,7 +83,7 @@ class MainActivity : ComponentActivity(), Gate {
         GmsBarcodeScanning.getClient(this, o).startScan()
             .addOnSuccessListener { c ->
                 val text = c.rawValue.orEmpty()
-                if (text.startsWith("zrstream://")) open(text) else Talk.say("That is not zrStream's code. It is on the left in the computer's window.")
+                if (text.startsWith("zrstream://")) open(text) else Talk.say("That is not zrStream's code. On a PC it is on the left, elsewhere under \u201cMy code\u201d.")
             }
             .addOnFailureListener { Talk.say("This phone cannot scan here. Use its camera app, or type the address.".mine) }
     }
