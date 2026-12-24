@@ -8,3 +8,4 @@
 /android/key.properties
 /android/*.jks
 .idea
+/android/*/build/
