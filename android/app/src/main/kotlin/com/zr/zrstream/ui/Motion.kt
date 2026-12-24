@@ -1,7 +1,12 @@
 package com.zr.zrstream.ui
 
+import androidx.activity.BackEventCompat
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
@@ -10,7 +15,11 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.EaseOutCubic
 import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.SeekableTransitionState
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
@@ -22,17 +31,28 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MotionScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -41,6 +61,9 @@ import androidx.compose.ui.layout.LookaheadScope
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 // How things come, go and move. All of it asks the theme's motion scheme, so the switch under
 // Settings turns off all of it.
@@ -174,6 +197,77 @@ fun <T> Swap(
         contentAlignment = at, label = "swap", contentKey = key,
     ) { content(it) }
 }
+
+/**
+ * Whole screens that take each other's place. Going back follows the finger: the screen shrinks
+ * towards the edge and shows what is under it, and comes back if the finger changes its mind.
+ * [back] is where that leads, or nothing when Android should close the app.
+ */
+@Composable
+fun <T : Any> Screens(
+    now: T, back: T?, onBack: () -> Unit, modifier: Modifier = Modifier,
+    forth: AnimatedContentTransitionScope<T>.() -> ContentTransform, content: @Composable (T) -> Unit,
+) {
+    val seek = remember { SeekableTransitionState(now) }
+    val scope = rememberCoroutineScope()
+    val still = MaterialTheme.motionScheme === Still
+    var leaving by remember { mutableStateOf(false) }
+    var toRight by remember { mutableStateOf(true) }
+    // Each one gone back to lies under the one before.
+    var low by remember { mutableFloatStateOf(0f) }
+    // Another one while the finger is still there, or while it goes back, wins.
+    var returning by remember { mutableStateOf<Job?>(null) }
+    LaunchedEffect(now) {
+        returning?.cancel()
+        if (still) seek.snapTo(now) else seek.animateTo(now)
+        leaving = false
+    }
+    PredictiveBackHandler(back != null) { events ->
+        val to = back ?: return@PredictiveBackHandler
+        returning?.cancel()
+        leaving = true
+        low--
+        try {
+            events.collect { e ->
+                toRight = e.swipeEdge == BackEventCompat.EDGE_LEFT
+                if (!still) seek.seekTo(e.progress * HELD, to)
+            }
+            onBack()
+        } catch (e: CancellationException) {
+            returning = scope.launch {
+                val from = seek.currentState
+                animate(seek.fraction, 0f, animationSpec = tween(200)) { v, _ -> launch { if (seek.currentState == from && v > 0f) seek.seekTo(v, to) } }
+                seek.snapTo(from)
+                leaving = false
+            }
+            throw e
+        }
+    }
+    val c = MaterialTheme.colorScheme
+    val edge = RoundedCornerShape(32.dp)
+    rememberTransition(seek, "screens").AnimatedContent(
+        modifier,
+        transitionSpec = {
+            if (still) {
+                EnterTransition.None togetherWith ExitTransition.None
+            } else if (leaving) {
+                val out = scaleOut(tween(GO, easing = LinearEasing), 0.8f) + fadeOut(tween(GO / 2, GO / 2)) +
+                    slideOutHorizontally(tween(GO, easing = LinearEasing)) { if (toRight) it / 8 else -it / 8 }
+                (scaleIn(tween(GO), 0.95f) + fadeIn(tween(GO / 3))).togetherWith(out).apply { targetContentZIndex = low }
+            } else {
+                forth()
+            }
+        },
+    ) { s ->
+        // The one that leaves is a card on top of the other.
+        val card = leaving && transition.targetState != EnterExitState.Visible
+        Box(if (card) Modifier.shadow(12.dp, edge).background(c.background).border(1.dp, c.outlineVariant, edge) else Modifier) { content(s) }
+    }
+}
+
+/** How long going back takes, in ms, and how much of that a finger alone can do. */
+private const val GO = 360
+private const val HELD = 0.5f
 
 /** Things below each other. The gap before one that comes or goes grows and shrinks with it. */
 @Composable

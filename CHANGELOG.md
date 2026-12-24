@@ -19,5 +19,5 @@ The first one. Sound between your PC and your phone or tablet, both ways.
 - **Controls in the notifications**, on the lock screen, on headphones and in the quick settings.
 - **Phones and tablets**, light, dark or black, in seven colours or those of your wallpaper.
 - **It says why there is no sound**, on both screens: an app that does not let itself be heard (Spotify, most video services), a speaker that does not open, a question that waits for a yes. And it tries again by itself.
-- **Everything moves** instead of jumping: numbers run, lines wake up, cards slide to their new place. One switch turns that off.
+- **Everything moves** instead of jumping: numbers run, lines wake up, cards slide to their new place. Going back on Android follows your finger, and light fades into dark. One switch turns that off.
 - Video is not there yet. It is on the roadmap.

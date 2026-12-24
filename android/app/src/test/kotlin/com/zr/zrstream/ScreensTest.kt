@@ -1,6 +1,11 @@
 package com.zr.zrstream
 
 import android.graphics.Bitmap
+import android.view.Window
+import androidx.activity.BackEventCompat
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -10,10 +15,13 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.core.view.WindowCompat
 import com.zr.zrstream.ui.App
 import com.zr.zrstream.ui.Page
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -209,6 +217,103 @@ class ScreensTest {
             repeat(1 + i % 5) { rule.mainClock.advanceTimeBy(32) }
             if (i % 12 == 5) rule.onNodeWithText(listOf("Sound", "Quality", "Test", "Settings", "Home")[i / 12]).performClick()
         }
+    }
+
+    /** Going back shows where it leads while the finger is still there, and only goes there if it lets go. */
+    @Test fun backFollowsTheFinger() {
+        val back = gestures(Page.SOUND)
+        fun pull() {
+            rule.runOnUiThread { back().dispatchOnBackStarted(finger(0f)) }
+            for (i in 1..10) {
+                rule.runOnUiThread { back().dispatchOnBackProgressed(finger(i / 10f)) }
+                rule.mainClock.advanceTimeBy(32)
+            }
+        }
+        rule.onNodeWithText("Devices").assertDoesNotExist()
+        pull()
+        rule.onNodeWithText("Devices").assertExists()
+        rule.onNodeWithText("Equaliser").assertExists()
+        film("back-half")
+        rule.runOnUiThread { back().dispatchOnBackCancelled() }
+        rule.mainClock.advanceTimeBy(1000)
+        rule.onNodeWithText("Devices").assertDoesNotExist()
+        rule.onNodeWithText("Equaliser").assertExists()
+        film("back-stayed")
+        pull()
+        rule.runOnUiThread { back().onBackPressed() }
+        rule.mainClock.advanceTimeBy(48)
+        film("back-going")
+        rule.mainClock.advanceTimeBy(1000)
+        rule.onNodeWithText("Equaliser").assertDoesNotExist()
+        rule.onNodeWithText("Devices").assertExists()
+        // From here Android closes the app, and shows that by itself.
+        assertFalse(back().hasEnabledCallbacks())
+    }
+
+    /** The welcome goes back a step at a time, each under the one before. */
+    @Test fun backInTheWelcome() {
+        Hub.snap = Snapshot(me = Hub.snap.me)
+        look { copy(welcomed = false, motion = true) }
+        val back = gestures(Page.HOME)
+        assertFalse(back().hasEnabledCallbacks())
+        for (t in listOf("Let's go", "Next")) {
+            rule.onNodeWithText(t).performClick()
+            rule.mainClock.advanceTimeBy(1000)
+        }
+        repeat(2) {
+            assertTrue(back().hasEnabledCallbacks())
+            rule.runOnUiThread {
+                back().dispatchOnBackStarted(finger(0f))
+                back().dispatchOnBackProgressed(finger(0.6f))
+            }
+            rule.mainClock.advanceTimeBy(100)
+            film("back-welcome-$it")
+            rule.runOnUiThread { back().onBackPressed() }
+            rule.mainClock.advanceTimeBy(1000)
+        }
+        rule.onNodeWithText("Let's go").assertExists()
+        assertFalse(back().hasEnabledCallbacks())
+    }
+
+    /** The clock and battery at the top stay readable, and one look fades into the other. */
+    @Test fun lightAndDark() {
+        look { copy(welcomed = true, motion = true, mood = Mood.DARK) }
+        var window: Window? = null
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            window = LocalActivity.current!!.window
+            App(Gate.Open)
+        }
+        rule.mainClock.advanceTimeBy(1000)
+        fun darkIcons() = WindowCompat.getInsetsController(window!!, window!!.decorView).run { isAppearanceLightStatusBars && isAppearanceLightNavigationBars }
+        fun light() = rule.onRoot().captureToImage().asAndroidBitmap().getPixel(3, 3).let { android.graphics.Color.red(it) }
+        assertFalse(darkIcons())
+        val from = light()
+        look { copy(welcomed = true, motion = true, mood = Mood.LIGHT) }
+        val seen = (0 until 60).map {
+            // The picture of the old look comes from another thread.
+            Thread.sleep(5)
+            rule.mainClock.advanceTimeBy(16)
+            if (it % 6 == 0) film("fade-$it")
+            light()
+        }
+        assertTrue(darkIcons())
+        assertTrue("$from $seen", from < 40 && seen.last() > 230 && seen.count { it in 60..200 } > 3)
+        assertTrue("never back: $seen", seen.zipWithNext().all { (a, b) -> b >= a })
+    }
+
+    private fun finger(at: Float) = BackEventCompat(at * 300, 900f, at, BackEventCompat.EDGE_LEFT)
+
+    private fun gestures(p: Page): () -> OnBackPressedDispatcher {
+        rule.mainClock.autoAdvance = false
+        if (p != Page.HOME) look(Level.POWER) { copy(welcomed = true, motion = true) }
+        var d: OnBackPressedDispatcher? = null
+        rule.setContent {
+            d = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
+            App(Gate.Open, p)
+        }
+        rule.mainClock.advanceTimeBy(1000)
+        return { d!! }
     }
 
     private fun film(name: String) {

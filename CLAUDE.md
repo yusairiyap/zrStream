@@ -63,7 +63,7 @@ CI does these, builds the exe on Windows, and runs the finished APK on an emulat
 - Both apps have the same pages, names, levels (Basic, More, Power) and accents. Change one, change the other.
 - A new option belongs to a level. Basic stays: connect, pick a mode, pick a preset, volume.
 - Texts are short, plain and say what happens. On Android, words about this device go through `.mine`, words about the other one say "the PC" and go through `.about(kind)`, or `Mode.title()` and `Mode.line()`; on the PC, words about the other one through `their()`. Never "phone" on a tablet.
-- Nothing jumps. Android: `Show`, `Each`, `Swap`, `Beside` and `Modifier.glide()` from `Motion.kt` instead of a bare `if`. PC: `reveal` and `glide` from `ui.rs`. Sizes never on a spring: it overshoots below zero and crashes. All of it obeys the Motion switch.
+- Nothing jumps. Android: `Show`, `Each`, `Swap`, `Beside` and `Modifier.glide()` from `Motion.kt` instead of a bare `if`, and `Screens` for whole pages, which also makes going back follow the finger (no bare `BackHandler`). PC: `reveal` and `glide` from `ui.rs`. Sizes never on a spring: it overshoots below zero and crashes. All of it obeys the Motion switch.
 - Windows: `sound.rs` opens devices through `host()` and `opened()`, never cpal directly. Drivers with effects are picky about threads. What is clickable in the title bar needs `.occlude()`, or Windows takes the click.
 - When there is no sound, the app says why, on both sides: `Engine::unheard`, `Ctl::Trouble`.
 - GPUI: text in a flex row needs `.flex_1().min_w_0()` or it is cut off instead of wrapped.

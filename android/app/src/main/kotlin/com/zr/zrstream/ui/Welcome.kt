@@ -1,8 +1,6 @@
 package com.zr.zrstream.ui
 
 import android.content.Intent
-import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -68,25 +66,23 @@ private const val STEPS = 4
 fun Welcome(gate: Gate, first: Int = 0) {
     var step by rememberSaveable { mutableIntStateOf(first) }
     val done = { Hub.editLook { copy(welcomed = true) } }
-    BackHandler(step > 0) { step-- }
     // Whoever connects from the other side has nothing left to do here.
     LaunchedEffect(Hub.link != null) { if (Hub.link != null && step < 3) step = 3 }
     val m = MaterialTheme.motionScheme
-    Column(Modifier.fillMaxSize().safeDrawingPadding().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+    Column(Modifier.fillMaxSize().safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(Modifier.fillMaxWidth().padding(20.dp, 20.dp, 20.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             Dots(step)
             Box(Modifier.height(48.dp)) { Beside(step < 3) { TextButton(done) { Text("Skip") } } }
         }
-        AnimatedContent(
-            step, Modifier.weight(1f).widthIn(max = 560.dp),
-            transitionSpec = {
+        Screens(
+            step, (step - 1).takeIf { it >= 0 }, { step-- }, Modifier.weight(1f),
+            forth = {
                 val way = if (targetState > initialState) 1 else -1
                 (slideInHorizontally(m.defaultSpatialSpec()) { it / 4 * way } + fadeIn(m.defaultEffectsSpec())) togetherWith
                     (slideOutHorizontally(m.defaultSpatialSpec()) { -it / 4 * way } + fadeOut(m.fastEffectsSpec()))
             },
-            label = "step",
         ) { s ->
-            when (s) {
+            Box(Modifier.fillMaxSize().padding(20.dp, 0.dp, 20.dp, 20.dp), Alignment.TopCenter) { Box(Modifier.widthIn(max = 560.dp)) { when (s) {
                 0 -> Step("Your PC and your phone, one sound".mine, "Hear the computer on this phone, or make the phone its microphone. Free, without ads, and nothing leaves your network.".mine + " It works between phones and tablets too.", "Let's go", { step = 1 }) {
                     Pane { Stage(high = 210.dp, show = true) }
                 }
@@ -100,7 +96,7 @@ fun Welcome(gate: Gate, first: Int = 0) {
                     Amount(Level.MORE, "More", "Equaliser, delay, bitrate, live numbers")
                     Amount(Level.POWER, "Power", "Every knob there is")
                 }
-            }
+            } } }
         }
     }
 }

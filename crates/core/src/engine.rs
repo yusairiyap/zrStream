@@ -418,6 +418,7 @@ impl Engine {
     /// End without a goodbye, as a crash does. For tests.
     #[doc(hidden)]
     pub fn crash(&self) {
+        self.stop.store(true, Relaxed);
         self.links().iter().for_each(|l| l.close());
         self.links.write().unwrap().clear();
         self.shut();
@@ -1063,6 +1064,10 @@ impl Engine {
         }
         {
             let mut all = self.links.write().unwrap();
+            // One that comes in while the app closes would keep it going without anyone knowing.
+            if self.stop.load(Relaxed) {
+                bail!("closing");
+            }
             // Meanwhile it went over our own call.
             if !first && self.ours_won(&link.peer.id) {
                 bail!("our own call was quicker");

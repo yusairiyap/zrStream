@@ -2,6 +2,7 @@ package com.zr.zrstream.ui
 
 import android.Manifest
 import android.os.Build
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -69,6 +70,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.movableContentOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -77,6 +79,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.platform.LocalContext
@@ -224,7 +227,7 @@ private fun Controls(l: LinkView) {
                 !l.paused, { tap(); Hub.pause(l.peer, !l.paused) }, IconButtonDefaults.toggleableShapes(),
                 Modifier.size(width = 104.dp, height = 60.dp),
                 // The one button that matters stays one when it waits.
-                colors = MaterialTheme.colorScheme.let { IconButtonDefaults.filledIconToggleButtonColors(containerColor = it.primary, contentColor = it.onPrimary) },
+                colors = MaterialTheme.colorScheme.let { IconButtonDefaults.filledIconToggleButtonColors(it.primary, it.onPrimary, checkedContainerColor = it.primary, checkedContentColor = it.onPrimary) },
             ) {
                 Swap(l.paused) { Icon(if (it) Icons.Rounded.PlayArrow else Icons.Rounded.Pause, if (it) "Go on" else "Pause", Modifier.size(32.dp)) }
             }
@@ -436,10 +439,26 @@ fun Questions(gate: Gate) {
     }
     val text = if (source == null) "Say yes only if it shows the same code. You are asked once for each device." else "Android asks once more after this."
     fun yes(always: Boolean) = gate.pass(Way(give = source)) { Hub.answer(a.id, true, always) }
+    // Going back is a no, and shows it on the way.
+    var pulled by remember(a.id) { mutableFloatStateOf(0f) }
+    val still = !LocalSigns.current.motion
     AlertDialog(
         { Hub.answer(a.id, false) },
+        modifier = Modifier.graphicsLayer {
+            scaleX = 1f - 0.1f * pulled
+            scaleY = scaleX
+            alpha = 1f - 0.3f * pulled
+        },
         icon = { Icon(iconOf(a.kind), null) }, title = { Text(title) },
         text = {
+            PredictiveBackHandler { events ->
+                try {
+                    events.collect { if (!still) pulled = it.progress }
+                    Hub.answer(a.id, false)
+                } finally {
+                    pulled = 0f
+                }
+            }
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 a.code?.let { Text(it, style = MaterialTheme.typography.displaySmall, color = MaterialTheme.colorScheme.primary) }
                 Text(text, Modifier.widthIn(max = 320.dp))

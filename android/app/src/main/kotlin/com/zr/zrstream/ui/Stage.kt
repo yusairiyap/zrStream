@@ -11,6 +11,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Cable
 import androidx.compose.material.icons.rounded.Public
@@ -45,8 +47,10 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.zr.zrstream.Core
@@ -142,44 +146,83 @@ fun Stage(modifier: Modifier = Modifier, high: Dp = 172.dp, show: Boolean = fals
     val outward by animateFloatAsState(if (out) 1f else 0f, m.defaultEffectsSpec(), label = "out")
     val tone by animateColorAsState(if (into) signs.incoming else c.primary, m.slowEffectsSpec(), label = "tone")
 
-    Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        if (!show) Headline(link, mode)
-        Canvas(Modifier.fillMaxWidth().padding(top = 10.dp).height(high)) {
-            pulse.time // Draw again when it moves on.
-            val idle = c.onSurfaceVariant.copy(alpha = 0.4f)
-            val ink = lerp(idle, tone, lit)
-            val frame = c.outlineVariant
-            val left = if (other == Kind.PC) monitor(frame, c.surfaceContainerLowest) else handset(frame, c.surfaceContainerLowest, 0f, if (other == Kind.TABLET) 0.75f else 0.48f)
-            val right = handset(frame, c.surfaceContainerLowest, 1f, if (me.kind == Kind.TABLET) 0.75f else 0.48f)
-            val bands = pulse.bands
-            for (s in listOf(left, right)) screen(s.deflate(size.height * 0.05f), bands, look.visual, pulse.time, ink, c.onSurfaceVariant.copy(alpha = 0.14f), live)
-            val gap = 10.dp.toPx()
-            val between = Rect(left.right + gap, size.height * 0.12f, right.left - gap, size.height * 0.82f)
-            val level = if (calling != null) 0.5f else if (live) (bands.average().toFloat() * 1.5f).coerceAtMost(1f) else 0f
-            val still = awake < 0.02f
-            val all = (inward + outward).coerceAtLeast(0.01f)
-            var top = between.top
-            for ((color, flow, share) in listOf(Triple(signs.incoming, 1f, inward), Triple(c.primary, -1f, outward))) {
-                if (share < 0.01f) continue
-                val high = between.height * share / all
-                val line = lerp(frame, color, awake)
-                stream(Rect(between.left, top, between.right, top + high), level, pulse.time, flow, line.copy(alpha = line.alpha * share), awake, still || look.visual == Visual.CALM)
-                top += high
+    // One kind of device grows into the other.
+    val theirs = Shape.of(other)
+    val mine = Shape.of(me.kind)
+    val desk by animateFloatAsState(theirs.desk, m.slowEffectsSpec(), label = "desk")
+    val slim by animateFloatAsState(theirs.slim, m.slowEffectsSpec(), label = "slim")
+    val left = Shape(desk, slim)
+
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        // Air at both ends, and on a wide screen the two do not stand worlds apart.
+        val span = minOf(maxWidth - 24.dp, high * 2.9f)
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            if (!show) Headline(link, mode)
+            Canvas(Modifier.width(span).padding(top = 10.dp).height(high)) {
+                pulse.time // Draw again when it moves on.
+                val idle = c.onSurfaceVariant.copy(alpha = 0.4f)
+                val ink = lerp(idle, tone, lit)
+                val frame = c.outlineVariant
+                val left = device(left, 0f, frame, c.surfaceContainerLowest)
+                val right = device(mine, 1f, frame, c.surfaceContainerLowest)
+                val bands = pulse.bands
+                for (s in listOf(left, right)) screen(s.deflate(size.height * 0.05f), bands, look.visual, pulse.time, ink, c.onSurfaceVariant.copy(alpha = 0.14f), live)
+                val gap = 10.dp.toPx()
+                val between = Rect(left.right + gap, size.height * 0.12f, right.left - gap, size.height * 0.82f)
+                val level = if (calling != null) 0.5f else if (live) (bands.average().toFloat() * 1.5f).coerceAtMost(1f) else 0f
+                val still = awake < 0.02f
+                val all = (inward + outward).coerceAtLeast(0.01f)
+                var top = between.top
+                for ((color, flow, share) in listOf(Triple(signs.incoming, 1f, inward), Triple(c.primary, -1f, outward))) {
+                    if (share < 0.01f) continue
+                    val high = between.height * share / all
+                    val line = lerp(frame, color, awake)
+                    stream(Rect(between.left, top, between.right, top + high), level, pulse.time, flow, line.copy(alpha = line.alpha * share), awake, still || look.visual == Visual.CALM)
+                    top += high
+                }
             }
-        }
-        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-            Name(link?.name ?: calling?.name ?: if (Hub.other == Kind.PC) "Your computer" else "the PC".about(Hub.other).removePrefix("the ").replaceFirstChar { it.uppercase() }, TextAlign.Start)
-            Name(me.name.ifEmpty { "This phone".mine }, TextAlign.End)
+            Under(left.wide(high, span) / 2, span - mine.wide(high, span) / 2, span) {
+                Name(link?.name ?: calling?.name ?: if (Hub.other == Kind.PC) "Your computer" else "the PC".about(Hub.other).removePrefix("the ").replaceFirstChar { it.uppercase() })
+                Name(me.name.ifEmpty { "This phone".mine })
+            }
         }
     }
 }
 
 @Composable
-private fun Name(text: String, align: TextAlign) = Swap(text) {
+private fun Name(text: String) = Swap(text, at = Alignment.TopCenter) {
     Text(
         it, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.labelLarge,
-        maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = align,
+        maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
     )
+}
+
+/** Two names, each in the middle under its device, but never past the edge. */
+@Composable
+private fun Under(left: Dp, right: Dp, span: Dp, content: @Composable () -> Unit) = Layout(content, Modifier.fillMaxWidth()) { all, room ->
+    val most = room.maxWidth / 2 - 6.dp.roundToPx()
+    val names = all.map { it.measure(Constraints(maxWidth = most)) }
+    val start = (room.maxWidth - span.roundToPx()) / 2
+    layout(room.maxWidth, names.maxOf { it.height }) {
+        names.zip(listOf(left, right)).forEach { (n, at) ->
+            n.place((start + at.roundToPx() - n.width / 2).coerceIn(0, room.maxWidth - n.width), 0)
+        }
+    }
+}
+
+/** How a device is drawn: 1 stands on a desk, 0 is held in a hand. And how wide it is for its height. */
+private data class Shape(val desk: Float, val slim: Float) {
+    val tall get() = 0.96f + (0.74f - 0.96f) * desk
+
+    fun wide(high: Dp, span: Dp) = minOf(high * tall * slim, span * (0.42f + 0.08f * desk))
+
+    companion object {
+        fun of(k: Kind) = when (k) {
+            Kind.PC -> Shape(1f, 1.55f)
+            Kind.TABLET -> Shape(0f, 0.75f)
+            Kind.PHONE -> Shape(0f, 0.48f)
+        }
+    }
 }
 
 /** What stands above the picture. */
@@ -254,35 +297,27 @@ private fun Waiting() {
     }
 }
 
-/** The computer at the left. Gives back where its screen is. */
-private fun DrawScope.monitor(frame: Color, glass: Color): Rect {
-    val h = size.height * 0.74f
-    val w = minOf(h * 1.55f, size.width * 0.5f)
-    val at = Rect(0f, size.height * 0.04f, w, size.height * 0.04f + h)
-    val neck = Size(w * 0.18f, size.height * 0.1f)
-    drawRect(frame, Offset(at.center.x - neck.width / 2, at.bottom), neck)
-    val foot = Size(w * 0.44f, size.height * 0.04f)
-    drawRoundRect(frame, Offset(at.center.x - foot.width / 2, at.bottom + neck.height), foot, CornerRadius(foot.height))
-    device(at, frame, glass, 14.dp.toPx())
-    return at
-}
-
-/** A phone or tablet, at the left or right end. */
-private fun DrawScope.handset(frame: Color, glass: Color, side: Float, ratio: Float): Rect {
-    val h = size.height * 0.96f
-    val w = minOf(h * ratio, size.width * 0.42f)
-    val at = Rect(Offset((size.width - w) * side, (size.height - h) / 2), Size(w, h))
-    device(at, frame, glass, 20.dp.toPx())
-    val lens = Size(w * 0.24f, 3.dp.toPx())
-    drawRoundRect(frame, Offset(at.center.x - lens.width / 2, at.top + 9.dp.toPx()), lens, CornerRadius(lens.height))
-    return Rect(at.left, at.top + 10.dp.toPx(), at.right, at.bottom)
-}
-
-private fun DrawScope.device(at: Rect, frame: Color, glass: Color, round: Float) {
+/** A device at the left or right end. Gives back where its screen is. */
+private fun DrawScope.device(s: Shape, side: Float, frame: Color, glass: Color): Rect {
+    val w = s.wide(size.height.toDp(), size.width.toDp()).toPx()
+    val h = size.height * s.tall
+    val at = Rect(Offset((size.width - w) * side, size.height * (0.02f + 0.02f * s.desk)), Size(w, h))
+    if (s.desk > 0.01f) {
+        val stand = frame.copy(alpha = frame.alpha * s.desk)
+        val neck = Size(w * 0.18f, size.height * 0.1f)
+        drawRect(stand, Offset(at.center.x - neck.width / 2, at.bottom), neck)
+        val foot = Size(w * 0.44f, size.height * 0.04f)
+        drawRoundRect(stand, Offset(at.center.x - foot.width / 2, at.bottom + neck.height), foot, CornerRadius(foot.height))
+    }
+    val round = (20 - 6 * s.desk).dp.toPx()
     val edge = 4.dp.toPx()
     drawRoundRect(frame, at.topLeft, at.size, CornerRadius(round))
     val inner = at.deflate(edge)
     drawRoundRect(glass, inner.topLeft, inner.size, CornerRadius(round - edge))
+    val held = 1 - s.desk
+    val lens = Size(w * 0.24f, 3.dp.toPx())
+    drawRoundRect(frame.copy(alpha = frame.alpha * held), Offset(at.center.x - lens.width / 2, at.top + 9.dp.toPx()), lens, CornerRadius(lens.height))
+    return Rect(at.left, at.top + (10 * held).dp.toPx(), at.right, at.bottom)
 }
 
 /** Bars, dots or a wave inside a screen. */
