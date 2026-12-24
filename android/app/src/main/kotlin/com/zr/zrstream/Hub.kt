@@ -1,7 +1,6 @@
 package com.zr.zrstream
 
 import android.content.Context
-import android.content.res.Configuration
 import android.os.Build
 import android.provider.Settings
 import androidx.compose.runtime.derivedStateOf
@@ -21,6 +20,12 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.put
+
+private val PHONE = Regex("\\b([Pp])hone(s?)\\b")
+
+/** Words about this device, which may be a tablet. */
+val String.mine: String
+    get() = if (Hub.snap.me.kind != Kind.TABLET) this else PHONE.replace(this) { (if (it.groupValues[1] == "P") "Tablet" else "tablet") + it.groupValues[2] }
 
 /** What the whole app looks at: a fresh picture of the core, and the settings. */
 object Hub {
@@ -57,8 +62,8 @@ object Hub {
         if (started || !Core.there) return
         started = true
         val name = Settings.Global.getString(app.contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL
-        val size = app.resources.configuration.screenLayout and Configuration.SCREENLAYOUT_SIZE_MASK
-        val tablet = size >= Configuration.SCREENLAYOUT_SIZE_LARGE
+        // Where Android itself draws the line.
+        val tablet = app.resources.configuration.smallestScreenWidthDp >= 600
         val why = Core.start(app.filesDir.path, name, tablet, "Android ${Build.VERSION.RELEASE}", Phone(app))
         broken = why.ifEmpty { null }
         presets = json.decodeFromString(Core.presets())

@@ -72,9 +72,9 @@ class Phone(private val app: Context) : Core.Host {
     }
 
     private fun nameOf(d: AudioDeviceInfo): String? = when (d.type) {
-        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "Phone speaker"
+        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "Phone speaker".mine
         AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> "Earpiece"
-        AudioDeviceInfo.TYPE_BUILTIN_MIC -> "Phone microphone"
+        AudioDeviceInfo.TYPE_BUILTIN_MIC -> "Phone microphone".mine
         AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> "Wired headphones"
         AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_USB_DEVICE -> "USB: ${d.productName}"
         AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLUETOOTH_SCO,

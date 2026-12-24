@@ -1,6 +1,6 @@
 //! The first start: choose what to do, get the app on the phone, connect. Three steps.
 
-use crate::hub::{self, MODES, Mode, config, edit, edit_look, hub, kind_icon, look};
+use crate::hub::{self, MODES, Mode, config, edit, edit_look, hub, kind_icon, look, their};
 use crate::shell::{Shell, logo, qr_code};
 use crate::ui::*;
 use zrstream_core::model::Level;
@@ -131,7 +131,7 @@ impl Shell {
             .child(v_flex().p_5().rounded(px(26.)).bg(k.surface.opacity(0.6)).child(self.stage.clone()))
             .child(h_flex().gap_2().items_stretch().children(
                 MODES.into_iter().filter(|m| *m != Mode::Talk).map(|m| {
-                    choice(m.name(), Some(m.icon()), m.name(), m.line(), m == now, cx)
+                    choice(m.name(), Some(m.icon()), their(m.name(), cx), their(m.line(), cx), m == now, cx)
                         .on_click(move |_, _, cx| hub::choose(m, cx))
                         .test_support()
                 }),
@@ -258,8 +258,8 @@ impl Shell {
 fn choice(
     id: &'static str,
     i: Option<IconName>,
-    name: &'static str,
-    line: &'static str,
+    name: impl Into<SharedString>,
+    line: impl Into<SharedString>,
     on: bool,
     cx: &App,
 ) -> Stateful<Div> {
@@ -276,6 +276,6 @@ fn choice(
         .text_color(if on { k.on_accent } else { k.text })
         .hover(|d| if on { d } else { d.bg(k.raised) })
         .children(i.map(|i| icon(i).size(rems(1.5))))
-        .child(div().pt_1().font_weight(FontWeight::BOLD).child(name))
-        .child(div().text_sm().opacity(0.85).child(line))
+        .child(div().pt_1().font_weight(FontWeight::BOLD).child(name.into()))
+        .child(div().text_sm().opacity(0.85).child(line.into()))
 }

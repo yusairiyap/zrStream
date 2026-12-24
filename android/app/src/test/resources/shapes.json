@@ -891,7 +891,7 @@
     },
     {
       "id": "saver",
-      "line": "Lets the phone rest",
+      "line": "Easy on the battery",
       "name": "Battery saver",
       "tuning": {
         "adapt": true,

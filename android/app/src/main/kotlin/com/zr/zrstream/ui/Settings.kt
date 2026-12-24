@@ -15,7 +15,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
@@ -37,6 +36,7 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.zr.zrstream.mine
 import com.zr.zrstream.BuildConfig
 import com.zr.zrstream.Gate
 import com.zr.zrstream.Hub
@@ -62,7 +62,7 @@ fun SettingsPage(gate: Gate) {
             Flip("Keep the screen on", "While connected", l.screenOn) { Hub.editLook { copy(screenOn = it) } }
         }
     }
-    Pane("This phone", Icons.Rounded.PhoneAndroid) {
+    Pane("This phone".mine, iconOf(Hub.snap.me.kind)) {
         var name by remember { mutableStateOf(c.name) }
         OutlinedTextField(name, { v -> name = v.take(40); Hub.edit { copy(name = v.take(40)) } }, Modifier.fillMaxWidth(), label = { Text("Name that others see") }, placeholder = { Text(Hub.snap.me.name) }, singleLine = true)
         Flip("Let others find it", "Off: only by address or code", c.visible) { Hub.edit { copy(visible = it) } }
@@ -83,7 +83,7 @@ fun SettingsPage(gate: Gate) {
             for (f in c.friends) {
                 Line(f.name.ifEmpty { f.id }, if (lv == Level.POWER) f.id else "") { TextButton({ Hub.forget(f.id) }) { Text("Forget") } }
                 if (lv >= Level.MORE) {
-                    Flip("May listen without asking", "To this phone and its microphone", f.mayListen) { on ->
+                    Flip("May listen without asking", "To this phone and its microphone".mine, f.mayListen) { on ->
                         Hub.edit { copy(friends = friends.map { if (it.id == f.id) it.copy(mayListen = on) else it }) }
                     }
                 }

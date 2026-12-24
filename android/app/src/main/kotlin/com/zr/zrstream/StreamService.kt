@@ -102,7 +102,7 @@ class StreamService : Service() {
             l != null && l.paused -> "Paused"
             l != null -> Mode.of(l)?.title ?: "Connected"
             s.calling != null -> s.calling.step
-            else -> "They can connect to this phone"
+            else -> "They can connect to this phone".mine
         }
         val paused = l?.paused == true
         val media = l?.take?.lane?.source == Source.SYSTEM

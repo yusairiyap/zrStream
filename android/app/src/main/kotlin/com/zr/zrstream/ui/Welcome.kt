@@ -50,6 +50,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.zr.zrstream.mine
 import com.zr.zrstream.Gate
 import com.zr.zrstream.Hub
 import com.zr.zrstream.Level
@@ -81,7 +82,7 @@ fun Welcome(gate: Gate, first: Int = 0) {
             label = "step",
         ) { s ->
             when (s) {
-                0 -> Step("Your PC and your phone, one sound", "Hear the computer on this phone, or make the phone its microphone. Free, without ads, and nothing leaves your network.", "Let's go", { step = 1 }) {
+                0 -> Step("Your PC and your phone, one sound".mine, "Hear the computer on this phone, or make the phone its microphone. Free, without ads, and nothing leaves your network.".mine, "Let's go", { step = 1 }) {
                     Pane { Stage(high = 210.dp, show = true) }
                 }
                 1 -> Step("What first?", "You can switch at any time.", "Next", { step = 2 }) {
@@ -128,7 +129,7 @@ private fun Wish(m: Mode) {
             Icon(iconOf(m), null, Modifier.size(28.dp))
             Column {
                 Text(m.title, style = MaterialTheme.typography.titleMedium)
-                Text(m.line, style = MaterialTheme.typography.bodyMedium)
+                Text(m.line.mine, style = MaterialTheme.typography.bodyMedium)
             }
         }
     }

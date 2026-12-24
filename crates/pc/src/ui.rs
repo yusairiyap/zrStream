@@ -118,9 +118,14 @@ pub fn card(title: impl Into<SharedString>, i: IconName, cx: &App) -> Div {
 }
 
 /// A setting: its name, what it does, and something to change it with.
-pub fn row(name: &'static str, help: impl Into<SharedString>, control: impl IntoElement, cx: &App) -> Div {
+pub fn row(
+    name: impl Into<SharedString>,
+    help: impl Into<SharedString>,
+    control: impl IntoElement,
+    cx: &App,
+) -> Div {
     let k = skin(cx);
-    let help = help.into();
+    let (name, help) = (name.into(), help.into());
     h_flex()
         .w_full()
         .min_h(rems(2.4))

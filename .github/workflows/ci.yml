@@ -57,7 +57,8 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          # The screen tests run Android 16, which wants this one.
+          java-version: "21"
       - uses: Swatinem/rust-cache@v2
         with:
           key: android

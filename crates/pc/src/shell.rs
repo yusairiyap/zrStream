@@ -1,7 +1,8 @@
 //! The window: devices at the left, the stage, and a page below or instead of it.
 
 use crate::hub::{
-    self, Hub, MODES, Mode, Mood, VISUALS, Visual, config, edit, edit_look, hub, kind_icon, level, look, send,
+    self, Hub, MODES, Mode, Mood, VISUALS, Visual, config, edit, edit_look, hub, kind_icon, level, look,
+    send, their,
 };
 use crate::knobs::{Knobs, retune, tuned};
 use crate::stage::{Stage, road};
@@ -398,11 +399,10 @@ impl Shell {
                         .bg(k.surface)
                         .child(qr_code(q))
                         .child(
-                            div()
-                                .text_xs()
-                                .text_center()
-                                .text_color(k.muted)
-                                .child("Scan with the phone's camera to connect without a question"),
+                            div().text_xs().text_center().text_color(k.muted).child(their(
+                                "Scan with the phone's camera to connect without a question",
+                                cx,
+                            )),
                         ),
                 )
             })
@@ -418,7 +418,7 @@ impl Shell {
                     .child(icon(IconName::Usb).size(rems(1.2)).text_color(k.accent))
                     .child(v_flex().flex_1().min_w_0().child(div().text_sm().child("USB cable")).child(
                         div().text_xs().text_color(k.muted).child(match &cable {
-                            Some(Ok(())) => "Looking for the phone…".to_owned(),
+                            Some(Ok(())) => "Looking for the phone…".into(),
                             Some(Err(e)) => e.clone(),
                             None => "Steadiest of all. Uses USB debugging".into(),
                         }),
@@ -484,8 +484,10 @@ impl Shell {
                         }
                     })
                     .child(icon(m.icon()).size(rems(1.3)))
-                    .child(div().pt_1().text_sm().font_weight(FontWeight::SEMIBOLD).child(m.name()))
-                    .child(div().text_xs().opacity(0.75).child(m.line()))
+                    .child(
+                        div().pt_1().text_sm().font_weight(FontWeight::SEMIBOLD).child(their(m.name(), cx)),
+                    )
+                    .child(div().text_xs().opacity(0.75).child(their(m.line(), cx)))
                     .on_click(move |_, _, cx| hub::choose(m, cx))
                     .test_support()
             }))
@@ -652,6 +654,7 @@ impl Shell {
                     .to_owned(),
             ),
         };
+        let text = their(&text, cx);
         Some(
             h_flex()
                 .w_full()
@@ -689,8 +692,9 @@ impl Shell {
         let cell = |name: &'static str, v: String, tip: &'static str| {
             v_flex()
                 .id(name)
-                .flex_1()
+                .flex_auto()
                 .min_w(rems(5.))
+                .whitespace_nowrap()
                 .child(div().text_xs().text_color(k.muted).child(name))
                 .child(div().font_weight(FontWeight::SEMIBOLD).child(v))
                 .tip(tip)
@@ -817,19 +821,17 @@ impl Shell {
                                     format!("{hz:.0}")
                                 }))
                         })))
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(k.muted)
-                                .child("For sound that is played on this computer. The phone has its own."),
-                        )
+                        .child(div().text_xs().text_color(k.muted).child(their(
+                            "For sound that is played on this computer. The phone has its own.",
+                            cx,
+                        )))
                     }),
             )
             .child(
                 card("Where it plays", IconName::Speaker, cx)
                     .child(device_row(
                         "Speaker",
-                        "For the phone's sound",
+                        their("For the phone's sound", cx),
                         "speaker",
                         &d.speakers,
                         &c.speaker,
@@ -837,7 +839,7 @@ impl Shell {
                         |c, v| c.speaker = v,
                     ))
                     .child(device_row(
-                        "Phone's microphone",
+                        their("Phone's microphone", cx),
                         "A virtual cable makes it a microphone for other apps",
                         "mic-speaker",
                         &d.speakers,
@@ -848,7 +850,7 @@ impl Shell {
                     .when(lv >= Level::More, |s| {
                         s.child(device_row(
                             "Sound to send",
-                            "What plays on this speaker goes to the phone",
+                            their("What plays on this speaker goes to the phone", cx),
                             "capture",
                             &d.speakers,
                             &c.capture,
@@ -857,7 +859,7 @@ impl Shell {
                         ))
                         .child(device_row(
                             "Microphone here",
-                            "For sending this room to the phone",
+                            their("For sending this room to the phone", cx),
                             "microphone",
                             &d.microphones,
                             &c.microphone,
@@ -868,9 +870,9 @@ impl Shell {
                     .child(row(
                         "Quiet here while sending",
                         if cfg!(windows) {
-                            "Mutes this computer's speaker, the phone still plays"
+                            their("Mutes this computer's speaker, the phone still plays", cx)
                         } else {
-                            "Windows only"
+                            "Windows only".into()
                         },
                         switch("mute", c.mute_here, |v, _, cx| edit(cx, |c| c.mute_here = v)),
                         cx,
@@ -888,7 +890,7 @@ impl Shell {
                             )
                             .children(self.hub.read(cx).link().map(|l| {
                                 let p = l.peer.clone();
-                                Button::new("chime-there").small().label("On the phone").on_click(
+                                Button::new("chime-there").small().label(their("On the phone", cx)).on_click(
                                     move |_, _, cx| send(cx, Command::Chime { peer: Some(p.clone()) }),
                                 )
                             })),
@@ -1138,7 +1140,7 @@ impl Shell {
                             cx,
                         ))
                         .child(row(
-                            "Keep the phone's Wi-Fi awake",
+                            their("Keep the phone's Wi-Fi awake", cx),
                             if t.wake_ms == 0 { "Never".into() } else { format!("Every {} ms", t.wake_ms) },
                             slide("wake"),
                             cx,
@@ -1805,8 +1807,8 @@ fn ring(share: f32, color: Hsla, rest: Hsla, score: u32) -> impl IntoElement {
 
 /// Choose a speaker or microphone from a menu.
 fn device_row(
-    name: &'static str,
-    help: &'static str,
+    name: impl Into<SharedString>,
+    help: impl Into<SharedString>,
     id: &'static str,
     all: &[Device],
     now: &Option<String>,

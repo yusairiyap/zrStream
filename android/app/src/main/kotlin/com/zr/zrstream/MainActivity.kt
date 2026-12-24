@@ -85,7 +85,7 @@ class MainActivity : ComponentActivity(), Gate {
                 val text = c.rawValue.orEmpty()
                 if (text.startsWith("zrstream://")) open(text) else Talk.say("That is not zrStream's code. It is on the left in the computer's window.")
             }
-            .addOnFailureListener { Talk.say("This phone cannot scan here. Use its camera app, or type the address.") }
+            .addOnFailureListener { Talk.say("This phone cannot scan here. Use its camera app, or type the address.".mine) }
     }
 
     override fun pass(way: Way, then: () -> Unit) {
@@ -98,7 +98,7 @@ class MainActivity : ComponentActivity(), Gate {
             when {
                 give == null -> then()
                 !allowed(Manifest.permission.RECORD_AUDIO) ->
-                    Talk.say("Android needs a yes to the microphone for this, also for sending what the phone plays.")
+                    Talk.say("Android needs a yes to the microphone for this, also for sending what the phone plays.".mine)
                 give == Source.MIC || Capture.projection != null -> then()
                 else -> capture(then)
             }
@@ -114,7 +114,7 @@ class MainActivity : ComponentActivity(), Gate {
     }
 
     private fun capture(then: () -> Unit) {
-        waiting = { yes -> if (yes) then() else Talk.say("Without that yes, Android does not let anyone hear what the phone plays.") }
+        waiting = { yes -> if (yes) then() else Talk.say("Without that yes, Android does not let anyone hear what the phone plays.".mine) }
         val m = getSystemService(MediaProjectionManager::class.java)
         consent.launch(
             // The whole screen, as a single app would mean only that app's sound. No picture is taken.

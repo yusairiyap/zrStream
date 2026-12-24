@@ -188,7 +188,7 @@ pub const PRESETS: [Preset; 7] = [
     Preset {
         id: "saver",
         name: "Battery saver",
-        line: "Lets the phone rest",
+        line: "Easy on the battery",
         tuning: Tuning {
             kbps: 96,
             frame: 960,

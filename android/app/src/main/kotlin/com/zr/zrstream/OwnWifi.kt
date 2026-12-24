@@ -48,7 +48,7 @@ object OwnWifi {
 
             override fun onFailed(reason: Int) {
                 end()
-                trouble = if (reason == ERROR_INCOMPATIBLE_MODE) "Turn the phone's own hotspot off first, or simply use that" else "Android could not start it"
+                trouble = if (reason == ERROR_INCOMPATIBLE_MODE) "Turn the phone's own hotspot off first, or simply use that".mine else "Android could not start it"
             }
         }
         runCatching { wifi.startLocalOnlyHotspot(back, null) }.onFailure { trouble = "Android asks for the permission and for Wi-Fi and location to be on" }

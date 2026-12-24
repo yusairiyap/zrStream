@@ -50,6 +50,40 @@ pub fn edit_look(cx: &mut App, f: impl FnOnce(&mut Look)) {
     crate::theme::apply(&l, cx);
 }
 
+/// Words about the other device: it is a phone, unless something else is connected.
+pub fn their(text: &str, cx: &App) -> SharedString {
+    let h = hub(cx);
+    let h = h.read(cx);
+    let here = || h.snap.devices.iter().find(|d| d.online).map(|d| d.kind);
+    match h.link().map(|l| l.kind).or_else(here) {
+        Some(Kind::Tablet) => reword(text, "tablet", "Tablet"),
+        Some(Kind::Pc) => reword(text, "other PC", "Other PC"),
+        _ => text.into(),
+    }
+    .into()
+}
+
+fn reword(text: &str, small: &str, big: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(i) = rest.find("hone") {
+        let (start, first) = match rest[..i].chars().next_back() {
+            Some(c @ ('p' | 'P')) => (i - 1, c),
+            _ => (i, ' '),
+        };
+        // A microphone stays one, and so do headphones.
+        let alone = first != ' ' && !rest[..start].ends_with(char::is_alphabetic);
+        if alone {
+            out += &rest[..start];
+            out += if first == 'P' { big } else { small };
+        } else {
+            out += &rest[..i + 4];
+        }
+        rest = &rest[i + 4..];
+    }
+    out + rest
+}
+
 pub fn send(cx: &App, c: Command) {
     hub(cx).read(cx).engine.send(c);
 }
@@ -355,4 +389,18 @@ pub fn use_cable(cx: &mut App) {
         });
     })
     .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::reword;
+
+    #[test]
+    fn a_tablet_is_not_called_a_phone() {
+        let r = |t| reword(t, "tablet", "Tablet");
+        assert_eq!(r("Phone as mic"), "Tablet as mic");
+        assert_eq!(r("The phone's microphone and headphones"), "The tablet's microphone and headphones");
+        assert_eq!(reword("On the phone", "other PC", "Other PC"), "On the other PC");
+        assert_eq!(r("honey, no telephone"), "honey, no telephone");
+    }
 }

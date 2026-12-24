@@ -38,6 +38,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.zr.zrstream.mine
 import com.zr.zrstream.Device
 import com.zr.zrstream.Hub
 import com.zr.zrstream.Level
@@ -72,7 +73,7 @@ fun Sound() {
         }
         if (lv >= Level.MORE) {
             Curve(if (s.eqOn) s.eq else CURVES[0].second) { Hub.edit { copy(sound = sound.copy(eq = it, eqOn = true)) } }
-            Text("Draw your own with a finger. For sound that plays on this phone.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Draw your own with a finger. For sound that plays on this phone.".mine, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
     Pane("Speaker", Icons.Rounded.Speaker) {
@@ -83,7 +84,7 @@ fun Sound() {
             }
             Flip("One channel", "The same on both sides, for a single earbud", s.mono) { Hub.edit { copy(sound = sound.copy(mono = it)) } }
         }
-        Flip("Give way to other apps", "Pause when the phone rings or another app plays", Hub.look.giveWay) { Hub.editLook { copy(giveWay = it) } }
+        Flip("Give way to other apps", "Pause for a call, or when another app plays", Hub.look.giveWay) { Hub.editLook { copy(giveWay = it) } }
         Line("Test sound", "Two notes left, two right") {
             FilledTonalButton({ Hub.chime(null) }) { Text("Here") }
             Hub.link?.let { l -> FilledTonalButton({ Hub.chime(l.peer) }) { Text("There") } }
@@ -95,7 +96,7 @@ fun Sound() {
         Flip("Take out noise", "Fans, keys and traffic. Adds 10 ms", m.denoise) { Hub.edit { copy(mic = mic.copy(denoise = it)) } }
         if (lv >= Level.MORE) {
             Knob("Louder", m.gainDb, -12f..24f, { "${if (it > 0) "+" else ""}${it.roundToInt()} dB" }) { v -> Hub.edit { copy(mic = mic.copy(gainDb = v.roundToInt().toFloat())) } }
-            Flip("Take out this phone's speaker", "For a headset without headphones. A little slower", Hub.look.echo) { on ->
+            Flip("Take out this phone's speaker".mine, "For a headset without headphones. A little slower", Hub.look.echo) { on ->
                 Hub.editLook { copy(echo = on) }
                 // It counts when the microphone opens.
                 Hub.link?.takeIf { it.give != null }?.let {
@@ -112,7 +113,7 @@ fun Sound() {
     }
     if (lv >= Level.MORE) {
         Pane {
-            Flip("Quiet here while sending", "Mutes this phone while its sound plays elsewhere. A few phones then send silence", c.muteHere) { Hub.edit { copy(muteHere = it) } }
+            Flip("Quiet here while sending", "Mutes this phone while its sound plays elsewhere. A few phones then send silence".mine, c.muteHere) { Hub.edit { copy(muteHere = it) } }
         }
     }
 }

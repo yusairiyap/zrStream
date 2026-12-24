@@ -1,6 +1,8 @@
 package com.zr.zrstream
 
 import android.graphics.Bitmap
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -75,10 +77,30 @@ class ScreensTest {
     @Test fun tablet() {
         Hub.snap = Hub.snap.copy(me = Hub.snap.me.copy(name = "Galaxy Tab", kind = Kind.TABLET))
         page(Page.HOME, Level.MORE, "tablet") { copy(accent = "Lagoon") }
+        noPhone()
     }
 
     @Robo(qualifiers = "w1280dp-h800dp-land-xhdpi")
-    @Test fun tabletSound() = page(Page.SOUND, Level.POWER, "tablet-sound") { copy(mood = Mood.DARK) }
+    @Test fun tabletSound() {
+        Hub.snap = Hub.snap.copy(me = Hub.snap.me.copy(kind = Kind.TABLET))
+        page(Page.SOUND, Level.POWER, "tablet-sound") { copy(mood = Mood.DARK) }
+        noPhone()
+    }
+
+    @Robo(qualifiers = "w1280dp-h800dp-land-xhdpi")
+    @Test fun tabletSettings() {
+        Hub.snap = Hub.snap.copy(me = Hub.snap.me.copy(kind = Kind.TABLET))
+        page(Page.SETTINGS, Level.POWER, "tablet-settings")
+        rule.onNodeWithText("This tablet").assertExists()
+        noPhone()
+    }
+
+    /** A tablet does not call itself a phone. */
+    private fun noPhone() {
+        val said = rule.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text), useUnmergedTree = true).fetchSemanticsNodes()
+            .flatMap { n -> n.config[SemanticsProperties.Text].map { it.text } }
+        assertEquals(emptyList<String>(), said.filter { Regex("\\b[Pp]hones?\\b").containsMatchIn(it) })
+    }
 
     // As small as phones get.
     @Robo(qualifiers = "w320dp-h568dp-xhdpi")

@@ -39,6 +39,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.zr.zrstream.mine
 import com.zr.zrstream.Core
 import com.zr.zrstream.Hub
 import com.zr.zrstream.Kind
@@ -147,7 +148,7 @@ fun Stage(modifier: Modifier = Modifier, high: Dp = 172.dp, show: Boolean = fals
         }
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
             Name(link?.name ?: calling?.name ?: "Your computer", TextAlign.Start)
-            Name(me.name.ifEmpty { "This phone" }, TextAlign.End)
+            Name(me.name.ifEmpty { "This phone".mine }, TextAlign.End)
         }
     }
 }

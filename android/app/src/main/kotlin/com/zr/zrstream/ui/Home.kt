@@ -82,6 +82,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.zr.zrstream.mine
 import com.zr.zrstream.Found
 import com.zr.zrstream.Gate
 import com.zr.zrstream.Hub
@@ -141,7 +142,7 @@ private fun Modes(gate: Gate) {
         for (pair in shown.chunked(2)) {
             Row(Modifier.height(IntrinsicSize.Min), Arrangement.spacedBy(8.dp)) {
                 for (m in pair) {
-                    Tile(m.title, m.line, iconOf(m), m == now, Modifier.weight(1f).fillMaxHeight()) {
+                    Tile(m.title, m.line.mine, iconOf(m), m == now, Modifier.weight(1f).fillMaxHeight()) {
                         Hub.editLook { copy(mode = m) }
                         if (link != null) gate.pass(m.way) { Hub.way(link.peer, m) }
                     }
@@ -288,7 +289,7 @@ private fun Devices(gate: Gate) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 LoadingIndicator(Modifier.size(40.dp))
                 Text(
-                    "Looking for computers. Open zrStream there, on the same Wi-Fi or on this phone's hotspot.",
+                    "Looking for computers. Open zrStream there, on the same Wi-Fi or on this phone's hotspot.".mine,
                     Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -371,7 +372,7 @@ private fun DirectWifi(gate: Gate) {
     val name = OwnWifi.name
     Line(
         "Direct Wi-Fi",
-        OwnWifi.trouble ?: if (name == null) "No router, no detour. The computer joins this phone" else "Join this Wi-Fi on the computer, then come back",
+        OwnWifi.trouble ?: if (name == null) "No router, no detour. The computer joins this phone".mine else "Join this Wi-Fi on the computer, then come back",
     ) {
         FilledTonalButton({
             if (name != null) {
@@ -398,8 +399,8 @@ fun Questions(gate: Gate) {
     val title = when (source) {
         null -> "Let ${a.name} in?"
         Source.MIC -> "Let ${a.name} hear this microphone?"
-        Source.SYSTEM -> "Send this phone's sound to ${a.name}?"
-        Source.BOTH -> "Let ${a.name} hear this phone and its microphone?"
+        Source.SYSTEM -> "Send this phone's sound to".mine + " ${a.name}?"
+        Source.BOTH -> "Let ${a.name} hear " + "this phone and its microphone?".mine
     }
     val text = if (source == null) "Say yes only if it shows the same code. You are asked once for each device." else "Android asks once more after this."
     fun yes(always: Boolean) = gate.pass(Way(give = source)) { Hub.answer(a.id, true, always) }
