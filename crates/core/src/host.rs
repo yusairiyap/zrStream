@@ -1,0 +1,82 @@
+//! What the core needs from the device it runs on.
+
+use crate::model::Kind;
+use crate::wire::MediaKey;
+use anyhow::Result;
+use serde::Serialize;
+use std::net::Ipv4Addr;
+
+/// Fills stereo samples, given how many microseconds until they are heard.
+pub type Render = Box<dyn FnMut(&mut [f32], i64) + Send>;
+/// Takes stereo samples.
+pub type Listen = Box<dyn FnMut(&[f32]) + Send>;
+/// Told the rate the device runs at, gives what to call.
+pub type MakeRender<'a> = &'a mut dyn FnMut(u32) -> Result<Render>;
+pub type MakeListen<'a> = &'a mut dyn FnMut(u32) -> Listen;
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Device {
+    /// To find it again.
+    pub id: String,
+    pub name: String,
+    pub default: bool,
+    /// Another app can use it as a microphone, like a virtual cable.
+    pub cable: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Devices {
+    pub speakers: Vec<Device>,
+    pub microphones: Vec<Device>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Ear {
+    System,
+    Mic,
+}
+
+/// Sound is running for as long as this is kept.
+pub trait Running: Send {
+    /// The device is gone or changed, and has to be opened again.
+    fn lost(&self) -> bool {
+        false
+    }
+}
+
+/// The person has to allow it first, on this device.
+#[derive(Debug)]
+pub struct NeedsYes;
+
+impl std::fmt::Display for NeedsYes {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("This has to be allowed first")
+    }
+}
+
+impl std::error::Error for NeedsYes {}
+
+pub trait Host: Send + Sync + 'static {
+    /// The device's own name, what it is, and its system.
+    fn about(&self) -> (String, Kind, String);
+    fn devices(&self) -> Devices {
+        Devices::default()
+    }
+    fn speaker(&self, device: Option<&str>, fast: bool, make: MakeRender) -> Result<Box<dyn Running>>;
+    fn listen(
+        &self,
+        ear: Ear,
+        device: Option<&str>,
+        fast: bool,
+        make: MakeListen,
+    ) -> Result<Box<dyn Running>>;
+    fn key(&self, _: MediaKey) {}
+    /// Addresses worth asking even when nobody answers a call to all, such as a hotspot's.
+    fn gateways(&self) -> Vec<Ipv4Addr> {
+        vec![]
+    }
+    /// Sound goes over the network, or no longer does.
+    fn busy(&self, _: bool) {}
+    /// Silence the device's own speakers.
+    fn mute(&self, _: bool) {}
+}

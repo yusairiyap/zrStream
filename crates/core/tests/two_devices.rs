@@ -1,0 +1,236 @@
+//! Two whole engines on one computer, with made-up speakers and microphones that keep real time.
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use zrstream_core::engine::{Command, Engine, LinkView, Snapshot};
+use zrstream_core::host::{Ear, Host, MakeListen, MakeRender, NeedsYes, Running};
+use zrstream_core::model::{Kind, Source, Way};
+use zrstream_core::wire::MediaKey;
+
+#[derive(Default)]
+struct Room {
+    kind: Kind,
+    /// The loudest sample that was played lately, times 1000.
+    heard: AtomicU32,
+    keys: Mutex<Vec<MediaKey>>,
+    /// The system has not allowed listening yet.
+    shy: AtomicBool,
+}
+
+struct Thread(Arc<AtomicBool>, Option<std::thread::JoinHandle<()>>);
+impl Running for Thread {}
+impl Drop for Thread {
+    fn drop(&mut self) {
+        self.0.store(true, Relaxed);
+        let _ = self.1.take().unwrap().join();
+    }
+}
+
+fn every(ms: u64, mut f: impl FnMut() + Send + 'static) -> Box<dyn Running> {
+    let stop = Arc::new(AtomicBool::new(false));
+    let s = stop.clone();
+    let t = std::thread::spawn(move || {
+        let start = Instant::now();
+        let mut n = 0;
+        while !s.load(Relaxed) {
+            n += 1;
+            let at = Duration::from_millis(n * ms);
+            std::thread::sleep(at.saturating_sub(start.elapsed()));
+            f();
+        }
+    });
+    Box::new(Thread(stop, Some(t)))
+}
+
+struct Fake(Arc<Room>, &'static str);
+
+impl Host for Fake {
+    fn about(&self) -> (String, Kind, String) {
+        (self.1.into(), self.0.kind, "Test".into())
+    }
+    fn speaker(&self, _: Option<&str>, _: bool, make: MakeRender) -> anyhow::Result<Box<dyn Running>> {
+        let (mut render, room) = (make(48_000)?, self.0.clone());
+        let mut b = [0f32; 480];
+        Ok(every(5, move || {
+            render(&mut b, 10_000);
+            let top = b.iter().fold(0f32, |a, v| a.max(v.abs()));
+            room.heard.store((top * 1000.) as u32, Relaxed);
+        }))
+    }
+    fn listen(&self, _: Ear, _: Option<&str>, _: bool, make: MakeListen) -> anyhow::Result<Box<dyn Running>> {
+        if self.0.shy.load(Relaxed) {
+            return Err(NeedsYes.into());
+        }
+        // A device with a rate of its own.
+        let mut to = make(44_100);
+        let mut n = 0;
+        Ok(every(10, move || {
+            let b: Vec<f32> = (0..441)
+                .flat_map(|i| [((n + i) as f32 * 440. * std::f32::consts::TAU / 44_100.).sin() * 0.5; 2])
+                .collect();
+            n += 441;
+            to(&b);
+        }))
+    }
+    fn key(&self, k: MediaKey) {
+        self.0.keys.lock().unwrap().push(k);
+    }
+}
+
+struct Device {
+    e: Arc<Engine>,
+    room: Arc<Room>,
+    dir: PathBuf,
+}
+
+impl Drop for Device {
+    fn drop(&mut self) {
+        self.e.shut();
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn device(name: &'static str, kind: Kind, find: u16) -> Device {
+    let dir = std::env::temp_dir().join(format!("zrstream-{name}-{find}-{}", std::process::id()));
+    let room = Arc::new(Room { kind, ..Default::default() });
+    let e = Engine::start_at(&dir, Arc::new(Fake(room.clone(), name)), find).unwrap();
+    Device { e, room, dir }
+}
+
+fn wait<T>(what: &str, d: &Device, f: impl Fn(&Snapshot) -> Option<T>) -> T {
+    let start = Instant::now();
+    loop {
+        let s = d.e.snapshot();
+        if let Some(t) = f(&s) {
+            return t;
+        }
+        assert!(start.elapsed() < Duration::from_secs(12), "waiting for {what}: {s:#?}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn link(s: &Snapshot) -> Option<LinkView> {
+    s.links.first().cloned()
+}
+
+fn hears(l: &LinkView) -> bool {
+    l.take.as_ref().is_some_and(|t| t.report.playing)
+}
+
+fn port(d: &Device) -> String {
+    format!("127.0.0.1:{}", d.e.snapshot().me.port)
+}
+
+const LISTEN: Way = Way { give: None, take: Some(Source::System) };
+
+#[test]
+fn sound_goes_from_pc_to_phone_and_back() {
+    let (pc, phone) = (device("pc", Kind::Pc, 41_801), device("phone", Kind::Phone, 41_801));
+    phone.e.send(Command::Open { at: port(&pc), way: LISTEN });
+    // The first time someone has to say yes, and both see the same code.
+    let ask = wait("the question", &pc, |s| s.asks.first().cloned());
+    let code = wait("the code", &phone, |s| s.calling.as_ref()?.code.clone());
+    assert_eq!(ask.code.as_deref(), Some(&*code));
+    pc.e.send(Command::Answer { ask: ask.id, yes: true, always: false });
+    let l = wait("sound", &phone, |s| {
+        link(s).filter(|l| l.take.as_ref().is_some_and(|t| t.report.delay_ms > 0.))
+    });
+    assert_eq!((l.name.as_str(), l.inline), ("pc", false));
+    std::thread::sleep(Duration::from_secs(2));
+    assert!((440..=560).contains(&phone.room.heard.load(Relaxed)), "{:?}", phone.room.heard);
+    let l = link(&phone.e.snapshot()).unwrap();
+    let r = l.take.unwrap().report;
+    assert!(r.delay_ms > 10. && r.delay_ms < 80. && r.glitches < 5, "{r:?}");
+    assert!(phone.e.meters(&l.peer, &mut [0.; 24])[0] > 0.3);
+
+    // Loudness and keys from the other side.
+    pc.e.send(Command::TheirVolume { peer: phone.e.id.clone(), v: 0.5 });
+    wait("volume", &phone, |s| link(s).filter(|l| l.volume == 0.5));
+    phone.e.send(Command::Key { peer: pc.e.id.clone(), key: MediaKey::Next });
+    // Pause stops it, and going on starts it.
+    phone.e.send(Command::Pause { peer: pc.e.id.clone(), on: true });
+    wait("silence", &pc, |s| link(s).filter(|l| l.paused && l.give.as_ref().is_some_and(|g| g.kbps < 40.)));
+    phone.e.send(Command::Pause { peer: pc.e.id.clone(), on: false });
+    wait("sound again", &phone, |s| link(s).filter(|l| hears(l) && !l.paused));
+    assert_eq!(*pc.room.keys.lock().unwrap(), [MediaKey::Next]);
+
+    // A new preset reaches the other side while it plays.
+    phone.e.edit(|c| c.music = "solid".into());
+    wait("the preset", &pc, |s| {
+        link(s).filter(|l| l.give.as_ref().is_some_and(|g| g.lane.preset == "solid"))
+    });
+
+    // The computer wants the phone's microphone. The phone has a say in that.
+    pc.e.send(Command::Way { peer: phone.e.id.clone(), way: Way { give: None, take: Some(Source::Mic) } });
+    let ask = wait("a question", &phone, |s| s.asks.first().cloned());
+    assert_eq!(ask.source, Some(Source::Mic));
+    wait("why nothing happens", &pc, |s| link(s)?.trouble);
+    phone.room.shy.store(true, Relaxed);
+    phone.e.send(Command::Answer { ask: ask.id, yes: true, always: false });
+    std::thread::sleep(Duration::from_millis(200));
+    phone.room.shy.store(false, Relaxed);
+    phone.e.send(Command::Allowed);
+    wait("the microphone", &pc, |s| link(s).filter(hears));
+
+    // Known now, so no question the second time.
+    phone.e.send(Command::Disconnect { peer: pc.e.id.clone() });
+    wait("the end", &pc, |s| s.links.is_empty().then_some(()));
+    phone.e.send(Command::Open { at: port(&pc), way: LISTEN });
+    wait("the second time", &phone, |s| link(s));
+    assert!(pc.e.snapshot().asks.is_empty());
+}
+
+#[test]
+fn a_scanned_code_needs_no_question_and_the_test_has_a_verdict() {
+    let (pc, phone) = (device("pc", Kind::Pc, 41_802), device("phone", Kind::Phone, 41_802));
+    let me = pc.e.snapshot().me;
+    let at = me.link.replace("?h=", "?h=127.0.0.1,");
+    phone.e.send(Command::Open { at, way: LISTEN });
+    wait("a connection", &phone, |s| link(s));
+    phone.e.send(Command::Test { peer: pc.e.id.clone(), seconds: 3 });
+    let t = wait("the verdict", &phone, |s| s.test.as_ref()?.done.clone());
+    assert!(t.down.loss < 5. && t.up.loss < 5., "{t:?}");
+    assert_eq!(t.presets.len(), 7);
+    assert!(t.best.is_some());
+}
+
+#[test]
+fn one_computer_plays_on_three_phones() {
+    let pc = device("pc", Kind::Pc, 41_803);
+    let phones = [("a", 41_804), ("b", 41_805), ("c", 41_806)].map(|(n, p)| device(n, Kind::Phone, p));
+    for p in &phones {
+        let at = pc.e.snapshot().me.link.replace("?h=", "?h=127.0.0.1,");
+        p.e.send(Command::Open { at, way: LISTEN });
+    }
+    for p in &phones {
+        wait("sound", p, |s| link(s).filter(hears));
+    }
+    assert_eq!(pc.e.snapshot().links.len(), 3);
+}
+
+#[test]
+fn a_broken_connection_comes_back() {
+    let phone = device("phone", Kind::Phone, 41_807);
+    let mut pc = device("pc", Kind::Pc, 41_808);
+    let at = pc.e.snapshot().me.link.replace("?h=", "?h=127.0.0.1,");
+    phone.e.send(Command::Open { at, way: LISTEN });
+    let l = wait("a connection", &phone, |s| link(s));
+    // The same computer, started again: same key, same port.
+    let port = pc.e.snapshot().me.port;
+    pc.e.edit(|c| c.port = port);
+    let keep = pc.dir.with_extension("kept");
+    std::fs::create_dir_all(&keep).unwrap();
+    std::fs::copy(pc.dir.join("zrstream.json"), keep.join("zrstream.json")).unwrap();
+    pc.e.crash();
+    drop(pc);
+    wait("noticing", &phone, |s| s.calling.as_ref().map(|_| ()));
+    let room = Arc::new(Room { kind: Kind::Pc, ..Default::default() });
+    // The old one lets go of its port within a moment.
+    std::thread::sleep(Duration::from_millis(1200));
+    let e = Engine::start_at(&keep, Arc::new(Fake(room.clone(), "pc")), 41_808).unwrap();
+    pc = Device { e, room, dir: keep };
+    assert_eq!(pc.e.id, l.peer);
+    wait("coming back", &phone, |s| link(s).filter(hears));
+}

@@ -1,0 +1,512 @@
+//! The end of the line: packets in, smooth sound out. This decides how the app sounds.
+//!
+//! `fill` runs where the system asks for sound, so it never waits, locks or allocates. Packets
+//! come through a queue, settings and numbers through atomics. Time is handed in, so tests can
+//! run minutes of bad network in a moment.
+//!
+//! - **How much is held back** follows the network, see `aim.rs`.
+//! - **Two clocks never agree**, so sound plays up to 0.4 % faster or slower to stay at that aim.
+//! - **Too much held back**, after a hiccup, goes away in tiny cuts where the wave fits itself.
+//! - **A packet that is missing** is made up by Opus, and a longer gap fades to silence.
+
+use crate::aim::Aim;
+use crate::clock::now_us;
+use crate::codec::Decoder;
+use crate::dsp::{Equalizer, Meter, Sound};
+use crate::model::{Codec, RATE, Tuning};
+use crate::resample::Resampler;
+use rtrb::{Consumer, Producer, RingBuffer};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering::Relaxed};
+
+/// The largest sound data in one packet.
+pub const LARGEST: usize = 1300;
+/// More than the longest buffer in the shortest packets.
+const SLOTS: usize = 1024;
+const MAX_FRAME: usize = 960;
+
+#[derive(Clone, Copy)]
+pub struct Packet {
+    /// Goes up when the sender starts anew.
+    pub epoch: u8,
+    pub codec: Codec,
+    pub stereo: bool,
+    /// Silence follows, so nothing after this one is not a problem.
+    pub quiet: bool,
+    /// The first time this one is sent, so it tells something about the network.
+    pub fresh: bool,
+    pub frame: u16,
+    pub seq: u32,
+    /// When its last sample was heard there, on their clock.
+    pub made: i64,
+    /// When it came in, on ours.
+    pub came: i64,
+    pub len: u16,
+    pub data: [u8; LARGEST],
+}
+
+impl Packet {
+    pub fn new(data: &[u8]) -> Option<Self> {
+        let mut p = Packet {
+            epoch: 0,
+            codec: Codec::Opus,
+            stereo: true,
+            quiet: false,
+            fresh: true,
+            frame: 240,
+            seq: 0,
+            made: 0,
+            came: 0,
+            len: data.len() as u16,
+            data: [0; LARGEST],
+        };
+        p.data.get_mut(..data.len())?.copy_from_slice(data);
+        Some(p)
+    }
+}
+
+/// What the person changes and what the screen shows, shared with the sound thread.
+#[derive(Default)]
+pub struct Shared {
+    pub sound: Sound,
+    pub meter: Meter,
+    // Settings.
+    auto: AtomicBool,
+    quick: AtomicBool,
+    buffer_us: AtomicI64,
+    max_us: AtomicI64,
+    on_time: AtomicU32,
+    /// Their clock minus ours, if `synced`.
+    pub offset: AtomicI64,
+    pub synced: AtomicBool,
+    // Numbers.
+    pub playing: AtomicBool,
+    /// From the sound being made there to it being handed to the speaker here.
+    pub delay_us: AtomicI64,
+    pub speaker_us: AtomicI64,
+    pub held_us: AtomicI64,
+    pub aim_us: AtomicI64,
+    pub jitter_us: AtomicI64,
+    pub got: AtomicU64,
+    pub lost: AtomicU64,
+    pub saved: AtomicU64,
+    /// Times the sound had a hole.
+    pub glitches: AtomicU64,
+    /// Parts per million it now plays faster.
+    pub speed_ppm: AtomicI64,
+}
+
+impl Shared {
+    pub fn tune(&self, t: &Tuning) {
+        self.auto.store(t.auto_buffer, Relaxed);
+        self.quick.store(t.quick, Relaxed);
+        self.buffer_us.store(t.buffer_ms as i64 * 1000, Relaxed);
+        self.max_us.store(t.max_ms as i64 * 1000, Relaxed);
+        self.on_time.store(t.on_time, Relaxed);
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum State {
+    /// Nothing to play.
+    Idle,
+    /// Something came in, and is held back a little before it starts.
+    Filling,
+    Playing,
+}
+
+pub struct Playout {
+    shared: Arc<Shared>,
+    packets: Consumer<Packet>,
+    slots: Box<[Packet]>,
+    /// The seq in each slot, plus one. 0 is empty.
+    full: Box<[u64; SLOTS]>,
+    aim: Aim,
+    decoder: Decoder,
+    eq: Equalizer,
+    speed: Resampler,
+    rate_step: f64,
+    state: State,
+    epoch: u8,
+    next: u32,
+    newest: u32,
+    quiet_after: Option<u32>,
+    frame: usize,
+    codec: Codec,
+    /// The time at the end of what was decoded, on their clock.
+    decoded: i64,
+    /// How far behind their clock we play, smoothed. Includes the difference between the clocks.
+    behind: f64,
+    settled: bool,
+    /// Samples made up because nothing was there.
+    starved: usize,
+    cut_at: i64,
+    gain: f32,
+    gain_to: f32,
+    /// What the last sample and the next differ by after a jump, fading away.
+    bump: [f32; 2],
+    /// The last sample that was decoded.
+    tail: [f32; 2],
+    jumped: bool,
+    scratch: Box<[f32; MAX_FRAME * 2]>,
+    /// The same, equalised.
+    heard: Box<[f32; MAX_FRAME * 2]>,
+}
+
+pub fn queue() -> (Producer<Packet>, Consumer<Packet>) {
+    RingBuffer::new(512)
+}
+
+const MS: i64 = 1000;
+
+impl Playout {
+    /// `rate` is what the speaker wants.
+    pub fn new(shared: Arc<Shared>, packets: Consumer<Packet>, rate: u32) -> anyhow::Result<Self> {
+        let none = Packet::new(&[]).expect("fits");
+        Ok(Self {
+            shared,
+            packets,
+            slots: vec![none; SLOTS].into(),
+            full: Box::new([0; SLOTS]),
+            aim: Aim::new(),
+            decoder: Decoder::new()?,
+            eq: Equalizer::default(),
+            speed: Resampler::new(48_000),
+            rate_step: RATE as f64 / rate as f64,
+            state: State::Idle,
+            epoch: 0,
+            next: 0,
+            newest: 0,
+            quiet_after: None,
+            frame: 240,
+            codec: Codec::Opus,
+            decoded: 0,
+            behind: 0.,
+            settled: false,
+            starved: 0,
+            cut_at: 0,
+            gain: 0.,
+            gain_to: 1.,
+            bump: [0.; 2],
+            tail: [0.; 2],
+            jumped: true,
+            scratch: Box::new([0.; MAX_FRAME * 2]),
+            heard: Box::new([0.; MAX_FRAME * 2]),
+        })
+    }
+
+    /// Stereo samples for the speaker, which plays them `speaker` microseconds from now.
+    pub fn play(&mut self, out: &mut [f32], speaker: i64) {
+        self.fill(out, now_us(), speaker);
+    }
+
+    pub fn fill(&mut self, out: &mut [f32], now: i64, speaker: i64) {
+        let s = self.shared.clone();
+        self.aim.share(s.on_time.load(Relaxed).clamp(500, 999) as f64 / 1000.);
+        while let Ok(p) = self.packets.pop() {
+            self.take(p);
+        }
+        let frames = out.as_chunks_mut::<2>().0;
+        let block = (frames.len() as i64 * 1_000_000) * self.rate_step as i64 / RATE as i64;
+        if self.state == State::Idle && self.has(self.next) {
+            self.state = State::Filling;
+        }
+        if self.state == State::Filling {
+            // It would be behind by this if it started now.
+            let start = self.slots[self.next as usize % SLOTS].made - self.frame_us();
+            if now - start + block >= self.target() {
+                self.state = State::Playing;
+                self.decoded = start;
+                (self.settled, self.starved, self.jumped) = (false, 0, true);
+                self.gain_to = 1.;
+                self.drop_old(now);
+            }
+        }
+        if self.state != State::Playing {
+            for f in frames.iter_mut() {
+                *f = self.finish([0.; 2]);
+            }
+        } else {
+            let step = self.rate_step * (1. + self.ratio());
+            let mut rest = frames.iter_mut();
+            let mut slot = rest.next();
+            while let Some(f) = slot.take() {
+                match self.speed.next(step) {
+                    Some(x) => {
+                        *f = self.finish(x);
+                        slot = rest.next();
+                    }
+                    None => {
+                        self.decode();
+                        slot = Some(f);
+                    }
+                }
+            }
+            self.steer(now);
+        }
+        s.sound.apply(out);
+        s.meter.feed(out);
+
+        let playing = self.state == State::Playing;
+        s.playing.store(playing, Relaxed);
+        s.speaker_us.store(speaker, Relaxed);
+        s.jitter_us.store(self.aim.jitter(), Relaxed);
+        s.aim_us.store(self.target() - self.aim.floor(), Relaxed);
+        if playing {
+            s.held_us.store(self.behind as i64 - self.aim.floor(), Relaxed);
+            let real = self.behind as i64 + s.offset.load(Relaxed);
+            s.delay_us.store(real, Relaxed);
+            s.speed_ppm.store((self.ratio() * 1e6) as i64, Relaxed);
+        }
+    }
+
+    fn frame_us(&self) -> i64 {
+        self.frame as i64 * 1_000_000 / RATE as i64
+    }
+
+    fn has(&self, seq: u32) -> bool {
+        self.full[seq as usize % SLOTS] == seq as u64 + 1
+    }
+
+    /// How far behind their clock to be, on the scale of `behind`.
+    fn target(&self) -> i64 {
+        let s = &self.shared;
+        let least = s.buffer_us.load(Relaxed);
+        let hold = if s.auto.load(Relaxed) {
+            self.aim.need().max(least).min(s.max_us.load(Relaxed).max(least))
+        } else {
+            least
+        };
+        self.aim.floor() + self.frame_us() + hold
+    }
+
+    fn take(&mut self, p: Packet) {
+        let s = &self.shared;
+        let ahead = p.seq.wrapping_sub(self.next) as i32;
+        // The sender started anew, or we lost track of it.
+        if self.state == State::Idle || p.epoch != self.epoch || ahead.unsigned_abs() >= SLOTS as u32 {
+            if self.state == State::Idle && p.epoch == self.epoch && !p.fresh {
+                return;
+            }
+            if p.epoch != self.epoch {
+                self.aim.clear();
+                self.decoder.reset();
+            }
+            self.full.fill(0);
+            self.state = State::Filling;
+            (self.epoch, self.next, self.newest, self.quiet_after) = (p.epoch, p.seq, p.seq, None);
+        } else if ahead < 0 {
+            // While filling, one that was overtaken can still be the first.
+            if self.state != State::Filling || ahead < -8 {
+                return;
+            }
+            self.next = p.seq;
+        }
+        if p.fresh {
+            self.aim.observe(p.came - p.made, p.came);
+        }
+        if self.has(p.seq) {
+            return;
+        }
+        if (p.seq.wrapping_sub(self.newest) as i32) > 0 {
+            self.newest = p.seq;
+        } else if p.seq != self.newest {
+            s.saved.fetch_add(1, Relaxed);
+        }
+        if p.quiet {
+            self.quiet_after = Some(p.seq);
+        }
+        s.got.fetch_add(1, Relaxed);
+        self.frame = (p.frame as usize).clamp(120, MAX_FRAME);
+        let i = p.seq as usize % SLOTS;
+        self.full[i] = p.seq as u64 + 1;
+        self.slots[i] = p;
+    }
+
+    /// Put the next packet, or something in its place, behind what is decoded.
+    fn decode(&mut self) {
+        let i = self.next as usize % SLOTS;
+        let n;
+        if self.has(self.next) {
+            let p = &self.slots[i];
+            n = (p.frame as usize).clamp(120, MAX_FRAME);
+            let out = &mut self.scratch[..n * 2];
+            if !self.decoder.decode(p.codec, p.stereo, &p.data[..p.len as usize], out) {
+                self.decoder.conceal(out);
+            }
+            self.codec = p.codec;
+            self.decoded = p.made;
+            self.full[i] = 0;
+            if self.quiet_after == Some(self.next) {
+                self.quiet_after = None;
+                self.gain_to = 0.;
+                self.state = State::Idle;
+            } else {
+                self.gain_to = 1.;
+            }
+            self.next = self.next.wrapping_add(1);
+            if self.starved > 0 {
+                self.starved = 0;
+                self.jumped = true;
+            }
+        } else {
+            n = self.frame;
+            let passed = self.newest.wrapping_sub(self.next) as i32 > 0;
+            if self.starved == 0 {
+                self.shared.glitches.fetch_add(1, Relaxed);
+            }
+            if self.codec == Codec::Opus {
+                self.decoder.conceal(&mut self.scratch[..n * 2]);
+            } else {
+                // Plain samples have no memory. What was last, backwards, goes on without a step.
+                let f = self.scratch[..n * 2].as_chunks_mut::<2>().0;
+                f.reverse();
+                f.iter_mut().for_each(|f| *f = f.map(|v| v * 0.7));
+                self.jumped = true;
+            }
+            self.starved += n;
+            if passed {
+                // Later ones are here, so this one is lost.
+                self.shared.lost.fetch_add(1, Relaxed);
+                self.decoded += self.frame_us();
+                self.next = self.next.wrapping_add(1);
+            }
+            // Made-up sound turns into a buzz soon.
+            if self.starved > 48 * 40 {
+                self.gain_to = 0.;
+            }
+            if self.starved > 48_000 {
+                self.state = State::Idle;
+            }
+        }
+        let out = &mut self.scratch[..n * 2];
+        let frames = out.as_chunks_mut::<2>().0;
+        if self.jumped {
+            self.jumped = false;
+            self.bump = [self.tail[0] - frames[0][0], self.tail[1] - frames[0][1]];
+        }
+        if self.bump != [0.; 2] {
+            for f in frames.iter_mut() {
+                *f = [f[0] + self.bump[0], f[1] + self.bump[1]];
+                self.bump = self.bump.map(|b| b * 0.985);
+            }
+            if self.bump[0].abs() + self.bump[1].abs() < 1e-5 {
+                self.bump = [0.; 2];
+            }
+        }
+        self.tail = frames[n - 1];
+        // After looking at the last sample: concealing goes on from what is in `scratch`.
+        self.heard[..n * 2].copy_from_slice(frames.as_flattened());
+        let out = &mut self.heard[..n * 2];
+        self.eq.run(&self.shared.sound, out);
+        self.speed.push(out.as_chunks::<2>().0);
+    }
+
+    /// Fades take 4 ms.
+    #[inline]
+    fn finish(&mut self, x: [f32; 2]) -> [f32; 2] {
+        self.gain += (self.gain_to - self.gain).clamp(-1. / 192., 1. / 192.);
+        x.map(|v| v * self.gain)
+    }
+
+    /// How much faster to play now, as a share.
+    fn ratio(&self) -> f64 {
+        if !self.settled {
+            return 0.;
+        }
+        // An error of 10 ms is gone in about 4 seconds.
+        ((self.behind - self.target() as f64) / 4e6).clamp(-0.004, 0.004)
+    }
+
+    fn steer(&mut self, now: i64) {
+        let heard = self.decoded - self.speed.held() as i64 * 1_000_000 / RATE as i64;
+        let behind = (now - heard) as f64;
+        if self.settled && (behind - self.behind).abs() < 30_000. {
+            self.behind += (behind - self.behind) * 0.05;
+        } else {
+            self.behind = behind;
+            self.settled = true;
+        }
+        let over = self.behind as i64 - self.target();
+        let quick = self.shared.quick.load(Relaxed);
+        let limit = if quick { 6 * MS + self.frame_us() / 2 } else { 60 * MS };
+        if over > 400 * MS {
+            self.drop_old(now);
+        } else if over > limit {
+            // A few a second go unnoticed. When far off, getting back matters more.
+            let wait = if over > 50 * MS { 15 * MS } else { 90 * MS };
+            if now - self.cut_at >= wait && self.cut() {
+                self.cut_at = now;
+            }
+        }
+    }
+
+    /// Far too late: go on with what is recent.
+    fn drop_old(&mut self, now: i64) {
+        let mut any = false;
+        while self.next != self.newest && now - self.slots_made(self.next) > self.target() - self.frame_us() {
+            self.full[self.next as usize % SLOTS] = 0;
+            self.next = self.next.wrapping_add(1);
+            any = true;
+        }
+        if any {
+            self.decoded = self.slots_made(self.next) - self.frame_us();
+            (self.settled, self.jumped) = (false, true);
+        }
+    }
+
+    /// When a packet was made, also of one that is missing.
+    fn slots_made(&self, seq: u32) -> i64 {
+        let n = &self.slots[self.newest as usize % SLOTS];
+        if self.has(seq) {
+            self.slots[seq as usize % SLOTS].made
+        } else {
+            n.made - self.newest.wrapping_sub(seq) as i64 * self.frame_us()
+        }
+    }
+
+    /// Take 2 to 10 ms out, there where the sound before and after are most alike.
+    fn cut(&mut self) -> bool {
+        const BLEND: usize = 192;
+        const LEAST: usize = 96;
+        const MOST: usize = 480;
+        while self.speed.held() < BLEND + MOST + 32 {
+            if self.state != State::Playing || !self.has(self.next) {
+                break;
+            }
+            self.decode();
+        }
+        let from = 16;
+        let v = self.speed.view();
+        let most = v.len().saturating_sub(from + BLEND + 16).min(MOST);
+        if most < LEAST {
+            return false;
+        }
+        let mono = |i: usize| v[i][0] + v[i][1];
+        let mut best = (f32::MIN, LEAST);
+        for lag in (LEAST..=most).step_by(2) {
+            let (mut both, mut a2, mut b2) = (0., 1e-9, 1e-9);
+            for i in (from..from + BLEND).step_by(4) {
+                let (a, b) = (mono(i), mono(i + lag));
+                both += a * b;
+                a2 += a * a;
+                b2 += b * b;
+            }
+            let like = both / f32::sqrt(a2 * b2);
+            // Among equals the longest.
+            if like >= best.0 - 0.002 {
+                best = (like.max(best.0), lag);
+            }
+        }
+        let lag = best.1;
+        for i in 0..BLEND {
+            let t = (i as f32 + 0.5) / BLEND as f32;
+            for c in 0..2 {
+                v[from + i][c] = v[from + i][c] * (1. - t) + v[from + i + lag][c] * t;
+            }
+        }
+        v.drain(from + BLEND..from + BLEND + lag);
+        self.behind -= lag as f64 * 1e6 / RATE as f64;
+        true
+    }
+}

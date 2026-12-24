@@ -1,0 +1,1730 @@
+//! Everything together. The apps start one `Engine`, give it commands and draw its `Snapshot`.
+
+use crate::clock::now_us;
+use crate::crypt::{Line, hex, id_of, random, unhex};
+use crate::dsp::{Meter, MicConfig};
+use crate::find::{Call, Net, Road, nets, road_to, targets};
+use crate::host::{Devices, Host, NeedsYes, Running};
+use crate::link::{Link, Peer, Probe};
+use crate::linktest::{EVERY_US, Measured, SIZE, Trace, Verdict, all_of, best};
+use crate::model::{Flow, Kind, Lane, Source, Way};
+use crate::playout::{Playout, queue};
+use crate::send::{Caster, Tx};
+use crate::store::{Config, Friend, Store, identity};
+use crate::wire::{Ctl, FIND_PORT, MediaKey, PROBE, Report, read_any};
+use anyhow::{Context, Result, anyhow, bail};
+use serde::{Deserialize, Serialize};
+use socket2::{Domain, Protocol, Socket, Type};
+use std::collections::HashMap;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::{Arc, Mutex, RwLock, mpsc};
+use std::thread;
+use std::time::Duration;
+
+/// What the person wants. The phone app sends these as JSON.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "do", rename_all = "snake_case")]
+pub enum Command {
+    /// Connect to a device that was found.
+    Connect {
+        id: String,
+        way: Way,
+    },
+    /// Connect to `1.2.3.4`, `1.2.3.4:5678` or the link of a scanned code.
+    Open {
+        at: String,
+        way: Way,
+    },
+    /// Stop trying to connect.
+    Stop,
+    Disconnect {
+        peer: String,
+    },
+    /// Other things flow, or the other way round.
+    Way {
+        peer: String,
+        way: Way,
+    },
+    /// Hold all sound, or go on.
+    Pause {
+        peer: String,
+        on: bool,
+    },
+    Answer {
+        ask: u32,
+        yes: bool,
+        #[serde(default)]
+        always: bool,
+    },
+    /// How loud this device plays it, 0 to 2.
+    Volume {
+        peer: String,
+        v: f32,
+    },
+    /// How loud the other device plays ours.
+    TheirVolume {
+        peer: String,
+        v: f32,
+    },
+    Key {
+        peer: String,
+        key: MediaKey,
+    },
+    /// Test the connection for this long.
+    Test {
+        peer: String,
+        seconds: u32,
+    },
+    TestDone,
+    /// A sound to check the speakers: here, or over there.
+    Chime {
+        peer: Option<String>,
+    },
+    Forget {
+        id: String,
+    },
+    Seen {
+        notice: u32,
+    },
+    /// A microphone or screen recording was allowed just now.
+    Allowed,
+    /// Look for devices more eagerly, while someone is watching.
+    Watch {
+        on: bool,
+    },
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Snapshot {
+    pub me: Me,
+    pub nets: Vec<Net>,
+    pub devices: Vec<Found>,
+    pub links: Vec<LinkView>,
+    pub asks: Vec<Ask>,
+    pub notices: Vec<Notice>,
+    /// Who is being called, and how that goes.
+    pub calling: Option<Calling>,
+    pub test: Option<TestView>,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Me {
+    pub id: String,
+    pub name: String,
+    pub kind: Kind,
+    pub port: u16,
+    /// What the code to scan says.
+    pub link: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Found {
+    pub id: String,
+    pub name: String,
+    pub kind: Kind,
+    pub os: String,
+    /// Best first.
+    pub roads: Vec<(Road, String)>,
+    pub online: bool,
+    pub friend: bool,
+    pub auto: bool,
+    pub linked: bool,
+    #[serde(skip)]
+    seen: Vec<(SocketAddr, i64)>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct LinkView {
+    pub peer: String,
+    pub name: String,
+    pub kind: Kind,
+    pub os: String,
+    pub road: Road,
+    pub addr: String,
+    /// Sound goes over TCP, so UDP is blocked.
+    pub inline: bool,
+    pub seconds: i64,
+    pub give: Option<LaneView>,
+    pub take: Option<LaneView>,
+    pub paused: bool,
+    pub rtt_ms: f32,
+    pub volume: f32,
+    pub their_volume: Option<f32>,
+    pub trouble: Option<String>,
+    /// Delay of the last minute.
+    pub past: Vec<f32>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct LaneView {
+    pub lane: Lane,
+    /// How it arrives where it is played.
+    pub report: Report,
+    pub kbps: f32,
+    /// Opus' bitrate and the copies now, which may differ from what was chosen.
+    pub now: Option<(u32, u8)>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Calling {
+    pub id: Option<String>,
+    pub name: String,
+    pub step: &'static str,
+    /// To compare with the other screen.
+    pub code: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Ask {
+    pub id: u32,
+    pub name: String,
+    pub kind: Kind,
+    pub peer: String,
+    /// A new device wants in, or one that is in wants to hear something.
+    pub code: Option<String>,
+    pub source: Option<Source>,
+    #[serde(skip)]
+    answer: Option<mpsc::Sender<(bool, bool)>>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Notice {
+    pub id: u32,
+    pub text: String,
+    pub bad: bool,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct TestView {
+    pub peer: String,
+    pub name: String,
+    /// 0 to 1.
+    pub progress: f32,
+    pub done: Option<TestResult>,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct TestResult {
+    pub rtt_ms: f32,
+    /// From them to us, and from us to them.
+    pub down: Measured,
+    pub up: Measured,
+    /// For each preset, over the worse of the two directions.
+    pub presets: Vec<Verdict>,
+    pub best: Option<String>,
+}
+
+/// A connection that is to be made, and again when it breaks.
+#[derive(Clone)]
+struct Want {
+    id: Option<String>,
+    name: String,
+    way: Way,
+    addrs: Vec<SocketAddr>,
+    key: Option<Vec<u8>>,
+    token: Option<String>,
+    until: i64,
+    next: i64,
+    busy: bool,
+    again: bool,
+    step: &'static str,
+    code: Option<String>,
+    why: Option<String>,
+}
+
+struct Speaker {
+    stream: Box<dyn Running>,
+    source: Source,
+    fast: bool,
+    device: Option<String>,
+}
+
+pub struct Engine {
+    host: Arc<dyn Host>,
+    store: Store,
+    private: Vec<u8>,
+    public: Vec<u8>,
+    pub id: String,
+    about: (String, Kind, String),
+    token: String,
+    config: Mutex<Config>,
+    mic: Arc<Mutex<MicConfig>>,
+    udp: Arc<UdpSocket>,
+    finder: UdpSocket,
+    find_port: u16,
+    port: u16,
+    links: RwLock<Vec<Arc<Link>>>,
+    casters: Mutex<Vec<Caster>>,
+    speakers: Mutex<HashMap<u32, Speaker>>,
+    /// One change of what is open at a time.
+    arranging: Mutex<()>,
+    found: Mutex<HashMap<String, Found>>,
+    asks: Mutex<Vec<Ask>>,
+    notices: Mutex<Vec<Notice>>,
+    want: Mutex<Option<Want>>,
+    test: Mutex<Option<TestView>>,
+    /// Devices the person disconnected from, so they are not called again by themselves.
+    left: Mutex<Vec<String>>,
+    nets: Mutex<Vec<Net>>,
+    count: AtomicU64,
+    watched: AtomicBool,
+    stop: AtomicBool,
+    muted: AtomicBool,
+    busy: AtomicBool,
+    #[cfg(windows)]
+    calm: Mutex<Option<crate::rt::calm::CalmWifi>>,
+}
+
+fn udp(port: u16, share: bool) -> Result<UdpSocket> {
+    let s = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
+    if share {
+        s.set_reuse_address(true)?;
+        s.set_broadcast(true)?;
+    } else {
+        crate::rt::fast_lane(&s);
+    }
+    s.bind(&SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)).into())?;
+    Ok(s.into())
+}
+
+impl Engine {
+    pub fn start(dir: &Path, host: Arc<dyn Host>) -> Result<Arc<Self>> {
+        Self::start_at(dir, host, FIND_PORT)
+    }
+
+    /// Tests use a port of their own to find each other.
+    pub fn start_at(dir: &Path, host: Arc<dyn Host>, find_port: u16) -> Result<Arc<Self>> {
+        let (store, config) = Store::open(dir)?;
+        let (private, public, id) = identity(&config);
+        // The usual port, or any when something else has it.
+        let (tcp, sound) = [config.port, 0]
+            .into_iter()
+            .find_map(|p| {
+                let tcp = TcpListener::bind((Ipv4Addr::UNSPECIFIED, p)).ok()?;
+                let sound = udp(tcp.local_addr().ok()?.port(), false).ok()?;
+                Some((tcp, sound))
+            })
+            .context("No port is free")?;
+        let port = tcp.local_addr()?.port();
+        let finder = udp(find_port, true).or_else(|_| udp(0, true))?;
+        let e = Arc::new(Self {
+            about: host.about(),
+            mic: Arc::new(Mutex::new(config.mic.clone())),
+            token: hex(&random::<8>()),
+            host,
+            store,
+            private,
+            public,
+            id,
+            config: Mutex::new(config),
+            udp: Arc::new(sound),
+            finder,
+            find_port,
+            port,
+            links: RwLock::default(),
+            casters: Mutex::default(),
+            speakers: Mutex::default(),
+            arranging: Mutex::default(),
+            found: Mutex::default(),
+            asks: Mutex::default(),
+            notices: Mutex::default(),
+            want: Mutex::default(),
+            test: Mutex::default(),
+            left: Mutex::default(),
+            nets: Mutex::new(nets()),
+            count: AtomicU64::new(1),
+            watched: AtomicBool::new(true),
+            stop: AtomicBool::new(false),
+            muted: AtomicBool::new(false),
+            busy: AtomicBool::new(false),
+            #[cfg(windows)]
+            calm: Mutex::default(),
+        });
+        e.run("sound", |e| e.hear_sound());
+        e.run("find", |e| e.hear_calls());
+        e.run("beat", |e| e.beat());
+        e.run("tick", |e| e.tick());
+        e.run("door", move |e| {
+            for s in tcp.incoming().flatten() {
+                if e.stop.load(Relaxed) {
+                    return;
+                }
+                e.run("guest", move |e| {
+                    if let Err(x) = e.answer(s) {
+                        e.log(&x);
+                    }
+                });
+            }
+        });
+        Ok(e)
+    }
+
+    fn run(self: &Arc<Self>, name: &str, f: impl FnOnce(&Arc<Self>) + Send + 'static) {
+        let e = self.clone();
+        let _ = thread::Builder::new().name(name.into()).spawn(move || f(&e));
+    }
+
+    fn log(&self, e: &anyhow::Error) {
+        if cfg!(debug_assertions) {
+            eprintln!("zrstream: {e:#}");
+        }
+    }
+
+    /// Say goodbye and let go of everything.
+    pub fn shut(&self) {
+        self.stop.store(true, Relaxed);
+        for l in self.links() {
+            let _ = l.say(&Ctl::Bye);
+            l.close();
+        }
+        self.speakers.lock().unwrap().clear();
+        self.casters.lock().unwrap().clear();
+        self.set_busy(false);
+        // The threads that wait for someone notice by being called.
+        let _ = TcpStream::connect((Ipv4Addr::LOCALHOST, self.port));
+    }
+
+    /// End without a goodbye, as a crash does. For tests.
+    #[doc(hidden)]
+    pub fn crash(&self) {
+        self.links().iter().for_each(|l| l.close());
+        self.links.write().unwrap().clear();
+        self.shut();
+    }
+
+    fn next(&self) -> u32 {
+        self.count.fetch_add(1, Relaxed) as u32
+    }
+
+    fn links(&self) -> Vec<Arc<Link>> {
+        self.links.read().unwrap().clone()
+    }
+
+    fn link(&self, peer: &str) -> Option<Arc<Link>> {
+        self.links.read().unwrap().iter().find(|l| l.peer.id == peer).cloned()
+    }
+
+    fn notice(&self, text: impl Into<String>, bad: bool) {
+        let mut n = self.notices.lock().unwrap();
+        n.push(Notice { id: self.next(), text: text.into(), bad });
+        let extra = n.len().saturating_sub(5);
+        n.drain(..extra);
+    }
+
+    // ---- Settings
+
+    pub fn config(&self) -> Config {
+        self.config.lock().unwrap().clone()
+    }
+
+    pub fn my_name(&self) -> String {
+        let c = self.config.lock().unwrap();
+        if c.name.trim().is_empty() { self.about.0.clone() } else { c.name.trim().to_owned() }
+    }
+
+    /// Change settings. They are saved, and running sound follows at once.
+    pub fn edit(self: &Arc<Self>, f: impl FnOnce(&mut Config)) {
+        let (old, new) = {
+            let mut c = self.config.lock().unwrap();
+            let old = c.clone();
+            f(&mut c);
+            c.key.clone_from(&old.key);
+            if *c == old {
+                return;
+            }
+            if let Err(e) = self.store.save(&c) {
+                self.log(&e);
+            }
+            (old, c.clone())
+        };
+        if old.mic != new.mic {
+            *self.mic.lock().unwrap() = new.mic.clone();
+        }
+        if old.sound != new.sound {
+            for l in self.links() {
+                self.set_sound(&l, &new);
+            }
+        }
+        let tuned = |c: &Config| (c.lane(Source::System), c.lane(Source::Mic));
+        let retune = tuned(&old) != tuned(&new);
+        let devices = |c: &Config| {
+            (c.speaker.clone(), c.microphone.clone(), c.capture.clone(), c.mic_speaker.clone(), c.mute_here)
+        };
+        let reopen = devices(&old) != devices(&new);
+        if retune || reopen {
+            self.run("settings", move |e| {
+                if reopen {
+                    let _one = e.arranging.lock().unwrap();
+                    e.close_casters(|_| true);
+                    if (&old.speaker, &old.mic_speaker) != (&new.speaker, &new.mic_speaker) {
+                        e.speakers.lock().unwrap().clear();
+                    }
+                }
+                for l in e.links() {
+                    if retune {
+                        e.change_flow(&l, |f| {
+                            for lane in [&mut f.give, &mut f.take].into_iter().flatten() {
+                                *lane = Lane { paused: lane.paused, ..new.lane(lane.source) };
+                            }
+                        });
+                    }
+                    e.arrange(&l);
+                }
+            });
+        }
+    }
+
+    /// Like `edit`, from the JSON the phone app keeps.
+    pub fn set_config(self: &Arc<Self>, json: &str) -> Result<()> {
+        let c: Config = serde_json::from_str(json)?;
+        self.edit(move |old| {
+            // Connections write here too, and the app's copy may be a moment old.
+            let friends = std::mem::take(&mut old.friends);
+            *old = c;
+            for f in friends {
+                match old.friend_mut(&f.id) {
+                    Some(o) => (o.way, o.addr, o.volume) = (f.way, f.addr, f.volume),
+                    None => old.friends.push(f),
+                }
+            }
+        });
+        Ok(())
+    }
+
+    pub fn devices(&self) -> Devices {
+        self.host.devices()
+    }
+
+    fn volume_of(&self, id: &str, c: &Config) -> f32 {
+        c.friend(id).and_then(|f| f.volume).unwrap_or(1.)
+    }
+
+    fn set_sound(&self, l: &Link, c: &Config) {
+        // The equaliser is for music. A microphone on its way to a call stays as it is.
+        let mic = l.flow.lock().unwrap().1.take.as_ref().is_some_and(|t| t.source == Source::Mic);
+        let mut s = c.sound.clone();
+        s.eq_on &= !mic;
+        l.shared.sound.set(&s, self.volume_of(&l.peer.id, c));
+    }
+
+    // ---- Commands
+
+    pub fn send(self: &Arc<Self>, c: Command) {
+        // Opening devices and calling others takes time, and the caller is a window.
+        self.run("command", move |e| {
+            if let Err(x) = e.obey(c) {
+                e.log(&x);
+                e.notice(format!("{x:#}"), true);
+            }
+        });
+    }
+
+    fn obey(self: &Arc<Self>, c: Command) -> Result<()> {
+        let need = |peer: &str| self.link(peer).ok_or_else(|| anyhow!("That device is not connected"));
+        match c {
+            Command::Connect { id, way } => {
+                self.left.lock().unwrap().retain(|l| *l != id);
+                if self.link(&id).is_some() {
+                    return self.obey(Command::Way { peer: id, way });
+                }
+                let (name, mut addrs) = self.addresses(&id);
+                if let Some(a) = self.config().friend(&id).and_then(|f| f.addr.clone()?.parse().ok())
+                    && !addrs.contains(&a)
+                {
+                    addrs.push(a);
+                }
+                self.want(Some(id), name, way, addrs, None, None, 20);
+            }
+            Command::Open { at, way } => {
+                let t = parse_link(&at).context("That is not an address")?;
+                let name = t.name.unwrap_or_else(|| t.addrs[0].ip().to_string());
+                let id = t.key.as_deref().map(id_of);
+                self.want(id, name, way, t.addrs, t.key, t.token, 12);
+            }
+            Command::Stop => *self.want.lock().unwrap() = None,
+            Command::Disconnect { peer } => {
+                self.left.lock().unwrap().push(peer.clone());
+                self.want.lock().unwrap().take_if(|w| w.id.as_deref() == Some(&*peer));
+                if let Some(l) = self.link(&peer) {
+                    l.bye.store(true, Relaxed);
+                    let _ = l.say(&Ctl::Bye);
+                    l.close();
+                }
+            }
+            Command::Way { peer, way } => {
+                let l = need(&peer)?;
+                self.go(&l, way);
+            }
+            Command::Pause { peer, on } => {
+                let l = need(&peer)?;
+                self.change_flow(&l, |f| {
+                    [&mut f.give, &mut f.take].into_iter().flatten().for_each(|l| l.paused = on);
+                });
+                self.arrange(&l);
+            }
+            Command::Answer { ask, yes, always } => {
+                let mut asks = self.asks.lock().unwrap();
+                let Some(i) = asks.iter().position(|a| a.id == ask) else { return Ok(()) };
+                let a = asks.remove(i);
+                drop(asks);
+                if let Some(tx) = a.answer {
+                    let _ = tx.send((yes, always));
+                } else if let (Some(source), Some(l)) = (a.source, self.link(&a.peer)) {
+                    if yes {
+                        l.allowed.lock().unwrap().insert(source);
+                        if always {
+                            self.edit(|c| {
+                                if let Some(f) = c.friend_mut(&a.peer) {
+                                    f.may_listen = true;
+                                }
+                            });
+                        }
+                    } else {
+                        self.change_flow(&l, |f| f.give = None);
+                    }
+                    self.arrange(&l);
+                }
+            }
+            Command::Volume { peer, v } => {
+                let v = v.clamp(0., 2.);
+                self.edit(|c| {
+                    if let Some(f) = c.friend_mut(&peer) {
+                        f.volume = Some(v);
+                    }
+                });
+                if let Some(l) = self.link(&peer) {
+                    self.set_sound(&l, &self.config());
+                    l.say(&Ctl::VolumeIs { v })?;
+                }
+            }
+            Command::TheirVolume { peer, v } => {
+                let l = need(&peer)?;
+                *l.their_volume.lock().unwrap() = Some(v);
+                l.say(&Ctl::Volume { v })?;
+            }
+            Command::Key { peer, key } => need(&peer)?.say(&Ctl::Key { key })?,
+            Command::Test { peer, seconds } => {
+                let l = need(&peer)?;
+                self.test(&l, seconds.clamp(2, 60))?;
+            }
+            Command::TestDone => *self.test.lock().unwrap() = None,
+            Command::Chime { peer: Some(p) } => need(&p)?.say(&Ctl::Chime)?,
+            Command::Chime { peer: None } => self.chime()?,
+            Command::Forget { id } => {
+                if let Some(l) = self.link(&id) {
+                    l.bye.store(true, Relaxed);
+                    let _ = l.say(&Ctl::Bye);
+                    l.close();
+                }
+                self.edit(|c| c.friends.retain(|f| f.id != id));
+            }
+            Command::Seen { notice } => self.notices.lock().unwrap().retain(|n| n.id != notice),
+            Command::Allowed => {
+                for l in self.links() {
+                    self.arrange(&l);
+                }
+            }
+            Command::Watch { on } => self.watched.store(on, Relaxed),
+        }
+        Ok(())
+    }
+
+    /// Let something else flow. Asked for here, so this device's part is allowed.
+    fn go(self: &Arc<Self>, l: &Arc<Link>, way: Way) {
+        if let Some(s) = way.give {
+            l.allowed.lock().unwrap().insert(s);
+        }
+        let c = self.config();
+        self.change_flow(l, |f| {
+            *f = Flow { give: way.give.map(|s| c.lane(s)), take: way.take.map(|s| c.lane(s)) };
+        });
+        self.edit(|c| {
+            if let Some(f) = c.friend_mut(&l.peer.id) {
+                f.way = way;
+            }
+        });
+        self.arrange(l);
+    }
+
+    fn change_flow(&self, l: &Link, f: impl FnOnce(&mut Flow)) {
+        let m = {
+            let mut now = l.flow.lock().unwrap();
+            let old = now.1.clone();
+            f(&mut now.1);
+            if now.1 == old && now.0 > 0 {
+                return;
+            }
+            now.0 += 1;
+            Ctl::Flow { rev: now.0, flow: now.1.clone() }
+        };
+        let _ = l.say(&m);
+    }
+
+    // ---- Connecting
+
+    fn addresses(&self, id: &str) -> (String, Vec<SocketAddr>) {
+        let nets = self.nets.lock().unwrap().clone();
+        let found = self.found.lock().unwrap();
+        let Some(f) = found.get(id) else {
+            let name = self.config().friend(id).map_or("the device".into(), |f| f.name.clone());
+            return (name, vec![]);
+        };
+        let mut a: Vec<SocketAddr> = f.seen.iter().map(|s| s.0).collect();
+        a.sort_by_key(|a| road_to(a.ip(), &nets));
+        (f.name.clone(), a)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn want(
+        self: &Arc<Self>,
+        id: Option<String>,
+        name: String,
+        way: Way,
+        addrs: Vec<SocketAddr>,
+        key: Option<Vec<u8>>,
+        token: Option<String>,
+        seconds: i64,
+    ) {
+        let w = Want {
+            id,
+            name,
+            way,
+            addrs,
+            key,
+            token,
+            until: now_us() + seconds * 1_000_000,
+            next: 0,
+            busy: false,
+            again: false,
+            step: "Calling",
+            code: None,
+            why: None,
+        };
+        *self.want.lock().unwrap() = Some(w);
+        self.try_want();
+    }
+
+    /// Call the wanted device, when it is time to.
+    fn try_want(self: &Arc<Self>) {
+        let now = now_us();
+        let w = {
+            let mut want = self.want.lock().unwrap();
+            let Some(w) = want.as_mut() else { return };
+            if w.busy || now < w.next {
+                return;
+            }
+            if now > w.until {
+                let why =
+                    w.why.take().unwrap_or_else(|| "it does not answer. Is zrStream open there?".into());
+                let text = format!("Could not reach {}: {why}", w.name);
+                *want = None;
+                drop(want);
+                return self.notice(text, true);
+            }
+            w.busy = true;
+            w.clone()
+        };
+        self.run("call", move |e| {
+            let mut addrs = w.id.as_deref().map(|id| e.addresses(id).1).unwrap_or_default();
+            addrs.extend(w.addrs.iter().filter(|a| !addrs.contains(a)).copied().collect::<Vec<_>>());
+            let mut last = None;
+            for a in addrs {
+                if e.want.lock().unwrap().is_none() {
+                    return;
+                }
+                match e.call(a, &w) {
+                    Ok(()) => return,
+                    Err(x) => last = Some(x),
+                }
+            }
+            let mut want = e.want.lock().unwrap();
+            if let Some(w) = want.as_mut() {
+                w.busy = false;
+                w.next = now_us() + 1_500_000;
+                w.code = None;
+                w.step = "Calling";
+                if let Some(x) = last {
+                    // A clear no is an answer. Do not keep asking.
+                    let no = x.downcast_ref::<Refused>().is_some();
+                    w.why = Some(format!("{x:#}"));
+                    if no {
+                        w.until = 0;
+                    }
+                }
+            }
+        });
+    }
+
+    fn step(&self, step: &'static str, code: Option<String>) {
+        if let Some(w) = self.want.lock().unwrap().as_mut() {
+            (w.step, w.code) = (step, code);
+        }
+    }
+
+    fn hello(&self, session: u32, inline: bool, token: Option<String>) -> Ctl {
+        Ctl::Hello {
+            name: self.my_name(),
+            kind: self.about.1,
+            os: self.about.2.clone(),
+            session,
+            port: self.port,
+            inline,
+            token,
+        }
+    }
+
+    fn call(self: &Arc<Self>, at: SocketAddr, w: &Want) -> Result<()> {
+        let mut s = TcpStream::connect_timeout(&at, Duration::from_millis(1200))
+            .map_err(|_| anyhow!("it does not answer. Is zrStream open there?"))?;
+        ready(&s)?;
+        let line = Line::open(&mut s, &self.private, true)?;
+        let id = id_of(&line.peer_key);
+        if id == self.id {
+            bail!("that is this device");
+        }
+        if w.key.as_ref().is_some_and(|k| *k != line.peer_key) || w.id.as_ref().is_some_and(|i| *i != id) {
+            bail!("another device answered");
+        }
+        // Tests talk to this very computer. Otherwise that is the cable with ADB, which has no UDP.
+        let inline = at.ip().is_loopback() && self.find_port == FIND_PORT;
+        let session = u32::from_le_bytes(random());
+        line.say(&mut s, &serde_json::to_vec(&self.hello(session, inline, w.token.clone()))?)?;
+        let hello = |m: Ctl| match m {
+            Ctl::Hello { name, kind, os, port, .. } => Ok((Peer { id: id.clone(), name, kind, os }, port)),
+            Ctl::Refuse { why } => Err(Refused(why).into()),
+            _ => Err(anyhow!("it said something odd")),
+        };
+        let (peer, port) = hello(serde_json::from_slice(&line.hear(&mut s)?)?)?;
+        // Someone may have to walk over to it first.
+        s.set_read_timeout(Some(Duration::from_secs(75)))?;
+        loop {
+            match serde_json::from_slice(&line.hear(&mut s)?)? {
+                Ctl::Welcome => break,
+                Ctl::Knocking => self.step("Say yes on the other device", Some(line.code.clone())),
+                Ctl::Refuse { why } => return Err(Refused(why).into()),
+                _ => bail!("it said something odd"),
+            }
+        }
+        let mut to = at;
+        to.set_port(port);
+        // Changed or given up meanwhile.
+        let Some(w) = self.want.lock().unwrap().take() else { return Ok(()) };
+        self.befriend(&peer, Some(at));
+        self.join(s, session, true, peer, line, to, inline, Some(w.way))
+    }
+
+    /// Someone is at the door.
+    fn answer(self: &Arc<Self>, mut s: TcpStream) -> Result<()> {
+        ready(&s)?;
+        let from = s.peer_addr()?;
+        let line = Line::open(&mut s, &self.private, false)?;
+        let id = id_of(&line.peer_key);
+        let Ctl::Hello { name, kind, os, session, port, inline, token } =
+            serde_json::from_slice(&line.hear(&mut s)?)?
+        else {
+            bail!("no hello");
+        };
+        let peer = Peer { id: id.clone(), name: name.chars().take(60).collect(), kind, os };
+        let say = |s: &mut TcpStream, m: &Ctl| line.say(s, &serde_json::to_vec(m)?);
+        say(&mut s, &self.hello(session, inline, None))?;
+        let known = self.config().friend(&id).is_some();
+        // We asked it to call, or it scanned our code.
+        let wanted = {
+            let mut want = self.want.lock().unwrap();
+            // Two that call each other at the same time would close each other's connection. The
+            // smaller id gives way.
+            let ours = want.as_ref().is_some_and(|w| w.id.as_deref() == Some(&*id));
+            if ours { want.take() } else { None }
+        };
+        if !known && token.as_deref() != Some(&*self.token) {
+            say(&mut s, &Ctl::Knocking)?;
+            let (tx, rx) = mpsc::channel();
+            let ask = Ask {
+                id: self.next(),
+                name: peer.name.clone(),
+                kind,
+                peer: id.clone(),
+                code: Some(line.code.clone()),
+                source: None,
+                answer: Some(tx),
+            };
+            let n = ask.id;
+            {
+                let mut asks = self.asks.lock().unwrap();
+                // Someone who knocks again and again is still one question.
+                asks.retain(|a| a.peer != id || a.code.is_none());
+                if asks.len() >= 4 {
+                    bail!("too many at the door");
+                }
+                asks.push(ask);
+            }
+            let yes = rx.recv_timeout(Duration::from_secs(60)).unwrap_or((false, false)).0;
+            self.asks.lock().unwrap().retain(|a| a.id != n);
+            if !yes {
+                return say(&mut s, &Ctl::Refuse { why: format!("{} said no", self.my_name()) });
+            }
+        }
+        say(&mut s, &Ctl::Welcome)?;
+        self.befriend(&peer, (!inline).then_some(SocketAddr::new(from.ip(), port)));
+        let to = SocketAddr::new(from.ip(), port);
+        self.join(s, session, false, peer, line, to, inline, wanted.map(|w| w.way))
+    }
+
+    fn befriend(self: &Arc<Self>, p: &Peer, at: Option<SocketAddr>) {
+        self.edit(|c| {
+            let i = c.friends.iter().position(|f| f.id == p.id).unwrap_or_else(|| {
+                c.friends.push(Friend { id: p.id.clone(), ..Default::default() });
+                c.friends.len() - 1
+            });
+            let f = &mut c.friends[i];
+            (f.name, f.kind) = (p.name.clone(), p.kind);
+            if let Some(at) = at.filter(|a| !a.ip().is_loopback()) {
+                f.addr = Some(at.to_string());
+            }
+        });
+    }
+
+    /// Connected. This thread now listens to what the other side says, until the end.
+    #[allow(clippy::too_many_arguments)]
+    fn join(
+        self: &Arc<Self>,
+        s: TcpStream,
+        session: u32,
+        first: bool,
+        peer: Peer,
+        line: Line,
+        to: SocketAddr,
+        inline: bool,
+        way: Option<Way>,
+    ) -> Result<()> {
+        let mut reader = s.try_clone()?;
+        // Both sides say something every second.
+        reader.set_read_timeout(Some(Duration::from_secs(8)))?;
+        let link = Link::new(session, first, peer, line, s, self.udp.clone(), to, inline);
+        #[cfg(windows)]
+        if !inline {
+            *link.lane.lock().unwrap() = crate::rt::qos::Fast::new(&*self.udp, to);
+        }
+        {
+            let mut all = self.links.write().unwrap();
+            for old in all.extract_if(.., |l| l.peer.id == link.peer.id) {
+                old.bye.store(true, Relaxed);
+                old.close();
+            }
+            all.push(link.clone());
+        }
+        // Says where we are, and opens the way back through a firewall.
+        link.ping();
+        let c = self.config();
+        self.set_sound(&link, &c);
+        let _ = link.say(&Ctl::VolumeIs { v: self.volume_of(&link.peer.id, &c) });
+        if let Some(way) = way {
+            self.go(&link, way);
+        }
+        self.run("link", move |e| {
+            let why = e.follow(&link, &mut reader);
+            e.gone(&link, why.err());
+        });
+        Ok(())
+    }
+
+    fn follow(self: &Arc<Self>, l: &Arc<Link>, s: &mut TcpStream) -> Result<()> {
+        loop {
+            let (sound, b) = read_any(s, 65_535)?;
+            if sound {
+                l.receive(&b, None, now_us());
+                continue;
+            }
+            let m = l.line.open_control(&b)?;
+            // A newer version may say things this one does not know.
+            let Ok(m) = serde_json::from_slice::<Ctl>(&m) else { continue };
+            match m {
+                Ctl::Bye => {
+                    l.bye.store(true, Relaxed);
+                    return Ok(());
+                }
+                Ctl::Flow { rev, flow } => {
+                    let mut now = l.flow.lock().unwrap();
+                    // Both changed it at the same moment: the one who called wins.
+                    if rev > now.0 || (rev == now.0 && !l.first) {
+                        let mut flow = flow.turned();
+                        for lane in [&mut flow.give, &mut flow.take].into_iter().flatten() {
+                            lane.tuning = lane.tuning.sane();
+                        }
+                        let give = |f: &Flow| f.give.as_ref().map(|l| l.source);
+                        if give(&flow) != give(&now.1) {
+                            l.allowed.lock().unwrap().clear();
+                        }
+                        *now = (rev, flow);
+                        drop(now);
+                        *l.trouble.lock().unwrap() = None;
+                        let e = self.clone();
+                        self.set_sound(l, &self.config());
+                        let l = l.clone();
+                        // Opening a device may take a while, and the other side goes on talking.
+                        self.run("arrange", move |_| e.arrange(&l));
+                    }
+                }
+                Ctl::Trouble { why, .. } => *l.trouble.lock().unwrap() = Some(why),
+                Ctl::Inline => l.inline.store(true, Relaxed),
+                Ctl::Report(r) => {
+                    *l.theirs.lock().unwrap() = r;
+                    if let Some((_, tx)) = &*l.give.lock().unwrap()
+                        && r.playing
+                    {
+                        tx.adapt(r.loss);
+                    }
+                }
+                Ctl::Volume { v } => self.obey(Command::Volume { peer: l.peer.id.clone(), v })?,
+                Ctl::VolumeIs { v } => *l.their_volume.lock().unwrap() = Some(v),
+                Ctl::Key { key } => self.host.key(key),
+                Ctl::Chime => drop(self.chime()),
+                Ctl::Probe { ms, every_us, size } => {
+                    let ms = ms.min(60_000);
+                    // Tests that nobody waits for would leave this open.
+                    self.probe(l, ms, every_us.clamp(1000, 100_000), size.min(1200));
+                }
+                Ctl::Probed { sent, got } => {
+                    if let Some(p) = &mut *l.probe.lock().unwrap() {
+                        p.theirs = Some((sent, got));
+                    }
+                }
+                Ctl::Hello { .. } | Ctl::Welcome | Ctl::Knocking | Ctl::Refuse { .. } => {}
+            }
+        }
+    }
+
+    fn gone(self: &Arc<Self>, l: &Arc<Link>, why: Option<anyhow::Error>) {
+        l.close();
+        if let Some(e) = &why {
+            self.log(e);
+        }
+        self.links.write().unwrap().retain(|o| !Arc::ptr_eq(o, l));
+        self.asks.lock().unwrap().retain(|a| a.peer != l.peer.id || a.code.is_some());
+        {
+            let _one = self.arranging.lock().unwrap();
+            self.stop_giving(l);
+            l.rx.lock().unwrap().queue = None;
+            self.speakers.lock().unwrap().remove(&l.session);
+        }
+        self.settle();
+        if l.bye.load(Relaxed) || self.stop.load(Relaxed) {
+            return;
+        }
+        let c = self.config();
+        // The one who called does so again. The other one waits for that.
+        if l.first && c.reconnect && self.want.lock().unwrap().is_none() {
+            let f = l.flow.lock().unwrap().1.clone();
+            let way = Way { give: f.give.map(|l| l.source), take: f.take.map(|l| l.source) };
+            let at = *l.to.lock().unwrap();
+            self.want(Some(l.peer.id.clone()), l.peer.name.clone(), way, vec![at], None, None, 90);
+            if let Some(w) = self.want.lock().unwrap().as_mut() {
+                (w.again, w.step) = (true, "Reconnecting");
+            }
+        } else if !c.reconnect {
+            self.notice(format!("The connection to {} broke", l.peer.name), true);
+        }
+    }
+
+    // ---- Sound
+
+    /// Open and close what is needed for a link's flow.
+    fn arrange(self: &Arc<Self>, l: &Arc<Link>) {
+        let _one = self.arranging.lock().unwrap();
+        if l.closed.load(Relaxed) {
+            return;
+        }
+        let flow = l.flow.lock().unwrap().1.clone();
+        let c = self.config();
+        if let Err(e) = self.arrange_give(l, flow.give.as_ref().filter(|l| !l.paused), &c) {
+            let lane = flow.give.as_ref().expect("only then it can fail");
+            let why = if e.downcast_ref::<NeedsYes>().is_some() {
+                self.ask_to_listen(l, lane.source);
+                "Waiting for a yes on the other device".to_owned()
+            } else {
+                self.notice(format!("{e:#}"), true);
+                format!("{e:#}")
+            };
+            let _ = l.say(&Ctl::Trouble { source: lane.source, why });
+        }
+        if let Err(e) = self.arrange_take(l, flow.take.as_ref().filter(|l| !l.paused), &c) {
+            self.notice(format!("The speaker does not open: {e:#}"), true);
+            *l.trouble.lock().unwrap() = Some(format!("{e:#}"));
+        }
+        self.settle();
+    }
+
+    fn ask_to_listen(&self, l: &Link, source: Source) {
+        let mut asks = self.asks.lock().unwrap();
+        asks.retain(|a| a.peer != l.peer.id || a.source.is_none());
+        asks.push(Ask {
+            id: self.next(),
+            name: l.peer.name.clone(),
+            kind: l.peer.kind,
+            peer: l.peer.id.clone(),
+            code: None,
+            source: Some(source),
+            answer: None,
+        });
+    }
+
+    fn stop_giving(&self, l: &Link) {
+        if let Some((_, tx)) = l.give.lock().unwrap().take() {
+            self.close_casters(|c| !c.remove(&tx));
+        }
+    }
+
+    /// Dropping one waits for its thread, so not while others need the list.
+    fn close_casters(&self, which: impl Fn(&Caster) -> bool) {
+        let gone: Vec<Caster> = self.casters.lock().unwrap().extract_if(.., |c| which(c)).collect();
+        drop(gone);
+    }
+
+    fn arrange_give(self: &Arc<Self>, l: &Arc<Link>, lane: Option<&Lane>, c: &Config) -> Result<()> {
+        let Some(lane) = lane else {
+            self.stop_giving(l);
+            return Ok(());
+        };
+        let friend = c.friend(&l.peer.id).is_some_and(|f| f.may_listen);
+        // A computer that let someone in lets them hear what it plays. All else needs a yes.
+        let harmless = lane.source == Source::System && self.about.1 == Kind::Pc;
+        if !(harmless || friend || l.allowed.lock().unwrap().contains(&lane.source)) {
+            self.stop_giving(l);
+            return Err(NeedsYes.into());
+        }
+        let have = l.give.lock().unwrap().clone();
+        let running = |s: Source| self.casters.lock().unwrap().iter().any(|c| c.source == s);
+        if let Some((source, tx)) = have {
+            if source == lane.source && running(source) {
+                return tx.retune(lane.tuning);
+            }
+            self.stop_giving(l);
+        }
+        let tx = Tx::new(l, lane.tuning, self.next() as u8)?;
+        if !running(lane.source) {
+            let devices = (c.capture.as_deref(), c.microphone.as_deref());
+            let fast = lane.tuning.fast_path;
+            let new = Caster::new(&*self.host, lane.source, devices, fast, self.mic.clone())?;
+            self.casters.lock().unwrap().push(new);
+        }
+        *l.give.lock().unwrap() = Some((lane.source, tx.clone()));
+        if let Some(c) = self.casters.lock().unwrap().iter().find(|c| c.source == lane.source) {
+            c.add(tx);
+        }
+        self.asks.lock().unwrap().retain(|a| a.peer != l.peer.id || a.source.is_none());
+        Ok(())
+    }
+
+    fn arrange_take(&self, l: &Arc<Link>, lane: Option<&Lane>, c: &Config) -> Result<()> {
+        let Some(lane) = lane else {
+            l.rx.lock().unwrap().queue = None;
+            // Outside the lock: closing waits for the sound thread.
+            let old = self.speakers.lock().unwrap().remove(&l.session);
+            drop(old);
+            return Ok(());
+        };
+        l.shared.tune(&lane.tuning);
+        let device = if lane.source == Source::Mic { c.mic_speaker.as_ref() } else { None };
+        let device = device.or(c.speaker.as_ref()).cloned();
+        let fast = lane.tuning.fast_path;
+        let keep = self.speakers.lock().unwrap().get(&l.session).is_some_and(|s| {
+            s.source == lane.source && s.fast == fast && s.device == device && !s.stream.lost()
+        });
+        l.rx.lock().unwrap().resend = lane.tuning.resend;
+        if keep {
+            return Ok(());
+        }
+        let old = self.speakers.lock().unwrap().remove(&l.session);
+        drop(old);
+        let (tx, rx) = queue();
+        let mut rx = Some(rx);
+        let stream = self.host.speaker(device.as_deref(), fast, &mut |rate| {
+            let rx = rx.take().context("asked twice")?;
+            let mut p = Playout::new(l.shared.clone(), rx, rate)?;
+            Ok(Box::new(move |out, speaker| p.play(out, speaker)))
+        })?;
+        l.rx.lock().unwrap().queue = Some(tx);
+        self.speakers
+            .lock()
+            .unwrap()
+            .insert(l.session, Speaker { stream, source: lane.source, fast, device });
+        Ok(())
+    }
+
+    /// Things that depend on whether any sound flows at all.
+    fn settle(&self) {
+        let giving = self.casters.lock().unwrap().iter().any(|c| c.source.has_system());
+        let mute = giving && self.config.lock().unwrap().mute_here;
+        if self.muted.swap(mute, Relaxed) != mute {
+            self.host.mute(mute);
+        }
+        let busy = !self.casters.lock().unwrap().is_empty() || !self.speakers.lock().unwrap().is_empty();
+        self.set_busy(busy);
+    }
+
+    fn set_busy(&self, busy: bool) {
+        if self.busy.swap(busy, Relaxed) != busy {
+            #[cfg(windows)]
+            {
+                *self.calm.lock().unwrap() = if busy { crate::rt::calm::CalmWifi::new() } else { None };
+            }
+            self.host.busy(busy);
+        }
+        if !busy && self.muted.swap(false, Relaxed) {
+            self.host.mute(false);
+        }
+    }
+
+    /// Two notes left, then two right.
+    fn chime(&self) -> Result<()> {
+        let device = self.config().speaker;
+        let mut n = 0u32;
+        let stream = self.host.speaker(device.as_deref(), true, &mut |rate| {
+            Ok(Box::new(move |out, _| {
+                for f in out.as_chunks_mut::<2>().0 {
+                    let t = n as f32 / rate as f32;
+                    n += 1;
+                    let i = (t / 0.22) as usize;
+                    let Some(hz) = [659.25, 880., 659.25, 1108.73f32].get(i) else {
+                        *f = [0.; 2];
+                        continue;
+                    };
+                    let t = t - i as f32 * 0.22;
+                    let v =
+                        (t * 300.).min(1.) * (-t * 14.).exp() * (t * hz * std::f32::consts::TAU).sin() * 0.4;
+                    *f = if i < 2 { [v, v * 0.05] } else { [v * 0.05, v] };
+                }
+            }))
+        })?;
+        thread::sleep(Duration::from_millis(1300));
+        drop(stream);
+        Ok(())
+    }
+
+    // ---- The connection test
+
+    /// Send test packets, and collect theirs meanwhile. Returns at once.
+    fn probe(self: &Arc<Self>, l: &Arc<Link>, ms: u32, every_us: u32, size: u16) {
+        let until = now_us() + ms as i64 * 1000;
+        *l.probe.lock().unwrap() = Some(Probe { got: vec![], until, sent: None, theirs: None });
+        let l = l.clone();
+        self.run("probe", move |_| {
+            crate::rt::urgent();
+            let start = now_us();
+            let n = ms * 1000 / every_us;
+            let mut b = vec![0u8; size.max(16) as usize];
+            b[0] = PROBE;
+            for i in 0..n {
+                let at = start + (i as i64 + 1) * every_us as i64;
+                let wait = at - now_us();
+                if wait > 0 {
+                    thread::sleep(Duration::from_micros(wait as u64));
+                }
+                b[1..5].copy_from_slice(&i.to_le_bytes());
+                b[5..13].copy_from_slice(&now_us().to_le_bytes());
+                l.send(&b);
+                if l.closed.load(Relaxed) {
+                    return;
+                }
+            }
+            // The last ones may still be on their way.
+            thread::sleep(Duration::from_millis(400));
+            let got = {
+                let mut p = l.probe.lock().unwrap();
+                let Some(p) = p.as_mut() else { return };
+                p.sent = Some(n);
+                let least = p.got.iter().map(|g| g.1).min().unwrap_or(0);
+                p.got.iter().take(6000).map(|g| (g.0, ((g.1 - least) / 100) as u32)).collect()
+            };
+            let _ = l.say(&Ctl::Probed { sent: n, got });
+        });
+    }
+
+    fn test(self: &Arc<Self>, l: &Arc<Link>, seconds: u32) -> Result<()> {
+        let view = TestView { peer: l.peer.id.clone(), name: l.peer.name.clone(), ..Default::default() };
+        {
+            let mut t = self.test.lock().unwrap();
+            if t.as_ref().is_some_and(|t| t.done.is_none()) {
+                return Ok(());
+            }
+            *t = Some(view);
+        }
+        let ms = seconds * 1000;
+        l.say(&Ctl::Probe { ms, every_us: EVERY_US, size: SIZE })?;
+        self.probe(l, ms, EVERY_US, SIZE);
+        let start = now_us();
+        let (sent, got, theirs) = loop {
+            thread::sleep(Duration::from_millis(60));
+            let passed = (now_us() - start) as f32 / 1000.;
+            if let Some(t) = &mut *self.test.lock().unwrap() {
+                t.progress = (passed / (ms as f32 + 700.)).min(0.99);
+            } else {
+                return Ok(());
+            }
+            if let Some(p) = &*l.probe.lock().unwrap()
+                && let (Some(sent), Some(theirs)) = (p.sent, &p.theirs)
+            {
+                break (sent, p.got.clone(), theirs.clone());
+            }
+            if l.closed.load(Relaxed) || passed > ms as f32 + 6000. {
+                *self.test.lock().unwrap() = None;
+                bail!("The connection broke during the test");
+            }
+        };
+        *l.probe.lock().unwrap() = None;
+        let down = Trace::new(theirs.0, &got);
+        let up: Vec<(u32, i64)> = theirs.1.iter().map(|g| (g.0, g.1 as i64 * 100)).collect();
+        let up = Trace::new(sent, &up);
+        let rtt = l.rtt_us.load(Relaxed);
+        let presets: Vec<Verdict> = all_of(&self.config().own)
+            .iter()
+            .map(|(id, name, t)| {
+                let (a, b) = (down.judge(id, name, t, rtt), up.judge(id, name, t, rtt));
+                if (a.score, -a.delay_ms) < (b.score, -b.delay_ms) { a } else { b }
+            })
+            .collect();
+        let done = TestResult {
+            rtt_ms: rtt as f32 / 1000.,
+            down: down.measure(),
+            up: up.measure(),
+            best: best(&presets).map(|v| v.preset.clone()),
+            presets,
+        };
+        if let Some(t) = &mut *self.test.lock().unwrap() {
+            (t.progress, t.done) = (1., Some(done));
+        }
+        Ok(())
+    }
+
+    // ---- What runs all the time
+
+    fn hear_sound(&self) {
+        crate::rt::urgent();
+        let _ = self.udp.set_read_timeout(Some(Duration::from_millis(500)));
+        let mut b = [0u8; 2048];
+        while !self.stop.load(Relaxed) {
+            // Windows reports here that an earlier packet was refused. That is not an end.
+            let Ok((n, from)) = self.udp.recv_from(&mut b) else { continue };
+            let came = now_us();
+            let Some(session) = b.get(..4).filter(|_| n > 12) else { continue };
+            let session = u32::from_le_bytes(session.try_into().expect("four bytes"));
+            let link = self.links.read().unwrap().iter().find(|l| l.session == session).cloned();
+            if let Some(l) = link {
+                l.receive(&b[..n], Some(from), came);
+            }
+        }
+    }
+
+    fn call_out(&self, to: &[SocketAddr], ask: bool) {
+        let want = self.want.lock().unwrap().as_ref().and_then(|w| w.id.clone());
+        let c = Call {
+            zr: 1,
+            id: self.id.clone(),
+            name: self.my_name(),
+            kind: self.about.1,
+            os: self.about.2.clone(),
+            port: self.port,
+            ask,
+            want,
+        };
+        let b = serde_json::to_vec(&c).unwrap_or_default();
+        for a in to {
+            let _ = self.finder.send_to(&b, a);
+        }
+    }
+
+    fn hear_calls(self: &Arc<Self>) {
+        let _ = self.finder.set_read_timeout(Some(Duration::from_millis(500)));
+        let mut b = [0u8; 1500];
+        while !self.stop.load(Relaxed) {
+            let Ok((n, from)) = self.finder.recv_from(&mut b) else { continue };
+            let Ok(c) = serde_json::from_slice::<Call>(&b[..n]) else { continue };
+            if c.zr != 1 || c.id == self.id || c.id.len() != 16 {
+                continue;
+            }
+            let visible = self.config.lock().unwrap().visible;
+            if c.ask && visible {
+                self.call_out(&[from], false);
+            }
+            let at = SocketAddr::new(from.ip(), c.port);
+            {
+                let mut found = self.found.lock().unwrap();
+                if found.len() > 200 && !found.contains_key(&c.id) {
+                    continue;
+                }
+                let f = found.entry(c.id.clone()).or_insert_with(|| Found {
+                    id: c.id.clone(),
+                    name: String::new(),
+                    kind: c.kind,
+                    os: String::new(),
+                    roads: vec![],
+                    online: true,
+                    friend: false,
+                    auto: false,
+                    linked: false,
+                    seen: vec![],
+                });
+                f.name = c.name.chars().take(60).collect();
+                (f.kind, f.os) = (c.kind, c.os);
+                f.seen.retain(|s| s.0 != at);
+                f.seen.push((at, now_us()));
+            }
+            // It cannot reach us, so we call it.
+            if c.want.as_deref() == Some(&*self.id) && self.link(&c.id).is_none() && visible {
+                let mut want = self.want.lock().unwrap();
+                if want.is_none() {
+                    *want = Some(Want {
+                        id: Some(c.id.clone()),
+                        name: c.name,
+                        // It knows what should flow, and says so once connected.
+                        way: Way::default(),
+                        addrs: vec![at],
+                        key: None,
+                        token: None,
+                        until: now_us() + 5_000_000,
+                        next: 0,
+                        busy: false,
+                        again: true,
+                        step: "Calling back",
+                        code: None,
+                        why: None,
+                    });
+                    drop(want);
+                    self.try_want();
+                }
+            }
+        }
+    }
+
+    /// Pings, and what keeps a phone's Wi-Fi awake.
+    fn beat(&self) {
+        crate::rt::urgent();
+        let mut pinged = 0;
+        while !self.stop.load(Relaxed) {
+            let links = self.links();
+            let now = now_us();
+            let ping = now - pinged > 400_000;
+            if ping {
+                pinged = now;
+            }
+            let mut wait = if links.is_empty() { 200 } else { 100 };
+            for l in links {
+                if ping {
+                    l.ping();
+                }
+                // Only a phone dozes, and only while it receives and has nothing to say itself.
+                if self.about.1 != Kind::Pc && l.give.lock().unwrap().is_none() && !l.inline.load(Relaxed) {
+                    let every = l.flow.lock().unwrap().1.take.as_ref().map_or(0, |t| t.tuning.wake_ms);
+                    if every > 0 && l.shared.playing.load(Relaxed) {
+                        wait = wait.min(every as u64);
+                        l.wake();
+                    }
+                }
+            }
+            thread::sleep(Duration::from_millis(wait));
+        }
+    }
+
+    fn tick(self: &Arc<Self>) {
+        let mut round = 0u32;
+        let mut before: HashMap<u32, (u64, u64, u64, u64)> = HashMap::new();
+        while !self.stop.load(Relaxed) {
+            self.try_want();
+            // Quick while someone looks for a device, seldom when all is well.
+            let eager = self.want.lock().unwrap().is_some()
+                || (self.watched.load(Relaxed) && self.links.read().unwrap().is_empty());
+            if round.is_multiple_of(if eager { 3 } else { 20 }) {
+                let nets = nets();
+                let c = self.config();
+                let met = c.friends.iter().filter_map(|f| f.addr.as_ref()?.parse::<SocketAddr>().ok());
+                let met = met.filter_map(|a| match a.ip() {
+                    IpAddr::V4(ip) => Some(ip),
+                    _ => None,
+                });
+                let direct = met.chain(self.host.gateways()).collect::<Vec<_>>();
+                if c.visible || eager {
+                    self.call_out(&targets(&nets, direct, self.find_port), true);
+                }
+                *self.nets.lock().unwrap() = nets;
+                self.auto(&c);
+            }
+            if round.is_multiple_of(2) {
+                before.retain(|s, _| self.links.read().unwrap().iter().any(|l| l.session == *s));
+                for l in self.links() {
+                    self.look_after(&l, before.entry(l.session).or_default());
+                }
+            }
+            round = round.wrapping_add(1);
+            thread::sleep(Duration::from_millis(500));
+        }
+    }
+
+    /// Connect by itself to a friend that is here.
+    fn auto(self: &Arc<Self>, c: &Config) {
+        if self.want.lock().unwrap().is_some() {
+            return;
+        }
+        for f in c.friends.iter().filter(|f| f.auto && f.way != Way::default()) {
+            let here = self
+                .found
+                .lock()
+                .unwrap()
+                .get(&f.id)
+                .is_some_and(|d| d.seen.iter().any(|s| now_us() - s.1 < 5_000_000));
+            if here && self.link(&f.id).is_none() && !self.left.lock().unwrap().contains(&f.id) {
+                return self.want(Some(f.id.clone()), f.name.clone(), f.way, vec![], None, None, 8);
+            }
+        }
+    }
+
+    /// Once a second for every link: numbers, repairs, and a sign of life.
+    fn look_after(self: &Arc<Self>, l: &Arc<Link>, was: &mut (u64, u64, u64, u64)) {
+        let s = &l.shared;
+        let (expected, gaps) = {
+            let rx = l.rx.lock().unwrap();
+            (rx.expected, rx.gaps)
+        };
+        let (sent, got) = (l.count.sent.load(Relaxed), l.count.got.load(Relaxed));
+        l.rate.0.store(((sent - was.0) * 8 / 1000) as u32, Relaxed);
+        l.rate.1.store(((got - was.1) * 8 / 1000) as u32, Relaxed);
+        let loss = 100. * (gaps - was.3.min(gaps)) as f32 / (expected - was.2.min(expected)).max(1) as f32;
+        *was = (sent, got, expected, gaps);
+        let ms = |a: &std::sync::atomic::AtomicI64| a.load(Relaxed) as f32 / 1000.;
+        let taking = self.speakers.lock().unwrap().contains_key(&l.session);
+        let playing = taking && s.playing.load(Relaxed);
+        let r = Report {
+            playing,
+            delay_ms: if s.synced.load(Relaxed) { (ms(&s.delay_us) + ms(&s.speaker_us)).max(0.) } else { 0. },
+            held_ms: ms(&s.held_us).max(0.),
+            jitter_ms: ms(&s.jitter_us),
+            loss: loss.min(100.),
+            glitches: s.glitches.load(Relaxed),
+        };
+        *l.mine.lock().unwrap() = r;
+        let _ = l.say(&Ctl::Report(r));
+        let shown = if playing { r } else { *l.theirs.lock().unwrap() };
+        if shown.playing {
+            let mut p = l.past.lock().unwrap();
+            if p.len() >= 60 {
+                p.remove(0);
+            }
+            p.push(shown.delay_ms);
+        }
+        // Pings go over UDP. When none comes back, use the connection that does work.
+        let now = now_us();
+        let silent = now - l.pong_at.load(Relaxed).max(l.since);
+        if !l.inline.load(Relaxed) && silent > 3_500_000 {
+            l.inline.store(true, Relaxed);
+            let _ = l.say(&Ctl::Inline);
+        }
+        // Unplugged, or another one became the default.
+        let lost_speaker = self.speakers.lock().unwrap().get(&l.session).is_some_and(|s| s.stream.lost());
+        let source = l.give.lock().unwrap().as_ref().map(|g| g.0);
+        let lost_ear = source.is_some_and(|s| {
+            let casters = self.casters.lock().unwrap();
+            casters.iter().find(|c| c.source == s).is_none_or(|c| c.lost())
+        });
+        if lost_speaker || lost_ear {
+            if lost_ear {
+                let _one = self.arranging.lock().unwrap();
+                self.close_casters(|c| c.lost());
+            }
+            self.arrange(l);
+        }
+    }
+
+    // ---- What the screen shows
+
+    pub fn snapshot(&self) -> Snapshot {
+        let now = now_us();
+        let nets = self.nets.lock().unwrap().clone();
+        let c = self.config();
+        let links = self.links();
+        let mut devices: Vec<Found> = {
+            let mut found = self.found.lock().unwrap();
+            // Seldom called when not eager, so do not give up on one too soon.
+            for f in found.values_mut() {
+                f.seen.retain(|s| now - s.1 < 25_000_000);
+            }
+            found.retain(|_, f| !f.seen.is_empty());
+            found.values().cloned().collect()
+        };
+        for f in &c.friends {
+            if !devices.iter().any(|d| d.id == f.id) {
+                devices.push(Found {
+                    id: f.id.clone(),
+                    name: f.name.clone(),
+                    kind: f.kind,
+                    os: String::new(),
+                    roads: vec![],
+                    online: false,
+                    friend: true,
+                    auto: f.auto,
+                    linked: false,
+                    seen: vec![],
+                });
+            }
+        }
+        for d in &mut devices {
+            d.roads = d.seen.iter().map(|s| (road_to(s.0.ip(), &nets), s.0.ip().to_string())).collect();
+            d.roads.sort();
+            d.roads.dedup();
+            d.linked = links.iter().any(|l| l.peer.id == d.id);
+            if let Some(f) = c.friend(&d.id) {
+                (d.friend, d.auto) = (true, f.auto);
+            }
+        }
+        devices.sort_by(|a, b| {
+            let rank = |d: &Found| (!d.linked, !d.online, !d.friend);
+            rank(a).cmp(&rank(b)).then_with(|| a.name.cmp(&b.name))
+        });
+        Snapshot {
+            me: Me {
+                id: self.id.clone(),
+                name: self.my_name(),
+                kind: self.about.1,
+                port: self.port,
+                link: self.link_text(&nets),
+            },
+            devices,
+            links: links.iter().map(|l| self.view(l, &nets, &c, now)).collect(),
+            asks: self.asks.lock().unwrap().clone(),
+            notices: self.notices.lock().unwrap().clone(),
+            calling: self.want.lock().unwrap().as_ref().map(|w| Calling {
+                id: w.id.clone(),
+                name: w.name.clone(),
+                step: w.step,
+                code: w.code.clone(),
+            }),
+            test: self.test.lock().unwrap().clone(),
+            nets,
+        }
+    }
+
+    /// What the code to scan says: where we are, who we are, and that whoever scans it may come in.
+    fn link_text(&self, nets: &[Net]) -> String {
+        let at: Vec<String> = nets.iter().take(4).map(|n| n.ip.to_string()).collect();
+        let name: String = self
+            .my_name()
+            .bytes()
+            .map(|b| if b.is_ascii_alphanumeric() { (b as char).to_string() } else { format!("%{b:02X}") })
+            .collect();
+        let (key, token) = (hex(&self.public), &self.token);
+        format!("zrstream://connect?h={}&p={}&k={key}&t={token}&n={name}", at.join(","), self.port)
+    }
+
+    fn view(&self, l: &Link, nets: &[Net], c: &Config, now: i64) -> LinkView {
+        let flow = l.flow.lock().unwrap().1.clone();
+        let to = *l.to.lock().unwrap();
+        let paused = |f: &Flow| [&f.give, &f.take].into_iter().flatten().any(|l| l.paused);
+        let tx = l.give.lock().unwrap().as_ref().map(|g| g.1.now());
+        LinkView {
+            peer: l.peer.id.clone(),
+            name: l.peer.name.clone(),
+            kind: l.peer.kind,
+            os: l.peer.os.clone(),
+            road: road_to(to.ip(), nets),
+            addr: to.ip().to_string(),
+            inline: l.inline.load(Relaxed),
+            seconds: (now - l.since) / 1_000_000,
+            paused: paused(&flow),
+            give: flow.give.map(|lane| LaneView {
+                lane,
+                report: *l.theirs.lock().unwrap(),
+                kbps: l.rate.0.load(Relaxed) as f32,
+                now: tx,
+            }),
+            take: flow.take.map(|lane| LaneView {
+                lane,
+                report: *l.mine.lock().unwrap(),
+                kbps: l.rate.1.load(Relaxed) as f32,
+                now: None,
+            }),
+            rtt_ms: l.rtt_us.load(Relaxed) as f32 / 1000.,
+            volume: self.volume_of(&l.peer.id, c),
+            their_volume: *l.their_volume.lock().unwrap(),
+            trouble: l.trouble.lock().unwrap().clone(),
+            past: l.past.lock().unwrap().clone(),
+        }
+    }
+
+    /// The sound to draw for a link: what comes in, else what goes out. Loudness left and right.
+    pub fn meters(&self, peer: &str, bands: &mut [f32]) -> [f32; 2] {
+        let Some(l) = self.link(peer) else {
+            bands.fill(0.);
+            return [0.; 2];
+        };
+        let draw = |m: &Meter, bands: &mut [f32]| {
+            m.bands(bands);
+            m.peaks()
+        };
+        if self.speakers.lock().unwrap().contains_key(&l.session) {
+            return draw(&l.shared.meter, bands);
+        }
+        let source = l.give.lock().unwrap().as_ref().map(|g| g.0);
+        let casters = self.casters.lock().unwrap();
+        match source.and_then(|s| casters.iter().find(|c| c.source == s)) {
+            Some(c) => draw(&c.meter, bands),
+            None => {
+                bands.fill(0.);
+                [0.; 2]
+            }
+        }
+    }
+}
+
+#[derive(Debug)]
+struct Refused(String);
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for Refused {}
+
+fn ready(s: &TcpStream) -> Result<()> {
+    s.set_nodelay(true)?;
+    s.set_read_timeout(Some(Duration::from_secs(6)))?;
+    s.set_write_timeout(Some(Duration::from_secs(3)))?;
+    let _ = socket2::SockRef::from(s).set_send_buffer_size(1 << 16);
+    Ok(())
+}
+
+struct Place {
+    addrs: Vec<SocketAddr>,
+    key: Option<Vec<u8>>,
+    token: Option<String>,
+    name: Option<String>,
+}
+
+/// An address as typed, or what a scanned code says.
+fn parse_link(s: &str) -> Option<Place> {
+    let s = s.trim();
+    let Some((_, q)) = s.split_once("://connect?") else {
+        let usual = |ip: IpAddr| SocketAddr::new(ip, crate::wire::PORT);
+        let at = s.parse().or_else(|_| s.parse().map(usual)).ok()?;
+        return Some(Place { addrs: vec![at], key: None, token: None, name: None });
+    };
+    let get = |k: &str| q.split('&').find_map(|p| p.strip_prefix(k)?.strip_prefix('='));
+    let port: u16 = get("p")?.parse().ok()?;
+    let addrs: Vec<SocketAddr> =
+        get("h")?.split(',').filter_map(|h| Some(SocketAddr::new(h.parse().ok()?, port))).collect();
+    let name = get("n").map(|n| {
+        let mut out = vec![];
+        let mut b = n.bytes();
+        while let Some(c) = b.next() {
+            let code = |a: Option<u8>| a.and_then(|a| (a as char).to_digit(16));
+            out.push(match c {
+                b'%' => (code(b.next()).unwrap_or(2) * 16 + code(b.next()).unwrap_or(0)) as u8,
+                c => c,
+            });
+        }
+        String::from_utf8_lossy(&out).into_owned()
+    });
+    if addrs.is_empty() {
+        return None;
+    }
+    Some(Place { addrs, key: get("k").and_then(unhex), token: get("t").map(str::to_owned), name })
+}
