@@ -37,9 +37,9 @@ impl Shell {
         let (title, text) = match step {
             0 => (
                 "Your PC and your phone, one sound",
-                "Hear this computer on the phone, or make the phone its microphone. What first?",
+                "Hear this computer on your phone or tablet, or speak into it. What first?",
             ),
-            1 => ("Now your phone", "Two scans with its camera, and you are connected."),
+            1 => ("Now your phone or tablet", "Two scans with its camera, and you are connected."),
             _ => ("It works", "How much would you like to see? Basic is enough for most."),
         };
         let body = match step {
@@ -182,13 +182,13 @@ impl Shell {
                     .child(scan(
                         "1",
                         "Get the app",
-                        "The phone downloads it. Say yes when Android asks whether to install it.",
+                        "It downloads by itself. Say yes when Android asks whether to install it.",
                         get.as_ref(),
                     ))
                     .child(scan(
                         "2",
                         "Connect",
-                        "Open zrStream on the phone and tap Scan code. On the same Wi-Fi it also shows up below.",
+                        "Open zrStream there and tap Scan code. On the same Wi-Fi it also shows up below.",
                         self.qr.as_ref().map(|q| &q.1),
                     )),
             )
@@ -210,9 +210,9 @@ impl Shell {
                             d.child(icon(IconName::Radar).size(rems(1.4)).text_color(k.accent)).child(
                                 div().flex_1().min_w_0().text_sm().text_color(k.muted).child(
                                     if cfg!(windows) {
-                                        "Looking for your phone… If Windows asks about its firewall, choose Allow."
+                                        "Looking for your phone or tablet… If Windows asks about its firewall, choose Allow."
                                     } else {
-                                        "Looking for your phone…"
+                                        "Looking for your phone or tablet…"
                                     },
                                 ),
                             )
