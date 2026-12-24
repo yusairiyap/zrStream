@@ -54,30 +54,29 @@ fun Quality() {
     Choice(listOf(false to "Music and all", true to "Microphones"), voice, Modifier.layoutId(ACROSS)) { voice = it }
     Presets(voice, Modifier.layoutId(ACROSS))
     Pane("What to expect", Icons.Rounded.Speed) { Expect(t) }
-    if (lv == Level.BASIC) {
+    Show(lv == Level.BASIC) {
         Pane {
             Line("A preset is all you need", "To turn every knob yourself, show more") {
                 FilledTonalButton({ Hub.edit { copy(level = Level.MORE) } }) { Text("Show more") }
             }
         }
-        return
     }
-    Pane("Sound", Icons.Rounded.MusicNote) {
+    Show(lv > Level.BASIC) { Pane("Sound", Icons.Rounded.MusicNote) {
         Text("Opus is small and hard to tell from the original. PCM is the original.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Choice(listOf(Codec.OPUS to "Opus", Codec.PCM16 to "PCM 16", Codec.PCM24 to "PCM 24"), t.codec) { v ->
             // Uncompressed sound only fits in short packets.
             set { copy(codec = v, frame = if (v == Codec.PCM24) 120 else if (v == Codec.PCM16) minOf(frame, 240) else frame, copies = if (v == Codec.OPUS) copies else 0) }
         }
-        if (t.codec == Codec.OPUS) Knob("Bitrate", t.kbps.toFloat(), 32f..510f, { "${it.roundToInt()} kbit/s" }) { v -> set { copy(kbps = v.roundToInt()) } }
+        Show(t.codec == Codec.OPUS) { Knob("Bitrate", t.kbps.toFloat(), 32f..510f, { "${it.roundToInt()} kbit/s" }) { v -> set { copy(kbps = v.roundToInt()) } } }
         Flip("Stereo", "", t.stereo) { set { copy(stereo = it) } }
-    }
-    Pane("Delay", Icons.Rounded.Timer) {
+    } }
+    Show(lv > Level.BASIC) { Pane("Delay", Icons.Rounded.Timer) {
         Flip("Follow the network", "Holds back just enough, all the time", t.autoBuffer) { set { copy(autoBuffer = it) } }
         // More room for small numbers, where it matters.
         val bend = { v: Float -> (v * v * 400).roundToInt() }
         Knob(if (t.autoBuffer) "At least" else "Always", sqrt(t.bufferMs / 400f), 0f..1f, { "${bend(it)} ms" }) { v -> set { copy(bufferMs = bend(v), maxMs = maxOf(maxMs, bend(v))) } }
-        if (t.autoBuffer) Knob("At most", t.maxMs.toFloat(), 20f..1500f, { "${it.roundToInt()} ms" }) { v -> set { copy(maxMs = maxOf(v.roundToInt(), bufferMs)) } }
-        if (lv == Level.POWER) {
+        Show(t.autoBuffer) { Knob("At most", t.maxMs.toFloat(), 20f..1500f, { "${it.roundToInt()} ms" }) { v -> set { copy(maxMs = maxOf(v.roundToInt(), bufferMs)) } } }
+        Show(lv == Level.POWER) {
             Text("Packet", style = MaterialTheme.typography.bodyLarge)
             Text("Short ones are quicker, long ones save power", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             val sizes = listOf(120 to "2.5 ms", 240 to "5 ms", 480 to "10 ms", 960 to "20 ms")
@@ -85,10 +84,10 @@ fun Quality() {
             Knob("In time", t.onTime.toFloat(), 900f..999f, { "${it.roundToInt() / 10f} % of packets" }, "More means fewer dropouts and more delay") { v -> set { copy(onTime = v.roundToInt()) } }
             Flip("Catch up quickly", "Cuts tiny pieces after a hiccup. Off: only plays a little faster", t.quick) { set { copy(quick = it) } }
         }
-    }
-    if (lv == Level.POWER) {
+    } }
+    Show(lv == Level.POWER) {
         Pane("Bad networks", Icons.Rounded.Shield) {
-            if (t.codec == Codec.OPUS) {
+            Show(t.codec == Codec.OPUS) {
                 Text("Copies in every packet", style = MaterialTheme.typography.bodyLarge)
                 Text("Repair losses at once, for more traffic", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Choice(listOf(0 to "None", 1 to "One", 2 to "Two"), t.copies) { set { copy(copies = it) } }
@@ -96,14 +95,16 @@ fun Quality() {
             Flip("Ask again", "Costs nothing until something is lost", t.resend) { set { copy(resend = it) } }
             Flip("Give way", "Less quality and more copies while the network struggles", t.adapt) { set { copy(adapt = it) } }
         }
+    }
+    Show(lv == Level.POWER) {
         Pane("Devices", Icons.Rounded.Memory) {
             Flip("Fast path", "Android's quickest way to the speaker", t.fastPath) { set { copy(fastPath = it) } }
             Knob("Keep the Wi-Fi awake", t.wakeMs.toFloat(), 0f..100f, { if (it < 5) "Never" else "Every ${it.roundToInt()} ms" }, "Phones doze between packets, which costs up to 100 ms") { v -> set { copy(wakeMs = if (v < 5) 0 else v.roundToInt()) } }
-            if (t.codec == Codec.OPUS) Knob("Opus effort", t.effort.toFloat(), 0f..10f, { "${it.roundToInt()}" }) { v -> set { copy(effort = v.roundToInt()) } }
+            Show(t.codec == Codec.OPUS) { Knob("Opus effort", t.effort.toFloat(), 0f..10f, { "${it.roundToInt()}" }) { v -> set { copy(effort = v.roundToInt()) } } }
         }
     }
-    val own = c.own.find { it.id == id }
-    if (own != null) {
+    val mine = c.own.find { it.id == id }
+    Show(mine) { own ->
         Pane("This preset", Icons.Rounded.Edit) {
             var name by remember(id) { mutableStateOf(own.name) }
             OutlinedTextField(name, { v ->
@@ -116,7 +117,8 @@ fun Quality() {
                 }
             }) { Text("Remove") }
         }
-    } else {
+    }
+    Show(mine == null && lv > Level.BASIC) {
         Text("Change anything and it becomes your own preset.", Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

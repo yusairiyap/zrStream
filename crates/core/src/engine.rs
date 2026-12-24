@@ -478,10 +478,12 @@ impl Engine {
         }
         let tuned = |c: &Config| (c.lane(Source::System), c.lane(Source::Mic));
         let retune = tuned(&old) != tuned(&new);
-        let devices = |c: &Config| {
-            (c.speaker.clone(), c.microphone.clone(), c.capture.clone(), c.mic_speaker.clone(), c.mute_here)
-        };
+        let devices =
+            |c: &Config| (c.speaker.clone(), c.microphone.clone(), c.capture.clone(), c.mic_speaker.clone());
         let reopen = devices(&old) != devices(&new);
+        if old.mute_here != new.mute_here {
+            self.run("mute", |e| e.settle());
+        }
         if retune || reopen {
             self.run("settings", move |e| {
                 if reopen {
@@ -1147,9 +1149,15 @@ impl Engine {
                     // Tests that nobody waits for would leave this open.
                     self.probe(l, ms, every_us.clamp(1000, 100_000), size.min(1200));
                 }
-                Ctl::Probed { sent, got } => {
-                    if let Some(p) = &mut *l.probe.lock().unwrap() {
-                        p.theirs = Some((sent, got));
+                Ctl::Probed { sent, more, got } => {
+                    if let Some(p) = &mut *l.probe.lock().unwrap()
+                        && p.got.len() < 20_000
+                    {
+                        let all = p.theirs.get_or_insert_with(|| (sent, vec![]));
+                        if all.1.len() < 20_000 {
+                            all.1.extend(got);
+                        }
+                        p.complete = !more;
                     }
                 }
                 Ctl::Hello { .. } | Ctl::Welcome | Ctl::Knocking | Ctl::Refuse { .. } => {}
@@ -1352,7 +1360,12 @@ impl Engine {
         if self.muted.swap(mute, Relaxed) != mute {
             self.host.mute(mute);
         }
-        let busy = !self.casters.lock().unwrap().is_empty() || !self.speakers.lock().unwrap().is_empty();
+        let now = now_us();
+        let testing =
+            |l: &Arc<Link>| l.probe.lock().unwrap().as_ref().is_some_and(|p| now < p.until + 1_000_000);
+        let busy = !self.casters.lock().unwrap().is_empty()
+            || !self.speakers.lock().unwrap().is_empty()
+            || self.links.read().unwrap().iter().any(testing);
         self.set_busy(busy);
     }
 
@@ -1400,9 +1413,12 @@ impl Engine {
     /// Send test packets, and collect theirs meanwhile. Returns at once.
     fn probe(self: &Arc<Self>, l: &Arc<Link>, ms: u32, every_us: u32, size: u16) {
         let until = now_us() + ms as i64 * 1000;
-        *l.probe.lock().unwrap() = Some(Probe { got: vec![], until, sent: None, theirs: None });
+        *l.probe.lock().unwrap() =
+            Some(Probe { got: vec![], until, sent: None, theirs: None, complete: false });
+        // Without sound Wi-Fi naps between packets, and the test would measure the naps.
+        self.settle();
         let l = l.clone();
-        self.run("probe", move |_| {
+        self.run("probe", move |e| {
             crate::rt::urgent();
             let start = now_us();
             let n = ms * 1000 / every_us;
@@ -1428,9 +1444,18 @@ impl Engine {
                 let Some(p) = p.as_mut() else { return };
                 p.sent = Some(n);
                 let least = p.got.iter().map(|g| g.1).min().unwrap_or(0);
-                p.got.iter().take(6000).map(|g| (g.0, ((g.1 - least) / 100) as u32)).collect()
+                p.until = 0;
+                p.got.iter().map(|g| (g.0, ((g.1 - least) / 100) as u32)).collect::<Vec<_>>()
             };
-            let _ = l.say(&Ctl::Probed { sent: n, got });
+            let mut parts = got.chunks(3000).peekable();
+            let mut part = parts.next().unwrap_or_default();
+            loop {
+                let next = parts.next();
+                let _ = l.say(&Ctl::Probed { sent: n, more: next.is_some(), got: part.to_vec() });
+                let Some(p) = next else { break };
+                part = p;
+            }
+            e.settle();
         });
     }
 
@@ -1456,7 +1481,7 @@ impl Engine {
                 return Ok(());
             }
             if let Some(p) = &*l.probe.lock().unwrap()
-                && let (Some(sent), Some(theirs)) = (p.sent, &p.theirs)
+                && let (Some(sent), Some(theirs), true) = (p.sent, &p.theirs, p.complete)
             {
                 break (sent, p.got.clone(), theirs.clone());
             }

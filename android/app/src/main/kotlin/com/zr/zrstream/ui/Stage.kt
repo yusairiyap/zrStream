@@ -1,5 +1,13 @@
 package com.zr.zrstream.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -9,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Cable
 import androidx.compose.material.icons.rounded.Public
@@ -34,6 +43,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -50,6 +60,7 @@ import com.zr.zrstream.Visual
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.pow
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 private const val BANDS = 24
@@ -118,32 +129,41 @@ fun Stage(modifier: Modifier = Modifier, high: Dp = 172.dp, show: Boolean = fals
     val out = mode?.way?.give != null
     val into = mode?.way?.take != null
     val live = show || link != null && !link.paused
-    val pulse = rememberPulse(link, calling != null, look.motion && look.visual != Visual.CALM, show)
+    val pulse = rememberPulse(link, calling != null, signs.motion && look.visual != Visual.CALM, show)
     val other = link?.kind ?: Kind.PC
     val me = Hub.snap.me
+
+    // Lines come, go and change colour instead of being there at once.
+    val m = MaterialTheme.motionScheme
+    val awake by animateFloatAsState(if (live || calling != null) 1f else 0f, m.slowEffectsSpec(), label = "awake")
+    val lit by animateFloatAsState(if (live) 1f else 0f, m.slowEffectsSpec(), label = "lit")
+    val inward by animateFloatAsState(if (into || !out) 1f else 0f, m.defaultEffectsSpec(), label = "in")
+    val outward by animateFloatAsState(if (out) 1f else 0f, m.defaultEffectsSpec(), label = "out")
+    val tone by animateColorAsState(if (into) signs.incoming else c.primary, m.slowEffectsSpec(), label = "tone")
 
     Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         if (!show) Headline(link, mode)
         Canvas(Modifier.fillMaxWidth().padding(top = 10.dp).height(high)) {
             pulse.time // Draw again when it moves on.
             val idle = c.onSurfaceVariant.copy(alpha = 0.4f)
-            val tone = if (!live) idle else if (into) signs.incoming else c.primary
+            val ink = lerp(idle, tone, lit)
             val frame = c.outlineVariant
             val left = if (other == Kind.PC) monitor(frame, c.surfaceContainerLowest) else handset(frame, c.surfaceContainerLowest, 0f, if (other == Kind.TABLET) 0.75f else 0.48f)
             val right = handset(frame, c.surfaceContainerLowest, 1f, if (me.kind == Kind.TABLET) 0.75f else 0.48f)
             val bands = pulse.bands
-            for (s in listOf(left, right)) screen(s.deflate(size.height * 0.05f), bands, look.visual, pulse.time, tone, c.onSurfaceVariant.copy(alpha = 0.14f), live)
+            for (s in listOf(left, right)) screen(s.deflate(size.height * 0.05f), bands, look.visual, pulse.time, ink, c.onSurfaceVariant.copy(alpha = 0.14f), live)
             val gap = 10.dp.toPx()
             val between = Rect(left.right + gap, size.height * 0.12f, right.left - gap, size.height * 0.82f)
             val level = if (calling != null) 0.5f else if (live) (bands.average().toFloat() * 1.5f).coerceAtMost(1f) else 0f
-            val still = !(live || calling != null)
-            val ways = buildList {
-                if (into || !out) add((if (still) frame else signs.incoming) to 1f)
-                if (out) add((if (still) frame else c.primary) to -1f)
-            }
-            ways.forEachIndexed { i, (color, flow) ->
-                val part = between.height / ways.size
-                stream(Rect(between.left, between.top + i * part, between.right, between.top + (i + 1) * part), level, pulse.time, flow, color, still || look.visual == Visual.CALM)
+            val still = awake < 0.02f
+            val all = (inward + outward).coerceAtLeast(0.01f)
+            var top = between.top
+            for ((color, flow, share) in listOf(Triple(signs.incoming, 1f, inward), Triple(c.primary, -1f, outward))) {
+                if (share < 0.01f) continue
+                val high = between.height * share / all
+                val line = lerp(frame, color, awake)
+                stream(Rect(between.left, top, between.right, top + high), level, pulse.time, flow, line.copy(alpha = line.alpha * share), awake, still || look.visual == Visual.CALM)
+                top += high
             }
         }
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
@@ -154,11 +174,18 @@ fun Stage(modifier: Modifier = Modifier, high: Dp = 172.dp, show: Boolean = fals
 }
 
 @Composable
-private fun Name(text: String, align: TextAlign) = Box(Modifier) {
+private fun Name(text: String, align: TextAlign) = Swap(text) {
     Text(
-        text, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.labelLarge,
+        it, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.labelLarge,
         maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = align,
     )
+}
+
+/** What stands above the picture. */
+private sealed interface Head {
+    data class Delay(val ms: Float, val road: Road, val inline: Boolean) : Head
+    data class Code(val code: String, val step: String) : Head
+    data class Words(val text: String, val waits: Boolean) : Head
 }
 
 /** The delay when sound flows, and words when it does not. */
@@ -168,35 +195,60 @@ private fun Headline(link: LinkView?, mode: Mode?) {
     val signs = LocalSigns.current
     val calling = Hub.snap.calling
     val r = link?.main?.report
-    Box(Modifier.fillMaxWidth().heightIn(min = 52.dp), Alignment.Center) {
-        if (link != null && !link.paused && link.trouble == null && r != null && r.playing && r.delayMs > 0) {
-            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    val color = if (r.delayMs < 45) signs.good else if (r.delayMs < 120) signs.warn else c.onSurface
-                    Text(ms(r.delayMs), style = MaterialTheme.typography.displayMedium, color = color)
-                    Text("ms delay", Modifier.padding(bottom = 7.dp), style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant)
+    val head = when {
+        link != null && link.paused -> Head.Words("Paused", false)
+        link?.trouble != null -> Head.Words(link.trouble, false)
+        link != null && r != null && r.playing && r.delayMs > 0 -> Head.Delay(r.delayMs, link.road, link.inline)
+        link != null && mode == null -> Head.Words("Connected. Choose what to do", false)
+        link != null -> Head.Words("Waiting for sound", true)
+        calling?.code != null -> Head.Code(calling.code, calling.step)
+        calling != null -> Head.Words("${calling.step} ${calling.name}", true)
+        else -> Head.Words("Pick your computer below", false)
+    }
+    // Another delay is the same headline, other words are not.
+    Swap(head, Modifier.fillMaxWidth(), Alignment.Center, { if (it is Head.Words) it.text else it::class }) { h ->
+        Box(Modifier.fillMaxWidth().heightIn(min = 56.dp), Alignment.Center) {
+            when (h) {
+                is Head.Delay -> Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        val m = MaterialTheme.motionScheme
+                        val color by animateColorAsState(if (h.ms < 45) signs.good else if (h.ms < 120) signs.warn else c.onSurface, m.slowEffectsSpec(), label = "delay")
+                        // Counts up from nothing when sound starts, and runs along after that.
+                        val run = remember { Animatable(if (signs.motion) 0f else h.ms) }
+                        LaunchedEffect(h.ms) { run.animateTo(h.ms, m.slowEffectsSpec()) }
+                        Text(if (run.isRunning) "${run.value.roundToInt()}" else ms(run.value), style = MaterialTheme.typography.displayMedium, color = color)
+                        Text("ms delay", Modifier.padding(bottom = 7.dp), style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant)
+                    }
+                    val (icon, name) = roadOf(h.road)
+                    val slow = h.inline && h.road != Road.ADB
+                    Tag(if (slow) "$name, TCP" else name, if (slow) signs.warn else c.onSurfaceVariant, icon)
                 }
-                val (icon, name) = roadOf(link.road)
-                Tag(if (link.inline && link.road != Road.ADB) "$name, TCP" else name, if (link.inline && link.road != Road.ADB) signs.warn else c.onSurfaceVariant, icon)
+                is Head.Code -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(h.code, style = MaterialTheme.typography.headlineLarge, color = c.primary)
+                    Text("${h.step}. It shows the same code", style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant)
+                }
+                is Head.Words -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(h.text, Modifier.weight(1f, false), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+                    if (h.waits) Waiting()
+                }
             }
-            return@Box
         }
-        val words = when {
-            link != null && link.paused -> "Paused"
-            link?.trouble != null -> link.trouble
-            link != null && mode == null -> "Connected. Choose what to do"
-            link != null -> "Waiting for sound"
-            calling?.code != null -> null
-            calling != null -> "${calling.step} ${calling.name}…"
-            else -> "Pick your computer below"
-        }
-        if (words == null) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(calling?.code.orEmpty(), style = MaterialTheme.typography.headlineLarge, color = c.primary)
-                Text("${calling?.step}. It shows the same code", style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant)
-            }
-        } else {
-            Text(words, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+    }
+}
+
+/** Three dots that hop one after the other. */
+@Composable
+private fun Waiting() {
+    val c = MaterialTheme.colorScheme.primary
+    val t = if (LocalSigns.current.motion) {
+        rememberInfiniteTransition("waiting").animateFloat(0f, 1f, infiniteRepeatable(tween(1100, easing = LinearEasing)), "hop")
+    } else {
+        null
+    }
+    Canvas(Modifier.size(width = 26.dp, height = 16.dp)) {
+        for (i in 0..2) {
+            val up = t?.let { maxOf(0f, sin((it.value - i * 0.14f) * 2 * PI.toFloat())) } ?: 0f
+            drawCircle(c.copy(alpha = 0.45f + 0.55f * up), 2.6.dp.toPx(), Offset((4 + 9 * i).dp.toPx(), size.height * 0.68f - up * 5.dp.toPx()))
         }
     }
 }
@@ -265,7 +317,7 @@ private fun DrawScope.screen(at: Rect, bands: FloatArray, v: Visual, time: Float
 }
 
 /** Strands of sound on their way. [flow] 1 goes right, -1 left. */
-private fun DrawScope.stream(at: Rect, level: Float, time: Float, flow: Float, color: Color, still: Boolean) {
+private fun DrawScope.stream(at: Rect, level: Float, time: Float, flow: Float, color: Color, awake: Float, still: Boolean) {
     if (at.width < 8) return
     val mid = at.center.y
     for (s in 0 until 3) {
@@ -275,7 +327,7 @@ private fun DrawScope.stream(at: Rect, level: Float, time: Float, flow: Float, c
             val t = i / points.toFloat()
             val ends = sin(t * PI.toFloat()).coerceAtLeast(0f).pow(0.8f)
             val phase = t * (1.3f + s * 0.4f) * 2 * PI.toFloat() - flow * time * (3.2f + s * 0.9f) + s * 1.3f
-            val tall = if (still) 0f else at.height * 0.42f * (0.12f + 0.88f * level)
+            val tall = if (still) 0f else at.height * 0.42f * (0.12f + 0.88f * level) * awake
             val p = Offset(at.left + t * at.width, mid + sin(phase) * tall * ends * (1f - s * 0.2f))
             if (i == 0) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y)
         }

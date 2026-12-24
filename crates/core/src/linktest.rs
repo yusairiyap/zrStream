@@ -106,11 +106,14 @@ impl Trace {
                 let m = n + (ahead / every).max(1) as usize;
                 when.get(m).copied().flatten().is_some_and(|us| in_time(us + ahead))
             };
-            // Only the next packet shows that this one is missing.
-            let noticed = |n: usize| when.get(n + 1).copied().flatten().is_some_and(|us| us < 10_000);
+            // The first later one that arrives shows that this one is missing, or very late.
+            let noticed = |n: usize| {
+                let later = when.iter().skip(n + 1).take(120).zip(1i64..);
+                later.filter_map(|(w, i)| w.map(|us| i * every + us)).min()
+            };
             let fine = w.is_some_and(in_time)
                 || (1..=t.copies as usize).any(copy)
-                || (w.is_none() && t.resend && noticed(n) && in_time(every + rtt_us * 3 / 2));
+                || (t.resend && noticed(n).is_some_and(|at| in_time(at + rtt_us * 3 / 2)));
             // A long hole is worse than a short one: it counts again every 100 ms.
             hole = if fine { 0 } else { hole + 1 };
             if hole % (100_000 / EVERY_US) == 1 {
@@ -122,8 +125,10 @@ impl Trace {
         let codec_ms = if t.codec == Codec::Opus { 2.5 } else { 0. };
         let frame_ms = t.frame_us() as f32 / 1000.;
         let hold_ms = hold_sum as f32 / counted.max(1) as f32 / 1000.;
-        // A test that saw nothing for ten seconds cannot promise a perfect hour.
-        let score = 100. * (-dropouts / 12.).exp();
+        // One dropout in a few seconds may well be the only one for long, so it counts as if the
+        // test took at least this long.
+        let score = 100. * (-(holes as f32 / minutes.max(0.25)) / 12.).exp();
+        let score = if counted > 0 { score } else { 0. };
         Verdict {
             preset: id.into(),
             name: name.into(),
@@ -140,7 +145,7 @@ pub fn best(all: &[Verdict]) -> Option<&Verdict> {
     all.iter()
         .filter(holds)
         .min_by(|a, b| a.delay_ms.total_cmp(&b.delay_ms))
-        .or(all.iter().max_by_key(|v| v.score))
+        .or(all.iter().max_by(|a, b| a.score.cmp(&b.score).then(b.delay_ms.total_cmp(&a.delay_ms))))
 }
 
 pub fn all_of(own: &[crate::store::Own]) -> Vec<(String, String, Tuning)> {
@@ -179,6 +184,24 @@ mod tests {
         assert!(of(&v, "solid").score >= 95, "{v:#?}");
         let m = Trace::new(2000, &bad).measure();
         assert!((m.loss - 2.).abs() < 0.1 && m.worst > 80.);
+    }
+
+    #[test]
+    fn a_few_lost_together_are_asked_for_again() {
+        let raw: Vec<_> = (0..2000u32).filter(|n| !(1000..1004).contains(n)).map(|n| (n, 1000)).collect();
+        let v = judge(&raw, 2000);
+        assert_eq!(of(&v, "solid").score, 100, "{v:#?}");
+        assert_eq!(of(&v, "hifi").score, 100, "{v:#?}");
+        assert!(of(&v, "game").score < 100);
+    }
+
+    #[test]
+    fn one_dropout_in_a_short_test_is_no_disaster() {
+        // Nothing for 300 ms, once in five seconds.
+        let raw: Vec<_> = (0..1000u32).map(|n| (n, if n == 600 { 300_000 } else { 1000 })).collect();
+        let v = judge(&raw, 1000);
+        assert!((60..90).contains(&of(&v, "game").score), "{v:#?}");
+        assert_eq!(best(&v).unwrap().score, 100, "{v:#?}");
     }
 
     #[test]

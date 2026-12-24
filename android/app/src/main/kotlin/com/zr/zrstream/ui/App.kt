@@ -44,6 +44,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -55,6 +57,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.LookaheadScope
 import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.Constraints
@@ -146,13 +149,23 @@ private fun Pages(page: Page, gate: Gate, modifier: Modifier) {
                         Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally,
                     ) {
                         Header(p, most)
-                        Shelves(if (two) 2 else 1, Modifier.widthIn(max = most)) {
-                            when (p) {
-                                Page.HOME -> Home(gate)
-                                Page.SOUND -> Sound()
-                                Page.QUALITY -> Quality()
-                                Page.TEST -> Test()
-                                Page.SETTINGS -> SettingsPage(gate)
+                        // Inside what scrolls, so that scrolling is not taken for moving.
+                        LookaheadScope {
+                            val room = remember { Room(this) }
+                            LaunchedEffect(Unit) {
+                                withFrameNanos {}
+                                room.open = true
+                            }
+                            CompositionLocalProvider(LocalRoom provides room) {
+                                Shelves(if (two) 2 else 1, Modifier.widthIn(max = most)) {
+                                    when (p) {
+                                        Page.HOME -> Home(gate)
+                                        Page.SOUND -> Sound()
+                                        Page.QUALITY -> Quality()
+                                        Page.TEST -> Test()
+                                        Page.SETTINGS -> SettingsPage(gate)
+                                    }
+                                }
                             }
                         }
                     }
@@ -198,7 +211,9 @@ fun Shelves(columns: Int, modifier: Modifier = Modifier, content: @Composable ()
             val placed = m.measure(Constraints(minWidth = w, maxWidth = w))
             val column = if (across) 0 else ends.indices.minBy { ends[it] }
             val y = if (across) ends.max() else ends[column]
-            if (across) ends.fill(y + placed.height + gap) else ends[column] = y + placed.height + gap
+            // One on its way in or out takes its gap along.
+            val end = y + placed.height + minOf(gap, placed.height)
+            if (across) ends.fill(end) else ends[column] = end
             Triple(placed, column * (narrow + gap), y)
         }
         layout(room.maxWidth, (ends.max() - gap).coerceAtLeast(0)) { for ((p, x, y) in spots) p.placeRelative(x, y) }

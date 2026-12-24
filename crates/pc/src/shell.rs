@@ -212,6 +212,9 @@ impl Shell {
                     d.child(
                         div()
                             .id("level")
+                            // Windows takes a click on the title bar for moving the window, unless
+                            // something covers the bar there.
+                            .occlude()
                             .child(segmented(
                                 "levels",
                                 [
@@ -283,6 +286,12 @@ impl Shell {
         let more = level(cx) >= Level::More && d.friend;
         let auto = d.auto;
         let (forget, star) = (id.clone(), id.clone());
+        let hang_up = |peer: String| {
+            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                cx.stop_propagation();
+                send(cx, Command::Disconnect { peer: peer.clone() });
+            }
+        };
         h_flex()
             .id(SharedString::from(format!("device-{id}")))
             .w_full()
@@ -295,6 +304,7 @@ impl Shell {
             .opacity(if d.online || on { 1. } else { 0.6 })
             .child(
                 div()
+                    .id("face")
                     .flex()
                     .flex_none()
                     .size(rems(2.4))
@@ -303,7 +313,9 @@ impl Shell {
                     .rounded_full()
                     .bg(if on { k.accent } else { k.raised })
                     .text_color(if on { k.on_accent } else { k.text })
-                    .child(icon(kind_icon(d.kind)).size(rems(1.15))),
+                    .child(icon(kind_icon(d.kind)).size(rems(1.15)))
+                    .when(on, |f| f.hover(|f| f.opacity(0.8)).tip("Disconnect").on_click(hang_up(id.clone())))
+                    .test_support(),
             )
             .child(
                 v_flex()
@@ -312,6 +324,10 @@ impl Shell {
                     .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).truncate().child(d.name.clone()))
                     .child(div().text_xs().text_color(if on { k.accent } else { k.muted }).child(state)),
             )
+            .when(on, |s| {
+                let leave = tool("leave", IconName::Unplug, "Disconnect", cx);
+                s.child(leave.on_click(hang_up(id.clone())).test_support())
+            })
             .when(more, |s| {
                 s.child(
                     tool(
@@ -373,7 +389,10 @@ impl Shell {
             .gap_2()
             .pr_1()
             .overflow_y_scroll()
-            .children(list.iter().map(|d| self.device(d, cx)))
+            .children(list.iter().map(|d| {
+                let key = |what: &str| SharedString::from(format!("{what}-{}", d.id));
+                glide(key("place"), reveal(key("new"), div().w_full().child(self.device(d, cx)), cx), cx)
+            }))
             .when(none, |d| {
                 d.child(
                     h_flex()
@@ -637,16 +656,27 @@ impl Shell {
         let k = skin(cx);
         let h = self.hub.read(cx);
         let to = config(cx).mic_speaker.clone();
-        let cable = to.filter(|t| h.devices.speakers.iter().any(|d| d.id == *t && d.cable));
-        let (i, c, text) = match &cable {
-            Some(n) => (
+        let all = &h.devices.speakers;
+        let cable = to.filter(|t| all.iter().any(|d| d.id == *t && d.cable));
+        // The other place it could go to: the speakers, or a cable that is there but not used.
+        let other = match &cable {
+            Some(_) => all.iter().find(|d| d.default && !d.cable).or(all.iter().find(|d| !d.cable)),
+            None => all.iter().find(|d| d.cable),
+        };
+        let other = other.map(|d| d.id.clone());
+        let (i, c, text) = match (&cable, &other) {
+            (Some(n), _) => (
                 IconName::CircleCheck,
                 k.good,
                 format!(
-                    "The phone's voice goes into {n}. In Discord, Teams or OBS, choose its output as the microphone."
+                    "You do not hear it here: the phone's voice goes into {n}, for other apps. In Discord, \
+                     Teams or OBS, choose its output as the microphone."
                 ),
             ),
-            None => (
+            (None, Some(_)) => {
+                (IconName::Volume2, k.good, "The phone's voice plays on your speakers.".to_owned())
+            }
+            (None, None) => (
                 IconName::Info,
                 k.warn,
                 "The phone's voice plays on your speakers. For other apps to use it as a microphone, \
@@ -654,6 +684,8 @@ impl Shell {
                     .to_owned(),
             ),
         };
+        let used = cable.is_some();
+        let none = !used && other.is_none();
         let text = their(&text, cx);
         Some(
             h_flex()
@@ -664,7 +696,15 @@ impl Shell {
                 .bg(c.opacity(0.12))
                 .child(icon(i).size(rems(1.2)).text_color(c))
                 .child(div().flex_1().min_w_0().text_sm().child(text))
-                .when(cable.is_none(), |d| {
+                .when_some(other, |d, to| {
+                    d.child(
+                        Button::new("instead")
+                            .small()
+                            .label(if used { "Hear it here instead" } else { "Use it as a microphone" })
+                            .on_click(move |_, _, cx| edit(cx, |c| c.mic_speaker = Some(to.clone()))),
+                    )
+                })
+                .when(none, |d| {
                     d.child(
                         Button::new("vb")
                             .small()
@@ -746,12 +786,15 @@ impl Shell {
                     )
                 },
             ))
-            .child(self.modes(cx))
-            .children(self.mic_help(cx))
-            .child(self.presets(self.for_voice(cx), cx))
+            .child(glide("modes", self.modes(cx), cx))
+            .children(self.mic_help(cx).map(|h| glide("help", reveal("help-in", div().child(h), cx), cx)))
+            .child(glide("presets", self.presets(self.for_voice(cx), cx), cx))
             .when_some(link, |d, l| {
-                d.child(self.controls(&l, cx))
-                    .when(level(cx) >= Level::More, |d| d.child(self.numbers(&l, cx)))
+                let controls = reveal("controls-in", div().child(self.controls(&l, cx)), cx);
+                d.child(glide("controls", controls, cx)).when(level(cx) >= Level::More, |d| {
+                    let numbers = reveal("numbers-in", div().child(self.numbers(&l, cx)), cx);
+                    d.child(glide("numbers", numbers, cx))
+                })
             })
     }
 
@@ -1197,7 +1240,7 @@ impl Shell {
                 card("Test the connection", IconName::Activity, cx)
                     .child(div().text_sm().text_color(k.muted).child(
                         "Sends packets like those of real sound both ways, then plays what arrived back against \
-                         every preset. You see which one holds, and how quick it is.",
+                         every preset. You see which one holds, and how quick it is. Nothing needs to play.",
                     ))
                     .map(|d| match (link, running) {
                         (None, _) => d.child(
@@ -1255,7 +1298,7 @@ impl Shell {
             97.. => "Perfect",
             90..97 => "Good",
             60..90 => "Some dropouts",
-            _ => "Not here",
+            _ => "Many dropouts",
         };
         let voice = self.for_voice(cx);
         let mine = r.presets.iter().find(|v| v.preset == now).cloned().unwrap_or_default();
@@ -1850,6 +1893,11 @@ impl Render for Shell {
             Page::Settings => self.settings(cx),
         };
         let key = SharedString::from(format!("{:?}", self.page));
+        // At another level a page is another page. The first one shows its changes piece by piece.
+        let shown = match self.page {
+            Page::Home => key.clone(),
+            _ => SharedString::from(format!("{key}-{:?}", level(cx))),
+        };
         if !look(cx).seen_welcome {
             return v_flex()
                 .relative()
@@ -1880,7 +1928,7 @@ impl Render for Shell {
                     .when(self.page == Page::Home, |d| d.child(self.devices(cx)))
                     .child(
                         div().id(key.clone()).flex_1().min_w_0().h_full().overflow_y_scroll().child(reveal(
-                            key,
+                            shown,
                             div().w_full().max_w(rems(66.)).mx_auto().child(page),
                             cx,
                         )),

@@ -44,8 +44,8 @@ It plays a quiet tone six times, listens to what the PC plays, and writes down w
 - `crates/core/src/playout_tests.rs` plays minutes of made-up network, with jitter, loss, hiccups and clocks that drift, and listens for clicks.
 - `crates/core/tests/two_devices.rs` runs whole engines against each other.
 - `crates/pc/src/window_tests.rs` clicks through the real window without showing it.
-- `android/app/src/test` opens every screen on a phone, a tiny phone and a tablet. `SHOTS=folder` saves pictures.
-- `tools/phone-test.sh` runs the finished APK on an emulator. CI keeps its pictures under *Artifacts*, `phone-test`.
+- `android/app/src/test` opens every screen on a phone, a tiny phone and a tablet, and changes things while they are still moving. `SHOTS=folder` saves pictures.
+- `tools/phone-test.sh` runs the finished APK on an emulator. `android/tone` is an app for it that only hums, so there is something to send, with or without permission to be heard. CI keeps its pictures under *Artifacts*, `phone-test`.
 
 ## Signing the APK
 

@@ -1,5 +1,7 @@
 package com.zr.zrstream.ui
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -71,13 +73,13 @@ fun Sound() {
                 }
             }
         }
-        if (lv >= Level.MORE) {
+        Show(lv >= Level.MORE) {
             Curve(if (s.eqOn) s.eq else CURVES[0].second) { Hub.edit { copy(sound = sound.copy(eq = it, eqOn = true)) } }
             Text("Draw your own with a finger. For sound that plays on this phone.".mine, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
     Pane("Speaker", Icons.Rounded.Speaker) {
-        if (lv >= Level.MORE) {
+        Show(lv >= Level.MORE) {
             DevicePick("Plays on", Hub.devices.speakers, c.speaker) { id -> Hub.edit { copy(speaker = id) } }
             Knob("Balance", s.balance, -1f..1f, { if (abs(it) < 0.05f) "Middle" else if (it < 0) "Left ${(-it * 100).roundToInt()} %" else "Right ${(it * 100).roundToInt()} %" }) { v ->
                 Hub.edit { copy(sound = sound.copy(balance = if (abs(v) < 0.05f) 0f else v)) }
@@ -87,14 +89,15 @@ fun Sound() {
         Flip("Give way to other apps", "Pause for a call, or when another app plays", Hub.look.giveWay) { Hub.editLook { copy(giveWay = it) } }
         Line("Test sound", "Two notes left, two right") {
             FilledTonalButton({ Hub.chime(null) }) { Text("Here") }
-            Hub.link?.let { l -> FilledTonalButton({ Hub.chime(l.peer) }) { Text("There") } }
+            val there = Hub.link
+            Beside(there != null) { FilledTonalButton({ there?.let { Hub.chime(it.peer) } }) { Text("There") } }
         }
     }
     Pane("Microphone", Icons.Rounded.Mic) {
         val m = c.mic
         Flip("Muted", "Stays connected, but sends silence", m.muted) { Hub.edit { copy(mic = mic.copy(muted = it)) } }
         Flip("Take out noise", "Fans, keys and traffic. Adds 10 ms", m.denoise) { Hub.edit { copy(mic = mic.copy(denoise = it)) } }
-        if (lv >= Level.MORE) {
+        Show(lv >= Level.MORE) {
             Knob("Louder", m.gainDb, -12f..24f, { "${if (it > 0) "+" else ""}${it.roundToInt()} dB" }) { v -> Hub.edit { copy(mic = mic.copy(gainDb = v.roundToInt().toFloat())) } }
             Flip("Take out this phone's speaker".mine, "For a headset without headphones. A little slower", Hub.look.echo) { on ->
                 Hub.editLook { copy(echo = on) }
@@ -105,13 +108,13 @@ fun Sound() {
                 }
             }
         }
-        if (lv == Level.POWER) {
+        Show(lv == Level.POWER) {
             Flip("Silence between words", "Below ${m.gateDb.roundToInt()} dB nothing is sent", m.gateOn) { Hub.edit { copy(mic = mic.copy(gateOn = it)) } }
-            if (m.gateOn) Knob("Silence below", m.gateDb, -80f..-20f, { "${it.roundToInt()} dB" }) { v -> Hub.edit { copy(mic = mic.copy(gateDb = v.roundToInt().toFloat())) } }
+            Show(m.gateOn) { Knob("Silence below", m.gateDb, -80f..-20f, { "${it.roundToInt()} dB" }) { v -> Hub.edit { copy(mic = mic.copy(gateDb = v.roundToInt().toFloat())) } } }
             DevicePick("Listens with", Hub.devices.microphones, c.microphone) { id -> Hub.edit { copy(microphone = id) } }
         }
     }
-    if (lv >= Level.MORE) {
+    Show(lv >= Level.MORE) {
         Pane {
             Flip("Quiet here while sending", "Mutes this phone while its sound plays elsewhere. A few phones then send silence".mine, c.muteHere) { Hub.edit { copy(muteHere = it) } }
         }
@@ -139,7 +142,9 @@ private fun DevicePick(name: String, all: List<Device>, now: String?, onPick: (S
 private fun Curve(gains: List<Float>, onChange: (List<Float>) -> Unit) {
     var held by remember { mutableStateOf<List<Float>?>(null) }
     val now by rememberUpdatedState(gains)
-    val shown = held ?: gains
+    val m = MaterialTheme.motionScheme
+    // Bends into a curve that is picked, follows a finger at once.
+    val shown = (held ?: gains).map { animateFloatAsState(it, if (held == null) m.defaultSpatialSpec() else snap(), label = "gain").value }
     val c = MaterialTheme.colorScheme
     val tap = rememberTap()
     fun pull(at: Offset, w: Int, h: Int) {

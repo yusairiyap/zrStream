@@ -80,6 +80,7 @@ pub struct Probe {
     pub sent: Option<u32>,
     /// What the other side got of ours.
     pub theirs: Option<(u32, Vec<(u32, u32)>)>,
+    pub complete: bool,
 }
 
 /// How the link carries sound at the moment.

@@ -53,7 +53,7 @@ Wi-Fi delivers packets unevenly, and no two devices count seconds alike. zrStrea
 
 - **The phone as a microphone in Discord, Teams or OBS** needs a virtual cable on Windows, such as the free [VB-CABLE](https://vb-audio.com/Cable/). zrStream finds it and says what to choose.
 - **Bluetooth headphones on the phone add their own delay**, often 100 to 200 ms. For games use wired ones or the phone's speaker.
-- **Playing the phone on the PC** needs Android's yes each time, and some apps, such as Spotify and those with protected video, do not allow it.
+- **Playing the phone on the PC** needs Android's yes each time, and some apps, such as Spotify and those with protected video, do not allow it. The app says so when that happens. For Spotify, play it on the PC and use the phone as the remote.
 - **The exe is not signed yet**, so Windows may ask whether you trust it: *More info*, then *Run anyway*. Windows' firewall may ask too: allow private networks.
 - **This is the first version.** The engine is tested by machine on made-up networks and on an emulated phone, and has not met many real ones. If yours misbehaves, [say so](https://github.com/yusairiyap/zrStream/issues) and add the result of the test.
 

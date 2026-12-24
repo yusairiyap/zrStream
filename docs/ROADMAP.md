@@ -18,6 +18,7 @@ Shown in both apps as switched off.
 
 ## Later
 
+- **The PC as a Bluetooth speaker for the phone.** Windows can do that since version 2004. It has more delay, but takes sound from every app, Spotify too.
 - **The same sound in several rooms at the same moment.** One PC plays on many phones today, but each with its own delay.
 - **One program instead of all of the PC's sound**, which Windows can do since version 2004.
 - **A virtual microphone of our own**, so VB-CABLE is not needed. Windows wants such a driver signed.

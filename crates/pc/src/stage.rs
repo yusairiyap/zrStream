@@ -3,8 +3,10 @@
 use crate::hub::{Hub, Mode, Visual, hub, kind_icon, look};
 use crate::ui::*;
 use std::f32::consts::{PI, TAU};
+use zrstream_core::engine::LinkView;
 use zrstream_core::find::Road;
 use zrstream_core::model::{Kind, Level};
+use zrstream_core::wire::Report;
 
 const BANDS: usize = 28;
 
@@ -15,6 +17,10 @@ pub struct Stage {
     time: f32,
     /// Made-up sound instead of real, to show what this is about.
     pub show: bool,
+    /// How much the lines between the devices are there, 0 to 1.
+    awake: f32,
+    /// The delay as shown, on its way to the real one.
+    ms: Option<f32>,
     _tick: Task<()>,
 }
 
@@ -40,7 +46,16 @@ impl Stage {
                 cx.background_executor().timer(Duration::from_millis(wait)).await;
             }
         });
-        Self { hub, bands: [0.; BANDS], peaks: [0.; 2], time: 0., show: false, _tick: tick }
+        Self {
+            hub,
+            bands: [0.; BANDS],
+            peaks: [0.; 2],
+            time: 0.,
+            show: false,
+            awake: 0.,
+            ms: None,
+            _tick: tick,
+        }
     }
 
     fn step(&mut self, cx: &mut Context<Self>) -> bool {
@@ -60,7 +75,9 @@ impl Stage {
             return l.animations;
         }
         let Some(link) = h.link() else {
-            let moving = h.snap.calling.is_some() && l.animations;
+            let calling = h.snap.calling.is_some();
+            let settled = self.settle(calling, None, l.animations);
+            let moving = l.animations && (calling || !settled);
             if moving {
                 self.time += 0.033;
                 cx.notify();
@@ -68,6 +85,8 @@ impl Stage {
             self.bands = [0.; BANDS];
             return moving;
         };
+        let live = !link.paused;
+        let delay = delay_of(link).filter(|_| live);
         let mut new = [0.; BANDS];
         self.peaks = h.engine.meters(&link.peer, &mut new);
         // Up at once, down slowly, as the eye likes it.
@@ -75,12 +94,56 @@ impl Stage {
             *b = if n > *b { *b + (n - *b) * 0.7 } else { (*b - 0.045).max(n) };
         }
         self.time += 0.033;
-        let on = l.animations && l.visual != Visual::Calm;
+        let settled = self.settle(live, delay, l.animations);
+        // Paused, there is nothing to see move once the lines lie still.
+        let on = l.animations && (!settled || live && (l.visual != Visual::Calm || delay.is_none()));
         if on {
             cx.notify();
         }
         on
     }
+
+    /// One step nearer to how things are. True once there.
+    fn settle(&mut self, awake: bool, ms: Option<f32>, animations: bool) -> bool {
+        let to = awake as u8 as f32;
+        if !animations {
+            (self.awake, self.ms) = (to, ms);
+            return true;
+        }
+        self.awake += (to - self.awake) * 0.18;
+        if (to - self.awake).abs() < 0.01 {
+            self.awake = to;
+        }
+        // The delay counts up from nothing when sound starts, and runs along after that.
+        self.ms = ms.map(|to| {
+            let from = self.ms.unwrap_or(0.);
+            if (to - from).abs() < 0.2 { to } else { from + (to - from) * 0.16 }
+        });
+        self.awake == to && self.ms == ms
+    }
+}
+
+fn mix(a: Hsla, b: Hsla, t: f32) -> Hsla {
+    let (a, b) = (Rgba::from(a), Rgba::from(b));
+    let m = |a: f32, b: f32| a + (b - a) * t;
+    Rgba { r: m(a.r, b.r), g: m(a.g, b.g), b: m(a.b, b.b), a: m(a.a, b.a) }.into()
+}
+
+/// The lane that plays, or the one that is sent.
+fn report_of(l: &LinkView) -> Option<Report> {
+    Some(l.take.as_ref().filter(|t| t.report.playing).or(l.give.as_ref())?.report)
+}
+
+fn delay_of(l: &LinkView) -> Option<f32> {
+    report_of(l).filter(|r| r.playing && r.delay_ms > 0.).map(|r| r.delay_ms)
+}
+
+/// Three dots that hop one after the other: something is to come.
+fn hopping(time: f32, color: Hsla, animations: bool) -> impl IntoElement {
+    h_flex().gap(px(4.)).children((0..3).map(move |i| {
+        let up = if animations { ((time * 5.7 - i as f32 * 0.9).sin()).max(0.) } else { 0. };
+        div().relative().size(px(6.)).rounded_full().top(px(-5. * up)).bg(color.opacity(0.45 + 0.55 * up))
+    }))
 }
 
 /// Bars, dots or a wave inside a screen.
@@ -126,7 +189,7 @@ fn screen(bands: [f32; BANDS], v: Visual, time: f32, color: Hsla, faint: Hsla) -
 }
 
 /// Strands of sound on their way. `flow` 1 goes right, -1 left.
-fn stream(level: f32, time: f32, flow: f32, color: Hsla, still: bool) -> impl IntoElement {
+fn stream(level: f32, time: f32, flow: f32, color: Hsla, awake: f32, still: bool) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |b, _, window, _| {
@@ -145,7 +208,7 @@ fn stream(level: f32, time: f32, flow: f32, color: Hsla, still: bool) -> impl In
                     let t = i as f32 / N as f32;
                     let ends = (t * PI).sin().max(0.).powf(0.8);
                     let phase = t * (1.6 + s * 0.45) * TAU - flow * time * (3.2 + s * 0.9) + s * 1.3;
-                    let high = if still { 0. } else { h * 0.42 * (0.12 + 0.88 * level) };
+                    let high = if still { 0. } else { h * 0.42 * (0.12 + 0.88 * level) * awake };
                     let y = phase.sin() * high * ends * (1. - s * 0.2);
                     let at = point(b.left() + px(t * w), mid + px(y));
                     if i == 0 { p.move_to(at) } else { p.line_to(at) }
@@ -268,10 +331,11 @@ impl Render for Stage {
             ));
 
         // ---- between them
-        let report = link.as_ref().and_then(|l| {
-            let lane = l.take.as_ref().filter(|t| t.report.playing).or(l.give.as_ref())?;
-            Some(lane.report)
-        });
+        let report = link.as_ref().and_then(report_of);
+        let waits = calling.is_some()
+            || link.as_ref().is_some_and(|l| {
+                !l.paused && l.trouble.is_none() && mode.is_some() && !report.is_some_and(|r| r.playing)
+            });
         let words = match (&link, &calling) {
             _ if self.show => String::new(),
             (Some(l), _) if l.paused => "Paused".to_owned(),
@@ -285,7 +349,7 @@ impl Render for Stage {
             },
             _ => "Pick a device, or scan the code with your phone".into(),
         };
-        let delay = report.filter(|r| r.playing && r.delay_ms > 0. && live).map(|r| r.delay_ms);
+        let delay = link.as_ref().filter(|_| live).and_then(delay_of);
         let good = |d: f32| {
             if d < 45. {
                 k.good
@@ -295,12 +359,19 @@ impl Render for Stage {
                 k.muted
             }
         };
-        let still = !live && calling.is_none();
+        let still = !live && calling.is_none() && self.awake < 0.02;
         let level = if calling.is_some() { 0.5 } else { level };
         let calm = v == Visual::Calm;
         let strands = |flow: f32, c: Hsla| {
-            let c = if still { k.border } else { c };
-            div().flex_1().min_h(rems(2.4)).w_full().child(stream(level, self.time, flow, c, still || calm))
+            let c = mix(k.border, c, self.awake);
+            div().flex_1().min_h(rems(2.4)).w_full().child(stream(
+                level,
+                self.time,
+                flow,
+                c,
+                self.awake,
+                still || calm,
+            ))
         };
         let between = v_flex()
             .flex_1()
@@ -309,8 +380,10 @@ impl Render for Stage {
             .items_center()
             .justify_center()
             .gap_1()
-            .when_some(delay, |d, ms_| {
-                d.child(
+            .when_some(delay, |d, to| {
+                // Coloured by what it is, showing what it has run to so far.
+                let ms_ = self.ms.unwrap_or(to);
+                let el = div().child(
                     h_flex()
                         .items_end()
                         .gap_1()
@@ -320,12 +393,13 @@ impl Render for Stage {
                                 .text_size(rems(2.4))
                                 .line_height(rems(2.4))
                                 .font_weight(FontWeight::BOLD)
-                                .text_color(good(ms_))
+                                .text_color(good(to))
                                 .child(ms(ms_))
                                 .tip("From being made there to being heard here"),
                         )
                         .child(div().text_sm().pb_1().text_color(k.muted).child("ms delay")),
-                )
+                );
+                d.child(reveal("delay-in", el, cx))
             })
             .when_some(calling.as_ref().and_then(|c| c.code.clone()), |d, code| {
                 d.child(
@@ -343,7 +417,16 @@ impl Render for Stage {
                     .when(into, |d| d.child(strands(-1., k.incoming))),
             )
             .when(!words.is_empty(), |d| {
-                d.child(div().text_sm().text_center().text_color(k.muted).max_w(rems(18.)).child(words))
+                let key = SharedString::from(format!("words-{words}"));
+                let el = v_flex()
+                    .w_full()
+                    .px_2()
+                    .gap_2()
+                    .items_center()
+                    .text_color(k.muted)
+                    .child(div().w_full().text_sm().text_center().child(words))
+                    .when(waits, |d| d.child(hopping(self.time, k.accent, l.animations)));
+                d.child(div().w_full().child(reveal(key, el, cx)))
             })
             .when_some(link.as_ref(), |d, l| {
                 let (i, text) = road(l.road);

@@ -3,7 +3,9 @@
 use std::net::Ipv4Addr;
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::Media::Audio::{IMMDeviceEnumerator, MMDeviceEnumerator, eConsole, eRender};
-use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx};
+use windows::Win32::System::Com::{
+    CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoIncrementMTAUsage, CoInitializeEx,
+};
 use windows_sys::Win32::NetworkManagement::IpHelper::{
     GAA_FLAG_INCLUDE_GATEWAYS, GetAdaptersAddresses, IP_ADAPTER_ADDRESSES_LH,
 };
@@ -28,13 +30,25 @@ pub fn press(key: MediaKey) {
     }
 }
 
+/// To be called before anything opens or looks for a speaker. Threads come and go here, and a
+/// driver that comes with effects may be asked from another one than the first time. With all of
+/// them in the same COM apartment that makes no difference to it.
+pub fn com() {
+    static STAY: std::sync::Once = std::sync::Once::new();
+    // SAFETY: plain calls. Where the thread has another mode already, as the window's has, this
+    // changes nothing.
+    unsafe {
+        STAY.call_once(|| drop(CoIncrementMTAUsage()));
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+    }
+}
+
 /// Silence the speakers. What is sent is taken before this.
 pub fn mute(on: bool) {
     let set = || -> windows::core::Result<()> {
-        // SAFETY: COM calls on objects that live as long as this function. That it may have been
-        // started before on this thread is fine.
+        com();
+        // SAFETY: COM calls on objects that live as long as this function.
         unsafe {
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             let all: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
             let speaker = all.GetDefaultAudioEndpoint(eRender, eConsole)?;
             let volume: IAudioEndpointVolume = speaker.Activate(CLSCTX_ALL, None)?;

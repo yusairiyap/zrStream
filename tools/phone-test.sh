@@ -28,15 +28,21 @@ from_here() { since=$(($(wc -l < "$OUT/pc.log") + 1)); }
 until_says() { for _ in $(seq "$2"); do tail -n +"$since" "$OUT/pc.log" | grep -qE "$1" && return; sleep 1; done; fail "never said: $1"; }
 # Taps the first button with one of these words, if it shows up in time.
 tap() {
-    local at=
+    local at= said=
     for _ in $(seq "$2"); do
-        adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
+        # Without a new one, the old one would be read again.
+        adb shell rm -f /sdcard/ui.xml
+        said=$(adb shell uiautomator dump /sdcard/ui.xml 2>&1)
         # text="Yes" ... bounds="[x1,y1][x2,y2]"
-        at=$(adb exec-out cat /sdcard/ui.xml | tr '>' '\n' | sed -nE 's/.*text="('"$1"')".*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\2 \3 \4 \5/p' | head -1)
+        at=$(adb exec-out cat /sdcard/ui.xml 2> /dev/null | tr '>' '\n' | sed -nE 's/.*text="('"$1"')".*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\2 \3 \4 \5/p' | head -1)
         [ -n "$at" ] && break
         sleep 1
     done
-    [ -n "$at" ] || return 1
+    if [ -z "$at" ]; then
+        echo "looking for $1: $said"
+        adb exec-out cat /sdcard/ui.xml | tr '>' '\n' | grep -oE 'text="[^"]+"' | head -40
+        return 1
+    fi
     picture "${3:-tap}"
     read -r a b c d <<< "$at"
     adb shell input tap $(((a + c) / 2)) $(((b + d) / 2))

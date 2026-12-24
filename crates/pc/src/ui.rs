@@ -13,6 +13,8 @@ pub use gpui_kit::*;
 pub use std::rc::Rc;
 pub use std::time::Duration;
 
+use std::time::Instant;
+
 use gpui_kit::component::tooltip::Tooltip;
 
 pub fn icon(i: IconName) -> Icon {
@@ -103,6 +105,98 @@ pub fn animate<E: IntoElement + 'static>(
 /// Content that rises into place when `key` changes.
 pub fn reveal(key: impl Into<ElementId>, el: Div, cx: &App) -> AnyElement {
     animate(key, 260, el.relative(), cx, move |d, t| d.opacity(t).top(px(14. * (1. - t))))
+}
+
+/// Goes to its new place instead of jumping there, when things above or before it come and go.
+pub fn glide(key: impl Into<ElementId>, el: impl IntoElement, cx: &App) -> AnyElement {
+    if !crate::hub::look(cx).animations {
+        return el.into_any_element();
+    }
+    Glide { key: key.into(), el: Some(el.into_any_element()) }.into_any_element()
+}
+
+struct Glide {
+    key: ElementId,
+    el: Option<AnyElement>,
+}
+
+/// Where it stands, from where it comes and since when.
+#[derive(Clone, Copy)]
+struct Place {
+    at: Point<Pixels>,
+    from: Point<Pixels>,
+    since: Instant,
+    window: Size<Pixels>,
+}
+
+impl Element for Glide {
+    type RequestLayoutState = AnyElement;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        Some(self.key.clone())
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, AnyElement) {
+        let mut el = self.el.take().expect("laid out once");
+        (el.request_layout(window, cx), el)
+    }
+
+    fn prepaint(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        el: &mut AnyElement,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        const TAKES: f32 = 0.32;
+        // Scrolling, and a parent that glides itself, are no moves of its own.
+        let at = bounds.origin - window.element_offset();
+        let (now, room) = (Instant::now(), window.viewport_size());
+        let left = |p: &Place| {
+            let t = (now.duration_since(p.since).as_secs_f32() / TAKES).min(1.);
+            (p.from - p.at) * (1. - ease_out_quint()(t))
+        };
+        let (offset, moving) = window.with_element_state(id.expect("has a key"), |was: Option<Place>, _| {
+            let place = match was {
+                Some(p) if p.at == at && p.window == room => p,
+                // From where it is on the screen at this moment.
+                Some(p) if p.window == room => Place { from: p.at + left(&p), at, since: now, window: room },
+                _ => Place { from: at, at, since: now, window: room },
+            };
+            let moving = place.from != at && now.duration_since(place.since).as_secs_f32() < TAKES;
+            ((left(&place), moving), place)
+        });
+        if moving {
+            window.request_animation_frame();
+        }
+        window.with_element_offset(offset, |window| el.prepaint(window, cx));
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        el: &mut AnyElement,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        el.paint(window, cx);
+    }
 }
 
 /// A card with a title.

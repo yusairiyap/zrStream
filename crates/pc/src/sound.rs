@@ -25,7 +25,7 @@ impl Running for Open {
     fn lost(&self) -> bool {
         self.lost.load(Relaxed)
             || self.followed.as_ref().is_some_and(|(speaker, was)| {
-                let h = cpal::default_host();
+                let h = host();
                 let now = if *speaker { h.default_output_device() } else { h.default_input_device() };
                 now.is_some_and(|d| name(&d) != *was)
             })
@@ -47,7 +47,7 @@ fn is_monitor(name: &str) -> bool {
 }
 
 fn pick(speaker: bool, wanted: Option<&str>) -> Result<(cpal::Device, bool)> {
-    let h = cpal::default_host();
+    let h = host();
     let what = if speaker { "speaker" } else { "microphone" };
     if let Some(w) = wanted {
         let all: Vec<_> = if speaker { h.output_devices()?.collect() } else { h.input_devices()?.collect() };
@@ -61,9 +61,21 @@ fn pick(speaker: bool, wanted: Option<&str>) -> Result<(cpal::Device, bool)> {
     Ok((itself(&h, speaker, d), true))
 }
 
-/// The device behind Windows' "default one". That one has a way of opening of its own, which fails
-/// from the second time on when the driver has effects in it: "Cannot change thread mode after it
-/// is set". We notice ourselves when another one becomes the default, see `lost`.
+/// Asking for its format is what opens a device. Some drivers bring effects that refuse it
+/// depending on what the thread did before, so the second try is on one that did nothing yet.
+fn opened<T: Send>(ask: impl Fn() -> Result<T, cpal::Error> + Sync) -> Result<T, cpal::Error> {
+    ask().or_else(|e| std::thread::scope(|s| s.spawn(&ask).join().unwrap_or(Err(e))))
+}
+
+fn host() -> cpal::Host {
+    #[cfg(windows)]
+    crate::win::com();
+    cpal::default_host()
+}
+
+/// The device behind Windows' "default one". That one has a way of opening of its own, and that
+/// failed on a Realtek driver with THX in it after a pause: "Cannot change thread mode after it is
+/// set". We notice ourselves when another one becomes the default, see `lost`.
 fn itself(h: &cpal::Host, speaker: bool, default: cpal::Device) -> cpal::Device {
     if !cfg!(windows) {
         return default;
@@ -83,7 +95,7 @@ fn monitor(wanted: Option<&str>) -> Result<(cpal::Device, bool)> {
         return Ok((speaker, default));
     }
     let n = format!("Monitor of {}", name(&speaker));
-    let h = cpal::default_host();
+    let h = host();
     let all: Vec<_> = h.input_devices()?.filter(|d| is_monitor(&name(d))).collect();
     let i = all.iter().position(|d| name(d) == n).unwrap_or(0);
     let d = all.into_iter().nth(i).context("This system does not let apps hear what it plays")?;
@@ -108,7 +120,7 @@ fn config(c: &cpal::SupportedStreamConfig, fast: bool) -> StreamConfig {
 }
 
 fn play(d: &cpal::Device, fast: bool, lost: &Arc<AtomicBool>, make: MakeRender) -> Result<Stream> {
-    let c = d.default_output_config()?;
+    let c = opened(|| d.default_output_config())?;
     let ch = c.channels() as usize;
     let mut render = make(c.sample_rate())?;
     let config = config(&c, fast);
@@ -152,7 +164,7 @@ fn hear(
     lost: &Arc<AtomicBool>,
     make: MakeListen,
 ) -> Result<Stream> {
-    let c = if loopback { d.default_output_config()? } else { d.default_input_config()? };
+    let c = opened(|| if loopback { d.default_output_config() } else { d.default_input_config() })?;
     let ch = c.channels() as usize;
     let config = config(&c, fast);
     let mut to = make(c.sample_rate());
@@ -191,7 +203,7 @@ impl Host for Computer {
     }
 
     fn devices(&self) -> Devices {
-        let h = cpal::default_host();
+        let h = host();
         let list = |all: Vec<cpal::Device>, default: Option<cpal::Device>| {
             let default = default.map(|d| name(&d));
             let device = |n: String| Device {
@@ -288,8 +300,11 @@ pub fn try_out() -> (bool, String) {
     let cable = Computer.devices().microphones.into_iter().find(|d| d.cable).map(|d| d.id);
     for round in 1..=6 {
         // The engine opens things on a new thread each time.
-        let cable = cable.clone();
+        // Every other time as with "Quiet here while sending": what is heard must stay.
+        let quiet = round % 2 == 0;
+        let cable = cable.clone().filter(|_| !quiet);
         let t = std::thread::spawn(move || -> Result<Vec<(String, f32)>> {
+            Computer.mute(quiet);
             let mut n = 0u32;
             let speaker = Computer.speaker(None, true, &mut |rate| {
                 Ok(Box::new(move |out, _| {
@@ -323,6 +338,7 @@ pub fn try_out() -> (bool, String) {
         let r = t.join().unwrap_or_else(|_| Err(anyhow!("it panicked")));
         good &= r.as_ref().is_ok_and(|all| all.iter().all(|a| a.1 > 0.05));
         said += &format!("{round}: {r:?}\n");
+        Computer.mute(false);
         std::thread::sleep(Duration::from_millis(200));
     }
     (good, said + if good { "All good\n" } else { "Something is wrong\n" })

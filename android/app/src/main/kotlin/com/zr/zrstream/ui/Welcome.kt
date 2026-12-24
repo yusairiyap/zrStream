@@ -70,7 +70,7 @@ fun Welcome(gate: Gate, first: Int = 0) {
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             Dots(step)
-            if (step < 3) TextButton(done) { Text("Skip") } else Box(Modifier.height(48.dp))
+            Box(Modifier.height(48.dp)) { Beside(step < 3) { TextButton(done) { Text("Skip") } } }
         }
         AnimatedContent(
             step, Modifier.weight(1f).widthIn(max = 560.dp),
@@ -105,7 +105,7 @@ private fun Dots(step: Int) {
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         for (i in 0 until STEPS) {
             val w by animateDpAsState(if (i == step) 28.dp else 8.dp, MaterialTheme.motionScheme.defaultSpatialSpec(), label = "dot")
-            Box(Modifier.width(w.coerceAtLeast(1.dp)).height(8.dp).clip(CircleShape).background(if (i <= step) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest))
+            Box(Modifier.width(w.coerceAtLeast(1.dp)).height(8.dp).clip(CircleShape).background(tint(if (i <= step) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest)))
         }
     }
 }
@@ -143,7 +143,7 @@ private fun Amount(l: Level, name: String, line: String) {
                 Text(name, style = MaterialTheme.typography.titleMedium)
                 Text(line, style = MaterialTheme.typography.bodyMedium)
             }
-            if (Hub.config.level == l) Icon(Icons.Rounded.Check, null)
+            Beside(Hub.config.level == l) { Icon(Icons.Rounded.Check, null) }
         }
     }
 }
@@ -157,7 +157,7 @@ private fun Find(gate: Gate) {
     val here = Hub.snap.devices.filter { it.online }
     Step("Now your computer", "Open zrStream there, on the same Wi-Fi. It shows up here by itself.", null, {}) {
         Pane {
-            if (calling != null) {
+            Show(calling) { calling ->
                 Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) {
                     if (calling.code != null) {
                         Text(calling.code, style = MaterialTheme.typography.displayMedium, color = c.primary)
@@ -168,13 +168,14 @@ private fun Find(gate: Gate) {
                     }
                     TextButton({ Hub.send("stop") }) { Text("Stop") }
                 }
-            } else if (here.isEmpty()) {
+            }
+            Show(calling == null && here.isEmpty()) {
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     LoadingIndicator(Modifier.size(56.dp))
                     Text("Looking for your computer…", style = MaterialTheme.typography.titleMedium)
                 }
             }
-            if (calling == null) for (d in here) {
+            Each(if (calling == null) here else emptyList(), { it.id }) { d ->
                 Button({ gate.pass(Hub.look.mode.way) { Hub.connect(d.id) } }, Modifier.fillMaxWidth().height(64.dp)) {
                     Icon(iconOf(d.kind), null, Modifier.size(24.dp))
                     Text("Connect to ${d.name}", Modifier.padding(start = 12.dp), style = MaterialTheme.typography.titleMedium, maxLines = 1)

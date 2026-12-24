@@ -307,3 +307,30 @@ fn what_does_not_open_is_said_and_tried_again() {
         wait("no complaint", &pc, |s| link(s).filter(|l| l.trouble.is_none()));
     }
 }
+
+#[test]
+fn going_quiet_here_does_not_interrupt_the_sound() {
+    let (pc, phone) = (device("pc", Kind::Pc, 41_812), device("phone", Kind::Phone, 41_812));
+    let at = pc.e.snapshot().me.link.replace("?h=", "?h=127.0.0.1,");
+    phone.e.send(Command::Open { at, way: LISTEN });
+    wait("sound", &phone, |s| link(s).filter(hears));
+    // Opening anything again would fail now, and be told.
+    pc.room.broken.store(true, Relaxed);
+    pc.e.edit(|c| c.mute_here = true);
+    std::thread::sleep(Duration::from_millis(1200));
+    let s = pc.e.snapshot();
+    assert!(link(&s).is_some_and(|l| l.trouble.is_none()));
+    assert!(hears(&link(&phone.e.snapshot()).unwrap()));
+}
+
+#[test]
+fn a_long_test_brings_back_all_it_measured() {
+    let (pc, phone) = (device("pc", Kind::Pc, 41_813), device("phone", Kind::Phone, 41_813));
+    let at = pc.e.snapshot().me.link.replace("?h=", "?h=127.0.0.1,");
+    phone.e.send(Command::Open { at, way: LISTEN });
+    let peer = wait("a link", &phone, link).peer;
+    phone.e.send(Command::Test { peer, seconds: 18 });
+    std::thread::sleep(Duration::from_secs(17));
+    let t = wait("the verdict", &phone, |s| s.test.as_ref()?.done.clone());
+    assert!(t.up.loss < 5. && t.down.loss < 5., "{} {}", t.up.loss, t.down.loss);
+}

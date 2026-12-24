@@ -1,5 +1,6 @@
 package com.zr.zrstream.ui
 
+import android.animation.ValueAnimator
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
@@ -122,16 +123,18 @@ fun ZrTheme(look: Look, content: @Composable () -> Unit) {
         }
         if (look.mood == Mood.BLACK) s.black() else s
     }
-    val signs = remember(scheme, look.motion) {
+    // Whoever turned animations off in Android, or saves battery, gets none here either.
+    val motion = look.motion && ValueAnimator.areAnimatorsEnabled()
+    val signs = remember(scheme, motion) {
         Signs(
             incomingFor(scheme.primary, dark), if (dark) Color(0xFF4FC98A) else Color(0xFF1D8A55),
-            if (dark) Color(0xFFF0B04A) else Color(0xFFA86600), dark, look.motion,
+            if (dark) Color(0xFFF0B04A) else Color(0xFFA86600), dark, motion,
         )
     }
     CompositionLocalProvider(LocalSigns provides signs) {
         MaterialExpressiveTheme(
             colorScheme = scheme, typography = Type,
-            motionScheme = if (look.motion) MotionScheme.expressive() else MotionScheme.standard(), content = content,
+            motionScheme = if (motion) MotionScheme.expressive() else Still, content = content,
         )
     }
 }

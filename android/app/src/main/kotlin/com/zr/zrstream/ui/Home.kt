@@ -2,7 +2,6 @@ package com.zr.zrstream.ui
 
 import android.Manifest
 import android.os.Build
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -68,6 +67,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.movableContentOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -124,11 +125,14 @@ fun iconOfPreset(id: String) = when (id) {
 fun Home(gate: Gate) {
     val link = Hub.link
     Pane(modifier = Modifier.layoutId(ACROSS)) { Stage(high = if (LocalWide.current) 250.dp else 172.dp) }
-    if (link != null) Controls(link) else Devices(gate)
+    // At the top until something is connected, and it moves there and back in one piece.
+    val devices = remember { movableContentOf { Devices(gate) } }
+    if (link == null) devices()
+    Show(link) { Controls(it) }
     Modes(gate)
     Presets((link?.let { Mode.of(it) } ?: Hub.look.mode).voice)
-    if (link != null && Hub.config.level >= Level.MORE) Numbers(link)
-    if (link != null) Devices(gate)
+    Show(link.takeIf { Hub.config.level >= Level.MORE }) { Numbers(it) }
+    if (link != null) devices()
 }
 
 // ---- What to do
@@ -138,19 +142,20 @@ private fun Modes(gate: Gate) {
     val link = Hub.link
     val now = if (link != null) Mode.of(link) else Hub.look.mode
     val shown = Mode.entries.filter { it != Mode.ROOM || Hub.config.level == Level.POWER }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val later = remember { movableContentOf<Modifier> { Later(it) } }
+    Column(Modifier.glide(), Arrangement.spacedBy(8.dp)) {
         for (pair in shown.chunked(2)) {
             Row(Modifier.height(IntrinsicSize.Min), Arrangement.spacedBy(8.dp)) {
                 for (m in pair) {
-                    Tile(m.title, m.line.mine, iconOf(m), m == now, Modifier.weight(1f).fillMaxHeight()) {
+                    Tile(m.title, m.line.mine, iconOf(m), m == now, Modifier.weight(1f).fillMaxHeight().arrive()) {
                         Hub.editLook { copy(mode = m) }
                         if (link != null) gate.pass(m.way) { Hub.way(link.peer, m) }
                     }
                 }
-                if (pair.size == 1) Later(Modifier.weight(1f).fillMaxHeight())
+                if (pair.size == 1) later(Modifier.weight(1f).fillMaxHeight().glide())
             }
         }
-        if (shown.size % 2 == 0) Later(Modifier.fillMaxWidth())
+        if (shown.size % 2 == 0) later(Modifier.fillMaxWidth().glide())
     }
 }
 
@@ -187,9 +192,9 @@ fun Presets(voice: Boolean, modifier: Modifier = Modifier) {
     val row = rememberLazyListState()
     // The chosen one may be past the edge.
     LaunchedEffect(now) { row.animateScrollToItem((all.indexOfFirst { it.first == now } - 1).coerceAtLeast(0)) }
-    LazyRow(modifier.fillMaxWidth(), row, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    LazyRow(modifier.fillMaxWidth().glide(), row, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         items(all, { it.first }) { (id, name) ->
-            Pick(id == now, { Hub.choose(id, voice) }, rest = 22.dp, chosen = 14.dp) {
+            Pick(id == now, { Hub.choose(id, voice) }, Modifier.animateItem(), rest = 22.dp, chosen = 14.dp) {
                 Row(Modifier.padding(horizontal = 14.dp, vertical = 11.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                     Icon(iconOfPreset(id), null, Modifier.size(18.dp))
                     Text(name, style = MaterialTheme.typography.labelLarge, maxLines = 1)
@@ -208,19 +213,21 @@ private fun Controls(l: LinkView) {
     Pane {
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
             val media = l.take?.lane?.source == Source.SYSTEM
-            if (media) FilledTonalIconButton({ tap(); Hub.key(l.peer, "previous") }) { Icon(Icons.Rounded.SkipPrevious, "Previous on ${l.name}") }
+            Beside(media) { FilledTonalIconButton({ tap(); Hub.key(l.peer, "previous") }) { Icon(Icons.Rounded.SkipPrevious, "Previous on ${l.name}") } }
             // A square while it plays, round when it waits.
             FilledIconToggleButton(
                 !l.paused, { tap(); Hub.pause(l.peer, !l.paused) }, IconButtonDefaults.toggleableShapes(),
                 Modifier.size(width = 104.dp, height = 60.dp),
+                // The one button that matters stays one when it waits.
+                colors = MaterialTheme.colorScheme.let { IconButtonDefaults.filledIconToggleButtonColors(containerColor = it.primary, contentColor = it.onPrimary) },
             ) {
-                Icon(if (l.paused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause, if (l.paused) "Go on" else "Pause", Modifier.size(32.dp))
+                Swap(l.paused) { Icon(if (it) Icons.Rounded.PlayArrow else Icons.Rounded.Pause, if (it) "Go on" else "Pause", Modifier.size(32.dp)) }
             }
-            if (media) FilledTonalIconButton({ tap(); Hub.key(l.peer, "next") }) { Icon(Icons.Rounded.SkipNext, "Next on ${l.name}") }
+            Beside(media) { FilledTonalIconButton({ tap(); Hub.key(l.peer, "next") }) { Icon(Icons.Rounded.SkipNext, "Next on ${l.name}") } }
             FilledTonalIconButton({ tap(); Hub.disconnect(l.peer) }) { Icon(Icons.Rounded.LinkOff, "Disconnect") }
         }
-        if (hears) Loudness(Icons.Rounded.VolumeUp, "Loudness here", l.volume, 1.5f) { Hub.volume(l.peer, it) }
-        if (l.give != null) Loudness(iconOf(l.kind), "Loudness over there", l.theirVolume ?: 1f, 1f) { Hub.theirVolume(l.peer, it) }
+        Show(hears) { Loudness(Icons.Rounded.VolumeUp, "Loudness here", l.volume, 1.5f) { Hub.volume(l.peer, it) } }
+        Show(l.give != null) { Loudness(iconOf(l.kind), "Loudness over there", l.theirVolume ?: 1f, 1f) { Hub.theirVolume(l.peer, it) } }
     }
 }
 
@@ -255,7 +262,7 @@ private fun Numbers(l: LinkView) {
         }
     }
     Pane {
-        for (row in all.chunked(3)) {
+        Each(all.chunked(3), { it.first().first }) { row ->
             Row {
                 for ((name, v) in row) {
                     Column(Modifier.weight(1f)) {
@@ -265,7 +272,7 @@ private fun Numbers(l: LinkView) {
                 }
             }
         }
-        if (l.past.size > 2) Spark(l.past, Modifier.fillMaxWidth().height(40.dp))
+        Show(l.past.takeIf { it.size > 2 }) { Spark(it, Modifier.fillMaxWidth().height(40.dp)) }
     }
 }
 
@@ -278,14 +285,16 @@ private fun Devices(gate: Gate) {
     var cable by rememberSaveable { mutableStateOf(false) }
     val more = Hub.config.level >= Level.MORE
     Pane("Devices", Icons.Rounded.Router) {
-        for (d in list) DeviceLine(d, gate)
-        if (Hub.snap.calling != null) {
+        Each(list, { it.id }) { DeviceLine(it, gate) }
+        val calling = Hub.snap.calling
+        Show(calling) { c ->
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 LoadingIndicator(Modifier.size(40.dp))
-                Text("${Hub.snap.calling?.step} ${Hub.snap.calling?.name}…", Modifier.weight(1f))
+                Text("${c.step} ${c.name}…", Modifier.weight(1f))
                 TextButton({ Hub.send("stop") }) { Text("Stop") }
             }
-        } else if (list.none { it.online }) {
+        }
+        Show(calling == null && list.none { it.online }) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 LoadingIndicator(Modifier.size(40.dp))
                 Text(
@@ -299,8 +308,8 @@ private fun Devices(gate: Gate) {
             FilledTonalButton({ address = !address; cable = false }) { ButtonFace(Icons.Rounded.Keyboard, "Address") }
             FilledTonalButton({ cable = !cable; address = false }) { ButtonFace(Icons.Rounded.Usb, "Cable") }
         }
-        AnimatedVisibility(address) { Address(gate) }
-        AnimatedVisibility(cable) {
+        Show(address) { Address(gate) }
+        Show(cable) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("A cable is the steadiest way, and there are two:", style = MaterialTheme.typography.bodyMedium)
                 Text(
@@ -310,7 +319,7 @@ private fun Devices(gate: Gate) {
                 )
             }
         }
-        if (more) DirectWifi(gate)
+        Show(more) { DirectWifi(gate) }
     }
 }
 
@@ -330,23 +339,26 @@ private fun DeviceLine(d: Found, gate: Gate) {
         else -> "Not here now"
     }
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(if (d.linked) c.primaryContainer else c.surfaceContainerHigh)
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(tint(if (d.linked) c.primaryContainer else c.surfaceContainerHigh))
             .clickable {
                 if (d.linked) Hub.picked = d.id else gate.pass(Hub.look.mode.way) { Hub.connect(d.id) }
             }.padding(10.dp),
         Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
     ) {
-        Dot(iconOf(d.kind), if (d.linked) c.primary else c.surfaceContainerHighest, if (d.linked) c.onPrimary else c.onSurface)
+        Dot(
+            iconOf(d.kind), tint(if (d.linked) c.primary else c.surfaceContainerHighest), tint(if (d.linked) c.onPrimary else c.onSurface),
+            if (d.linked) Modifier.clickable(onClickLabel = "Disconnect") { Hub.disconnect(d.id) } else Modifier,
+        )
         Column(Modifier.weight(1f).alpha(if (d.online || d.linked) 1f else 0.6f)) {
             Text(d.name.ifEmpty { d.id }, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(state, style = MaterialTheme.typography.bodySmall, color = if (d.linked) c.primary else c.onSurfaceVariant)
+            Swap(state) { Text(it, style = MaterialTheme.typography.bodySmall, color = tint(if (d.linked) c.primary else c.onSurfaceVariant)) }
         }
-        if (more && d.friend) {
+        Beside(more && d.friend) {
             IconButton({ Hub.edit { copy(friends = friends.map { if (it.id == d.id) it.copy(auto = !d.auto) else it }) } }) {
-                Icon(Icons.Rounded.Bolt, if (d.auto) "Connects by itself. Stop that" else "Connect by itself", tint = if (d.auto) c.primary else c.onSurfaceVariant.copy(alpha = 0.5f))
+                Icon(Icons.Rounded.Bolt, if (d.auto) "Connects by itself. Stop that" else "Connect by itself", tint = tint(if (d.auto) c.primary else c.onSurfaceVariant.copy(alpha = 0.5f)))
             }
         }
-        if (d.linked && Hub.snap.links.size > 1) {
+        Beside(d.linked) {
             IconButton({ Hub.disconnect(d.id) }) { Icon(Icons.Rounded.LinkOff, "Disconnect ${d.name}") }
         }
     }
@@ -382,9 +394,9 @@ private fun DirectWifi(gate: Gate) {
             }
         }) { ButtonFace(Icons.Rounded.WifiTethering, if (name == null) "Start" else "Stop") }
     }
-    if (name != null) {
+    Show(name) { n ->
         Column(Modifier.clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.primaryContainer).padding(14.dp).fillMaxWidth()) {
-            Text(name, style = MaterialTheme.typography.titleMedium)
+            Text(n, style = MaterialTheme.typography.titleMedium)
             Text("Password: ${OwnWifi.password}", style = MaterialTheme.typography.bodyLarge)
         }
     }

@@ -7,7 +7,7 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext, px, size};
 use std::sync::Arc;
 use zrstream_core::demo::Demo;
-use zrstream_core::engine::Engine;
+use zrstream_core::engine::{Command, Engine};
 use zrstream_core::model::{Kind, Level};
 
 /// A window on its own data folder, on a computer that does not really make sound.
@@ -110,4 +110,49 @@ fn the_welcome_leads_to_the_app(cx: &mut TestAppContext) {
     cx.read(|cx| assert!(look(cx).seen_welcome));
     click(w, "Sound", cx);
     cx.read(|cx| assert_eq!(shell.read(cx).page, Page::Sound));
+}
+
+#[gpui_kit::test]
+fn a_connected_phone_shows_everywhere_and_can_be_let_go(cx: &mut TestAppContext) {
+    let (w, _) = open("linked", cx);
+    let engine = cx.read(|cx| hub(cx).read(cx).engine.clone());
+    let dir = std::env::temp_dir().join(format!("zrstream-window-phone-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let host = Demo { name: "Phone".into(), kind: Kind::Phone, os: "Test".into() };
+    let phone = Engine::start_at(&dir, Arc::new(host), 0).unwrap();
+    let wait = |linked: bool| {
+        for _ in 0..200 {
+            let s = engine.snapshot();
+            // With sound the most is on the screen.
+            if s.links.is_empty() != linked && (!linked || s.links[0].give.is_some()) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        panic!("waited too long for {linked}");
+    };
+    let at = engine.snapshot().me.link.replace("?h=", "?h=127.0.0.1,");
+    for id in ["leave", "face"] {
+        phone.send(Command::Open { at: at.clone(), way: Mode::Play.way().turned() });
+        wait(true);
+        for level in [Level::Basic, Level::Power] {
+            for animations in [false, true] {
+                cx.update(|cx| {
+                    hub(cx).update(cx, |h, cx| {
+                        h.snap = engine.snapshot();
+                        cx.notify();
+                    });
+                    hub::edit(cx, |c| c.level = level);
+                    hub::edit_look(cx, |l| l.animations = animations);
+                });
+                for page in ["Sound", "Test", "Home"] {
+                    click(w, page, cx);
+                }
+            }
+        }
+        cx.update(|cx| hub::edit_look(cx, |l| l.animations = false));
+        click(w, id, cx);
+        wait(false);
+    }
+    phone.shut();
 }

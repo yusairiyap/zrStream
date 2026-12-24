@@ -2,6 +2,7 @@ package com.zr.zrstream.ui
 
 import android.Manifest
 import android.os.Build
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -56,7 +57,7 @@ fun SettingsPage(gate: Gate) {
         Colours(l.accent)
         Text("Sound as", style = MaterialTheme.typography.bodyLarge)
         Choice(listOf(Visual.WAVES to "Waves", Visual.BARS to "Bars", Visual.DOTS to "Dots", Visual.CALM to "Still"), l.visual) { Hub.editLook { copy(visual = it) } }
-        if (lv >= Level.MORE) {
+        Show(lv >= Level.MORE) {
             Flip("Motion", "Off saves a little power", l.motion) { Hub.editLook { copy(motion = it) } }
             Flip("Small taps to feel", "", l.haptics) { Hub.editLook { copy(haptics = it) } }
             Flip("Keep the screen on", "While connected", l.screenOn) { Hub.editLook { copy(screenOn = it) } }
@@ -74,15 +75,15 @@ fun SettingsPage(gate: Gate) {
                 Hub.follower?.invoke(Hub.snap)
             }
         }
-        if (lv == Level.POWER) {
-            for (n in Hub.snap.nets) Line(roadOf(n.road).second, "${n.ip}:${Hub.snap.me.port}")
+        Show(lv == Level.POWER) {
+            Each(Hub.snap.nets, { it.name + it.ip }) { n -> Line(roadOf(n.road).second, "${n.ip}:${Hub.snap.me.port}") }
         }
     }
-    if (c.friends.isNotEmpty()) {
+    Show(c.friends.isNotEmpty()) {
         Pane("Known devices", Icons.Rounded.VerifiedUser) {
-            for (f in c.friends) {
+            Each(c.friends, { it.id }) { f ->
                 Line(f.name.ifEmpty { f.id }, if (lv == Level.POWER) f.id else "") { TextButton({ Hub.forget(f.id) }) { Text("Forget") } }
-                if (lv >= Level.MORE) {
+                Show(lv >= Level.MORE) {
                     Flip("May listen without asking", "To this phone and its microphone".mine, f.mayListen) { on ->
                         Hub.edit { copy(friends = friends.map { if (it.id == f.id) it.copy(mayListen = on) else it }) }
                     }
@@ -114,9 +115,11 @@ private fun Colours(now: String) {
 @Composable
 private fun Swatch(name: String, color: Color, on: Boolean, star: Boolean = false, onClick: () -> Unit) {
     val tap = rememberTap()
+    val ring = tint(if (on) color else color.copy(alpha = 0f))
+    val inset by animateDpAsState(if (on) 6.dp else 4.dp, MaterialTheme.motionScheme.fastSpatialSpec(), label = "inset")
     Box(
-        Modifier.size(42.dp).clip(CircleShape).border(2.5.dp, if (on) color else Color.Transparent, CircleShape)
-            .clickable { tap(); onClick() }.padding(6.dp).clip(CircleShape).background(color).semantics { contentDescription = name },
+        Modifier.size(42.dp).clip(CircleShape).border(2.5.dp, ring, CircleShape)
+            .clickable { tap(); onClick() }.padding(inset.coerceAtLeast(0.dp)).clip(CircleShape).background(color).semantics { contentDescription = name },
     ) {
         // The wallpaper's own colour looks like any other, so it gets a mark.
         if (star) Box(Modifier.padding(10.dp).size(10.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surface))

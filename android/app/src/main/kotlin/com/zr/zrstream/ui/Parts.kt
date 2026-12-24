@@ -2,6 +2,8 @@ package com.zr.zrstream.ui
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -111,10 +114,11 @@ fun <T> Choice(options: List<Pair<T, String>>, now: T, modifier: Modifier = Modi
 }
 
 @Composable
-fun Pane(title: String? = null, icon: ImageVector? = null, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Column(
-        modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surfaceContainer).padding(16.dp),
-        Arrangement.spacedBy(12.dp),
+fun Pane(title: String? = null, icon: ImageVector? = null, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    Stack(
+        modifier.fillMaxWidth().glide().clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surfaceContainer)
+            // While the pane still grows, what is in it has its full size already.
+            .wrapContentHeight(Alignment.Top, true).padding(16.dp),
     ) {
         if (title != null) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -153,7 +157,10 @@ fun Knob(
     live: Boolean = false, onChange: (Float) -> Unit,
 ) {
     var held by remember { mutableStateOf<Float?>(null) }
-    val v = held ?: value
+    // Runs to a value set elsewhere, follows a finger at once.
+    val m = MaterialTheme.motionScheme
+    val moved by animateFloatAsState(held ?: value, if (held == null) m.defaultEffectsSpec() else snap(), label = name)
+    val v = held ?: moved
     Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
@@ -168,8 +175,8 @@ fun Knob(
 }
 
 @Composable
-fun Dot(icon: ImageVector, back: Color, ink: Color, size: Dp = 44.dp) {
-    Box(Modifier.size(size).clip(CircleShape).background(back), Alignment.Center) { Icon(icon, null, Modifier.size(size * 0.5f), ink) }
+fun Dot(icon: ImageVector, back: Color, ink: Color, modifier: Modifier = Modifier, size: Dp = 44.dp) {
+    Box(Modifier.size(size).clip(CircleShape).then(modifier).background(back), Alignment.Center) { Icon(icon, null, Modifier.size(size * 0.5f), ink) }
 }
 
 @Composable

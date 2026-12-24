@@ -1,6 +1,6 @@
 package com.zr.zrstream.ui
 
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -58,20 +58,25 @@ fun Test() {
     var seconds by rememberSaveable { mutableIntStateOf(10) }
     Pane("Test the connection", Icons.Rounded.NetworkCheck, Modifier.layoutId(ACROSS)) {
         Text(
-            "Sends packets like those of real sound both ways, then plays what arrived back against every preset. You see which one holds, and how quick it is.",
+            "Sends packets like those of real sound both ways, then plays what arrived back against every preset. You see which one holds, and how quick it is. Nothing needs to play.",
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        if (test != null && test.done == null) {
-            Text("Testing the way to ${test.name}…", style = MaterialTheme.typography.titleSmall)
-            LinearWavyProgressIndicator({ test.progress }, Modifier.fillMaxWidth())
-        } else if (link == null) {
-            Text("Connect to a device first.", style = MaterialTheme.typography.titleSmall)
-        } else {
+        val running = test?.takeIf { it.done == null }
+        Show(running) { t ->
+            Text("Testing the way to ${t.name}…", style = MaterialTheme.typography.titleSmall)
+            val far by animateFloatAsState(t.progress, MaterialTheme.motionScheme.slowEffectsSpec(), label = "progress")
+            LinearWavyProgressIndicator({ far }, Modifier.fillMaxWidth())
+        }
+        Show(running == null && link == null) { Text("Connect to a device first.", style = MaterialTheme.typography.titleSmall) }
+        Show(link.takeIf { running == null }) { l ->
             Choice(listOf(5 to "Quick, 5 s", 10 to "10 s", 45 to "Long, 45 s"), seconds) { seconds = it }
-            Button({ Hub.test(link.peer, seconds) }, Modifier.fillMaxWidth().height(56.dp)) { Text(if (test?.done != null) "Test again" else "Start", style = MaterialTheme.typography.titleMedium) }
+            Button({ Hub.test(l.peer, seconds) }, Modifier.fillMaxWidth().height(56.dp)) { Text(if (test?.done != null) "Test again" else "Start", style = MaterialTheme.typography.titleMedium) }
         }
     }
-    test?.done?.let { Result(it) }
+    val done = test?.done
+    Show(done) { Verdict(it) }
+    Show(done) { Compared(it) }
+    Show(done) { Arrived(it) }
 }
 
 @Composable
@@ -80,43 +85,58 @@ private fun colorOf(score: Int): Color {
     return if (score >= 90) s.good else if (score >= 60) s.warn else MaterialTheme.colorScheme.error
 }
 
+private fun chosen(voice: Boolean) = if (voice) Hub.config.voice else Hub.config.music
+
+private fun voice() = (Hub.link?.let { Mode.of(it) } ?: Hub.look.mode).voice
+
 @Composable
-private fun Result(r: TestResult) {
-    val voice = (Hub.link?.let { Mode.of(it) } ?: Hub.look.mode).voice
-    val now = if (voice) Hub.config.voice else Hub.config.music
+private fun Verdict(r: TestResult) {
+    val voice = voice()
+    val now = chosen(voice)
     val mine = r.presets.find { it.preset == now }
     val best = r.presets.find { it.preset == r.best }
     val c = MaterialTheme.colorScheme
     if (mine != null) {
-        val color = colorOf(mine.score)
+        val color = tint(colorOf(mine.score))
         Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(color.copy(alpha = 0.14f)).padding(18.dp),
+            Modifier.fillMaxWidth().glide().clip(RoundedCornerShape(24.dp)).background(color.copy(alpha = 0.14f)).padding(18.dp),
             Arrangement.spacedBy(18.dp), Alignment.CenterVertically,
         ) {
             Ring(mine.score, color)
             Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp)) {
-                val word = if (mine.score >= 97) "Perfect" else if (mine.score >= 90) "Good" else if (mine.score >= 60) "Some dropouts" else "Not here"
+                val word = if (mine.score >= 97) "Perfect" else if (mine.score >= 90) "Good" else if (mine.score >= 60) "Some dropouts" else "Many dropouts"
                 Text(word, style = MaterialTheme.typography.headlineSmall)
                 Text("${mine.name}, about ${ms(mine.delayMs)} ms", style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant)
-                if (best != null && best.preset != now) {
-                    Button({ Hub.choose(best.preset, voice) }, Modifier.padding(top = 6.dp)) { Text("Use ${best.name}") }
+                Show(best?.takeIf { it.preset != now }) { b ->
+                    Button({ Hub.choose(b.preset, voice) }, Modifier.padding(top = 6.dp)) { Text("Use ${b.name}") }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun Compared(r: TestResult) {
+    val now = chosen(voice())
+    val c = MaterialTheme.colorScheme
     Pane("Every preset on this connection", Icons.Rounded.Checklist) {
         for (v in r.presets) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(iconOfPreset(v.preset), null, Modifier.size(18.dp), if (v.preset == now) c.primary else c.onSurfaceVariant)
                 Text(v.name, Modifier.width(92.dp), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Meter((v.score / 100f).coerceAtLeast(0.02f), colorOf(v.score), Modifier.weight(1f))
+                Meter(grown((v.score / 100f).coerceAtLeast(0.02f)), colorOf(v.score), Modifier.weight(1f))
                 Column(Modifier.width(58.dp), horizontalAlignment = Alignment.End) {
                     Text("${ms(v.delayMs)} ms", style = MaterialTheme.typography.labelMedium)
-                    if (Hub.config.level == Level.POWER) Text("${(v.dropouts * 10).roundToInt() / 10f}/min", style = MaterialTheme.typography.labelSmall, color = c.onSurfaceVariant)
+                    Show(Hub.config.level == Level.POWER) { Text("${(v.dropouts * 10).roundToInt() / 10f}/min", style = MaterialTheme.typography.labelSmall, color = c.onSurfaceVariant) }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun Arrived(r: TestResult) {
+    val c = MaterialTheme.colorScheme
     Pane("How packets arrived", Icons.Rounded.BarChart) {
         Trace("To here", r.down, LocalSigns.current.incoming)
         Trace("From here", r.up, c.primary)
@@ -126,17 +146,15 @@ private fun Result(r: TestResult) {
 
 @Composable
 private fun Ring(score: Int, color: Color) {
-    val grown = remember { Animatable(0f) }
-    val spec = MaterialTheme.motionScheme.slowSpatialSpec<Float>()
-    LaunchedEffect(score) { grown.animateTo(score / 100f, spec) }
+    val far = grown(score / 100f)
     val track = MaterialTheme.colorScheme.surfaceContainerHighest
     Box(Modifier.size(104.dp), Alignment.Center) {
         Canvas(Modifier.size(104.dp).padding(6.dp)) {
             val pen = Stroke(11.dp.toPx(), cap = StrokeCap.Round)
             drawArc(track, 0f, 360f, false, style = pen)
-            drawArc(color, -90f, 360f * grown.value, false, style = pen)
+            drawArc(color, -90f, 360f * far, false, style = pen)
         }
-        Text("$score", style = MaterialTheme.typography.headlineLarge, textAlign = TextAlign.Center)
+        Text("${(far * 100).roundToInt().coerceIn(0, 100)}", style = MaterialTheme.typography.headlineLarge, textAlign = TextAlign.Center)
     }
 }
 

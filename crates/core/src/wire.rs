@@ -119,6 +119,9 @@ pub enum Ctl {
     /// What arrived of them.
     Probed {
         sent: u32,
+        /// Another part follows: a long test does not fit one message.
+        #[serde(default)]
+        more: bool,
         /// The number and how long it took, in tenths of a millisecond above the fastest.
         got: Vec<(u32, u32)>,
     },

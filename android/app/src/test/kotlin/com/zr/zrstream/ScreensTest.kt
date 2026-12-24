@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.captureToImage
@@ -133,5 +134,56 @@ class ScreensTest {
         rule.onNodeWithText("Done").performClick()
         rule.onNodeWithText("Devices").assertExists()
         assertEquals(true, Hub.look.welcomed)
+    }
+
+    /** With everything moving, as people have it: things come, go and trade places, and end up where they belong. */
+    @Test fun moving() {
+        rule.mainClock.autoAdvance = false
+        val full = connected()
+        val link = full.links.first()
+        fun quiet(l: LaneView?) = l?.copy(report = Report())
+        val waiting = full.copy(links = listOf(link.copy(give = quiet(link.give), take = quiet(link.take))))
+        look { copy(welcomed = true, motion = true) }
+        Hub.snap = Snapshot(me = full.me)
+        rule.setContent { App(Gate.Open) }
+        var step = 0
+        fun then(now: Snapshot, change: () -> Unit = {}) {
+            Hub.snap = now
+            change()
+            step++
+            repeat(40) {
+                rule.mainClock.advanceTimeBy(48)
+                if (it in intArrayOf(1, 3, 6, 39)) film("moving-$step-$it")
+            }
+        }
+        then(waiting)
+        rule.onNodeWithText("Waiting for sound").assertExists()
+        then(full)
+        rule.onNodeWithText("Waiting for sound").assertDoesNotExist()
+        rule.onNodeWithText("ms delay").assertExists()
+        then(full) { look(Level.POWER) { copy(welcomed = true, motion = true) } }
+        then(full.copy(links = listOf(link.copy(paused = true))))
+        rule.onNodeWithText("Paused").assertExists()
+        fun places() = listOf("Devices", "Mode", "Auto").mapNotNull { t ->
+            rule.onAllNodes(hasText(t)).fetchSemanticsNodes().firstOrNull()?.positionInRoot
+        }
+        val moved = places()
+        look(Level.POWER) { copy(welcomed = true, motion = false) }
+        rule.mainClock.advanceTimeBy(500)
+        assertEquals(places(), moved)
+        then(Snapshot(me = full.me)) { look { copy(welcomed = true, motion = true) } }
+        rule.onNodeWithText("Paused").assertDoesNotExist()
+        // Changed again before it is done.
+        val all = listOf(waiting, full, Snapshot(me = full.me), Shapes.read("asks"), full.copy(links = listOf(link.copy(trouble = "No sound"))))
+        for (i in 0 until 60) {
+            Hub.snap = all[i * 7 % all.size]
+            look(Level.entries[i % 3]) { copy(welcomed = true, motion = true) }
+            repeat(1 + i % 5) { rule.mainClock.advanceTimeBy(32) }
+            if (i % 12 == 5) rule.onNodeWithText(listOf("Sound", "Quality", "Test", "Settings", "Home")[i / 12]).performClick()
+        }
+    }
+
+    private fun film(name: String) {
+        if (System.getenv("SHOTS") != null) shot(name)
     }
 }
