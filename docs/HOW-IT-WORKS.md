@@ -1,0 +1,56 @@
+# How it works
+
+What makes sound over Wi-Fi stutter, and what zrStream does about each.
+
+| The problem | What happens here |
+| --- | --- |
+| **Packets arrive unevenly.** Mostly after 2 ms, sometimes after 40. | The buffer is as long as *your* network needs for nearly every packet (99.5 % with Auto), measured all the time. Calm network, short delay. |
+| **Two clocks never agree.** A PC and a phone drift apart by some milliseconds a minute, until a buffer runs dry or over. | The clocks are compared all the time, and sound plays up to 0.4 % faster or slower to stay in step. Nobody hears it. |
+| **Packets get lost.** | There is often time to ask for it again. If not, Opus makes up what was likely there, and a longer gap fades instead of clicking. Rock solid also sends every packet twice. |
+| **After a hiccup the delay stays.** | It is worked off with tiny cuts, there where the wave fits itself. |
+| **The network is too busy.** | Quality gives way at once and comes back slowly. |
+| **Phones let their Wi-Fi nap** between packets. | Tiny packets keep it awake, and Android is asked for its low-latency mode. Battery saver leaves both out. |
+| **Windows looks for other networks** about once a minute, which can stop everything for up to 150 ms. | It is asked not to while sound flows. Drivers may ignore that. |
+| **Other traffic goes first.** | Packets are marked as voice, which has a fast lane on Wi-Fi. |
+| **The system's mixer adds delay.** | On Android sound takes AAudio's quick path, and grows its own buffer only if the phone cannot keep up. On Windows the sound thread is urgent. |
+
+UDP carries the sound, because TCP stops everything to wait for one lost packet. Where a network blocks UDP, or over a cable with USB debugging, the same packets travel over TCP.
+
+## The delay you see
+
+The number on screen runs from the moment sound was captured to the moment it is handed to the speaker, both ends' buffers included as far as the system reports them. What comes after, such as Bluetooth headphones, is not in it.
+
+It is roughly: packet length (5 ms with Auto, 2.5 with Gaming) + the way there + what is held back + the speaker's own buffer. Between two programs on one Linux computer, with made-up speakers, that is about 20 to 30 ms. Real Wi-Fi adds what it needs. Run the test to know yours.
+
+## Presets
+
+| | Sound | Packets | Held back | |
+| --- | --- | --- | --- | --- |
+| Auto | Opus 192 | 5 ms | follows, from 6 ms | |
+| Gaming | Opus 160 | 2.5 ms | follows, from 2 ms | accepts a rare hole |
+| Movies | Opus 224 | 10 ms | follows, from 25 ms | |
+| Hi-Fi | PCM 24 bit, 2.3 Mbit/s | 2.5 ms | follows, from 60 ms | nothing is left out |
+| Voice | Opus 64, mono | 10 ms | follows, from 8 ms | |
+| Rock solid | Opus 128 | 20 ms | follows, from 180 ms | every packet twice |
+| Battery saver | Opus 96 | 20 ms | follows, from 140 ms | the Wi-Fi may nap |
+
+At level Power you can fix the buffer at any length, and set everything else.
+
+## The test
+
+For 5, 10 or 45 seconds both sides send packets like those of real sound. Each side then plays what arrived, with the exact times, through the same rules as real sound once for every preset. So one test tells how all seven would have done: the delay, and the holes per minute. The first that has none with the least delay is the one it suggests.
+
+## Finding and trusting
+
+- Devices call on UDP 47800 on every network they are on, and also ask the router's address and where they last saw each other. The connection is TCP and UDP 47801.
+- If a PC's firewall keeps the phone out, the PC calls the phone instead.
+- Every device makes a key pair once. Connections use Noise (XX, X25519, ChaCha20-Poly1305), and each sound packet is sealed. The first time, both screens show a six-digit code made from that handshake. A scanned code has the PC's key in it, so it needs no question.
+- Nothing goes to the internet. There is no server.
+
+## Choices, and why
+
+- **One engine for both ends.** Timing is the whole product. Written once, tested once, in a language without pauses for cleaning up memory.
+- **Kotlin and Compose for the Android screens**, because that is what is native there. No sound passes through Kotlin.
+- **GPUI for the PC**: drawn by the graphics card, no browser inside, one file.
+- **Opus** at 192 kbit/s is hard to tell from the original, costs 5 ms, and can hide losses. PCM is there for those who want every bit.
+- **Not Bluetooth**: its own buffers are 100 ms and more, and Android does not let an app be a Bluetooth speaker. Wi-Fi or a cable is quicker.

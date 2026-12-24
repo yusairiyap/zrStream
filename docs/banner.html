@@ -1,0 +1,40 @@
+<!doctype html>
+<!-- The banner in the README, drawn by tools/pictures.sh from real pictures of both apps. -->
+<meta charset="utf-8">
+<style>
+@font-face { font-family: Figtree; font-weight: 500; src: url(../crates/pc/assets/fonts/Figtree-Medium.ttf) }
+@font-face { font-family: Figtree; font-weight: 700; src: url(../crates/pc/assets/fonts/Figtree-Bold.ttf) }
+* { margin: 0; box-sizing: border-box }
+html { background: transparent }
+body {
+  width: 1600px; height: 960px; position: relative; overflow: hidden; border-radius: 28px;
+  font: 500 24px Figtree; color: #f3efec; text-align: center;
+  background:
+    radial-gradient(760px 560px at 14% 88%, #ff8f5a4d, transparent 70%),
+    radial-gradient(760px 560px at 88% 78%, #4ecbd647, transparent 70%),
+    linear-gradient(#101116, #17181f);
+}
+.name { margin-top: 44px; font-weight: 700; font-size: 88px; line-height: 1; letter-spacing: -.035em; display: flex; gap: 22px; justify-content: center; align-items: center }
+.name svg { width: 104px; height: 88px }
+.line { margin-top: 16px; font-size: 32px; color: #c9c5c6; letter-spacing: -.01em }
+.line b { color: #ff8f5a; font-weight: 700 }
+/* Sound on its way behind the devices. */
+.waves { position: absolute; left: 0; top: 330px; width: 1600px; height: 520px }
+.pc { position: absolute; left: 214px; top: 232px; width: 1040px; height: 716px; border-radius: 16px; overflow: hidden; border: 1px solid #ffffff2b;
+  box-shadow: 0 50px 120px -10px #000, 0 0 120px #ff8f5a26 }
+.pc img { position: absolute; width: 1040px; left: 0; top: -13px }
+.phone { position: absolute; border-radius: 46px; border: 9px solid #26272e; outline: 2px solid #4a4c57; overflow: hidden; background: #000;
+  box-shadow: 0 40px 90px -6px #000, 0 10px 34px #000b }
+.phone img { display: block; width: 100% }
+.right { width: 330px; height: 694px; left: 1240px; top: 226px }
+.left { width: 282px; height: 590px; left: 34px; top: 330px; border-radius: 40px }
+</style>
+<div class="name"><svg viewBox="40 32 176 190"><path d="M52 104C82 48 114 48 128 88S174 144 204 84" fill="none" stroke="#ff8f5a" stroke-width="24" stroke-linecap="round"/><path d="M52 172C82 116 114 116 128 156S174 212 204 152" fill="none" stroke="#4ecbd6" stroke-width="24" stroke-linecap="round"/></svg>zrStream</div>
+<div class="line">Your PC and your phone, <b>one sound</b>. Free, without ads, on your own network.</div>
+<svg class="waves" viewBox="0 0 1600 520" fill="none" stroke-width="5" stroke-linecap="round">
+  <path d="M-20 200C120 40 220 40 330 200S560 360 800 200S1240 40 1340 200S1500 340 1640 180" stroke="#ff8f5a" opacity=".55"/>
+  <path d="M-20 300C140 460 240 440 350 300S600 120 800 300S1240 460 1360 300S1520 150 1640 300" stroke="#4ecbd6" opacity=".55"/>
+</svg>
+<div class="pc"><img src="../target/pictures/pc.png"></div>
+<div class="phone left"><img src="../target/pictures/test.png"></div>
+<div class="phone right"><img src="../target/pictures/home-dark.png"></div>

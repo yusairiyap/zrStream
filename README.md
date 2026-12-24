@@ -1,1 +1,70 @@
+<p align="center"><img src="docs/banner.png" alt="zrStream on a PC and on two phones: sound on its way both ways, and the connection test"></p>
+
+<p align="center">
+  <a href="https://github.com/yusairiyap/zrStream/releases/latest/download/zrStream.exe"><b>Download for Windows</b></a>
+  &nbsp;·&nbsp;
+  <a href="https://github.com/yusairiyap/zrStream/releases/latest/download/zrStream.apk"><b>Download for Android</b></a>
+  &nbsp;·&nbsp; no account &nbsp;·&nbsp; no ads &nbsp;·&nbsp; free and MIT licensed
+</p>
+
 # zrStream
+
+Hear your PC on your phone. Make your phone the PC's microphone. Play the phone on the PC's speakers. Or do both at once and call it a **wireless headset**. Phones and tablets, with as little delay as your network allows.
+
+## Start in a minute
+
+1. Open `zrStream.exe` on the PC. It asks what you want to do and shows two codes.
+2. Scan the first with your phone to get the app, and the second to connect.
+3. Play something.
+
+After that they find each other by themselves.
+
+## What you can do
+
+- 🎧 **Four ways, one tap each.** PC to phone, phone as microphone, phone to PC, or headset: both together.
+- 📱 **Several devices at once.** One PC on many phones, or many PCs on one phone, each with its own volume and pause.
+- 🎚️ **Presets that mean something.** Auto, Gaming, Movies, Hi-Fi, Voice, Rock solid and Battery saver. Move any slider and it becomes your own.
+- 🧪 **A test that gives you an answer.** It sends packets like those of real sound, plays back what arrived against *every* preset, and says which one holds on your network, and how quick it is.
+- 🙋 **As simple or as deep as you like.** *Basic* is one button. *More* adds the useful parts. *Power* has every knob: codec, bitrate, packet size, buffer, spare copies, Wi-Fi wake-ups.
+- 🎤 **A microphone people can stand.** Noise removal by a small neural network, a gate, and gain.
+- 🎼 **Ten-band equaliser**, balance, mono, and a limiter so that loud does not mean broken.
+- ⏯️ **Controls where you look.** Notification, lock screen, headphone buttons and a quick settings tile. The phone's keys play and skip on the PC.
+- 🎨 **Yours to look at.** Light, dark or black, seven accents or your wallpaper's colours, and sound drawn as waves, bars, dots or not at all.
+- 🔒 **Yours alone.** Always encrypted, straight from device to device. A new one shows the same code on both screens before it gets in.
+
+Several devices, unlimited time, sound quality, buffer settings, notification controls and noise removal are all in the free version, because there is no other one.
+
+## Ways to connect
+
+| | |
+| --- | --- |
+| **Same Wi-Fi** | The usual one. 5 or 6 GHz is best, with the PC on a cable if you can. |
+| **The phone's hotspot** | No router in between. |
+| **A Wi-Fi just for this** | The Android app makes one and shows its name and password. |
+| **USB tethering** | A cable that acts as a network. Steady and quick. |
+| **USB debugging** | A cable and no network at all. Needs Android's `adb` on the PC. |
+| **LAN or VPN** | Type the address. |
+
+## How it stays smooth
+
+Wi-Fi delivers packets unevenly, and no two devices count seconds alike. zrStream measures both all the time. It holds back just as much sound as your network needs, plays a hair faster or slower to stay in step, asks again for what got lost while there is time, and fades over what never came. The engine is Rust on both sides, and on Android sound goes straight to the hardware's quick path. The details are in [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md).
+
+## Good to know
+
+- **The phone as a microphone in Discord, Teams or OBS** needs a virtual cable on Windows, such as the free [VB-CABLE](https://vb-audio.com/Cable/). zrStream finds it and says what to choose.
+- **Bluetooth headphones on the phone add their own delay**, often 100 to 200 ms. For games use wired ones or the phone's speaker.
+- **Playing the phone on the PC** needs Android's yes each time, and some apps, such as Spotify and those with protected video, do not allow it.
+- **The exe is not signed yet**, so Windows may ask whether you trust it: *More info*, then *Run anyway*. Windows' firewall may ask too: allow private networks.
+- **This is the first version.** The engine is tested by machine on made-up networks and on an emulated phone, and has not met many real ones. If yours misbehaves, [say so](https://github.com/yusairiyap/zrStream/issues) and add the result of the test.
+
+Windows 10 or 11, Android 10 or newer.
+
+## Next
+
+Video is on the roadmap and shows as switched off in the apps. Linux builds, macOS and iPhone come after it. See [docs/ROADMAP.md](docs/ROADMAP.md).
+
+## Contributing
+
+Start with [CLAUDE.md](CLAUDE.md). It maps the code for people as well as AI assistants. Building and trying things without real devices is in [docs/DEVELOPING.md](docs/DEVELOPING.md), and what changed is in [CHANGELOG.md](CHANGELOG.md).
+
+MIT licensed. The bundled font (Figtree) is under the SIL Open Font License. Sound is packed with [Opus](https://opus-codec.org) and cleaned with [RNNoise](https://jmvalin.ca/demo/rnnoise/), in the Rust version [nnnoiseless](https://github.com/jneem/nnnoiseless).

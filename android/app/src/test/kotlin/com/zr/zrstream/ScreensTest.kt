@@ -63,7 +63,7 @@ class ScreensTest {
 
     @Test fun home() = page(Page.HOME, Level.BASIC, "home")
 
-    @Test fun homeDark() = page(Page.HOME, Level.POWER, "home-dark") { copy(mood = Mood.DARK) }
+    @Test fun homeDark() = page(Page.HOME, Level.MORE, "home-dark") { copy(mood = Mood.DARK) }
 
     @Test fun sound() = page(Page.SOUND, Level.POWER, "sound")
 
