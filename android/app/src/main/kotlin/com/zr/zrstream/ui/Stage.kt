@@ -32,6 +32,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -67,6 +68,7 @@ import kotlin.math.cos
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlinx.coroutines.delay
 
 private const val BANDS = 24
 
@@ -259,7 +261,14 @@ private fun Headline(link: LinkView?, mode: Mode?) {
                         val color by animateColorAsState(if (h.ms < 45) signs.good else if (h.ms < 120) signs.warn else c.onSurface, m.slowEffectsSpec(), label = "delay")
                         // Counts up from nothing when sound starts, and runs along after that.
                         val run = remember { Animatable(if (signs.motion) 0f else h.ms) }
-                        LaunchedEffect(h.ms) { run.animateTo(h.ms, m.slowEffectsSpec()) }
+                        // Once a second. Faster cannot be read, and a screen reader never gets to speak.
+                        val latest by rememberUpdatedState(h.ms)
+                        LaunchedEffect(Unit) {
+                            while (true) {
+                                run.animateTo(latest, m.slowEffectsSpec())
+                                delay(1000)
+                            }
+                        }
                         Text(if (run.isRunning) "${run.value.roundToInt()}" else ms(run.value), style = MaterialTheme.typography.displayMedium, color = color)
                         Text("ms delay", Modifier.padding(bottom = 7.dp), style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant)
                     }

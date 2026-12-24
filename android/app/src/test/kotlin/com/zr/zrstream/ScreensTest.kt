@@ -1,24 +1,28 @@
 package com.zr.zrstream
 
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.graphics.Bitmap
+import android.os.Looper
 import android.view.Window
+import android.view.accessibility.AccessibilityManager
 import androidx.activity.BackEventCompat
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.core.view.WindowCompat
 import com.zr.zrstream.ui.App
 import com.zr.zrstream.ui.Page
 import java.io.File
+import java.time.Duration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -27,6 +31,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config as Robo
 import org.robolectric.annotation.GraphicsMode
 
@@ -300,6 +306,37 @@ class ScreensTest {
         assertTrue(darkIcons())
         assertTrue("$from $seen", from < 40 && seen.last() > 230 && seen.count { it in 60..200 } > 3)
         assertTrue("never back: $seen", seen.zipWithNext().all { (a, b) -> b >= a })
+    }
+
+    /**
+     * Without animations the screen is still for most of every second, also while numbers come in.
+     * Screen readers and the test on an emulator wait for that.
+     */
+    @Test fun restsBetweenNumbers() {
+        val am = shadowOf(RuntimeEnvironment.getApplication().getSystemService(AccessibilityManager::class.java))
+        am.setEnabledAccessibilityServiceList(listOf(AccessibilityServiceInfo()))
+        am.setEnabled(true)
+        val full = connected()
+        val link = full.links.first()
+        Hub.snap = Snapshot(me = full.me)
+        look { copy(welcomed = false, motion = false) }
+        rule.mainClock.autoAdvance = false
+        rule.setContent { App(Gate.Open) }
+        rule.mainClock.advanceTimeBy(500)
+        val ask = Shapes.read<Snapshot>("asks").asks.first().copy(source = Source.MIC, code = null)
+        fun run(asks: List<Ask>): List<Int> = (0 until 40).map { i ->
+            fun moved(l: LaneView?) = l?.copy(kbps = 100f + i, report = l.report.copy(delayMs = 60f + i * 7 % 30, jitterMs = i / 3f))
+            Hub.snap = full.copy(links = listOf(link.copy(seconds = link.seconds + i / 8, rttMs = 1f + i, give = moved(link.give), take = moved(link.take))), asks = asks)
+            val before = am.sentAccessibilityEvents.size
+            rule.mainClock.advanceTimeBy(120)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(120))
+            am.sentAccessibilityEvents.size - before
+        }
+        for (asks in listOf(emptyList(), listOf(ask))) {
+            // The first second is for getting there.
+            val said = run(asks).drop(10)
+            assertTrue("never rests: $said", said.windowed(10).all { it.windowed(5).any { w -> w.sum() == 0 } })
+        }
     }
 
     private fun finger(at: Float) = BackEventCompat(at * 300, 900f, at, BackEventCompat.EDGE_LEFT)
