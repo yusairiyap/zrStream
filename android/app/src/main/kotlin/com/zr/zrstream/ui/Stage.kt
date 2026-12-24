@@ -261,12 +261,12 @@ private fun Headline(link: LinkView?, mode: Mode?) {
                         val color by animateColorAsState(if (h.ms < 45) signs.good else if (h.ms < 120) signs.warn else c.onSurface, m.slowEffectsSpec(), label = "delay")
                         // Counts up from nothing when sound starts, and runs along after that.
                         val run = remember { Animatable(if (signs.motion) 0f else h.ms) }
-                        // Once a second. Faster cannot be read, and a screen reader never gets to speak.
+                        // Not all the time: that cannot be read, and a screen reader never gets to speak.
                         val latest by rememberUpdatedState(h.ms)
                         LaunchedEffect(Unit) {
                             while (true) {
                                 run.animateTo(latest, m.slowEffectsSpec())
-                                delay(1000)
+                                delay(2000)
                             }
                         }
                         Text(if (run.isRunning) "${run.value.roundToInt()}" else ms(run.value), style = MaterialTheme.typography.displayMedium, color = color)

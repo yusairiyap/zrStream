@@ -58,6 +58,8 @@ tap() {
     if [ -z "$at" ]; then
         echo "looking for $1: $said"
         adb exec-out cat /sdcard/ui.xml | tr '>' '\n' | grep -oE 'text="[^"]+"' | head -40
+        # It waits for a second without changes. This tells who does not grant it one.
+        timeout 5 adb shell uiautomator events | cut -c1-250 | tail -20
         return 1
     fi
     picture "${3:-tap}"

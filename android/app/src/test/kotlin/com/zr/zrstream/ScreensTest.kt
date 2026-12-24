@@ -309,8 +309,8 @@ class ScreensTest {
     }
 
     /**
-     * Without animations the screen is still for most of every second, also while numbers come in.
-     * Screen readers and the test on an emulator wait for that.
+     * Without animations the screen is still for more than a second at a time, also while numbers
+     * come in. Screen readers want that, and `uiautomator` on an emulator waits for it.
      */
     @Test fun restsBetweenNumbers() {
         val am = shadowOf(RuntimeEnvironment.getApplication().getSystemService(AccessibilityManager::class.java))
@@ -324,7 +324,7 @@ class ScreensTest {
         rule.setContent { App(Gate.Open) }
         rule.mainClock.advanceTimeBy(500)
         val ask = Shapes.read<Snapshot>("asks").asks.first().copy(source = Source.MIC, code = null)
-        fun run(asks: List<Ask>): List<Int> = (0 until 40).map { i ->
+        fun run(asks: List<Ask>): List<Int> = (0 until 60).map { i ->
             fun moved(l: LaneView?) = l?.copy(kbps = 100f + i, report = l.report.copy(delayMs = 60f + i * 7 % 30, jitterMs = i / 3f))
             Hub.snap = full.copy(links = listOf(link.copy(seconds = link.seconds + i / 8, rttMs = 1f + i, give = moved(link.give), take = moved(link.take))), asks = asks)
             val before = am.sentAccessibilityEvents.size
@@ -335,7 +335,7 @@ class ScreensTest {
         for (asks in listOf(emptyList(), listOf(ask))) {
             // The first second is for getting there.
             val said = run(asks).drop(10)
-            assertTrue("never rests: $said", said.windowed(10).all { it.windowed(5).any { w -> w.sum() == 0 } })
+            assertTrue("never rests: $said", said.windowed(20).all { it.windowed(9).any { w -> w.sum() == 0 } })
         }
     }
 
