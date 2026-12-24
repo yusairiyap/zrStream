@@ -570,6 +570,9 @@ impl Engine {
                 let t = parse_link(&at).context("That is not an address")?;
                 let name = t.name.unwrap_or_else(|| t.addrs[0].ip().to_string());
                 let id = t.key.as_deref().map(id_of);
+                if let Some(id) = id.clone().filter(|i| self.link(i).is_some()) {
+                    return self.obey(Command::Way { peer: id, way });
+                }
                 self.want(id, name, way, t.addrs, t.key, t.token, 12);
             }
             Command::Stop => self.give_up(|_| true),
@@ -733,12 +736,28 @@ impl Engine {
             code: None,
             why: None,
         };
-        *self.want.lock().unwrap() = Some(w);
+        {
+            let mut want = self.want.lock().unwrap();
+            *self.chosen.lock().unwrap() = None;
+            *want = Some(w);
+        }
         self.try_want();
+    }
+
+    /// It called us in the meantime, so there is nothing left to do but say what should flow.
+    fn met(self: &Arc<Self>) {
+        let mut want = self.want.lock().unwrap();
+        let Some(l) = want.as_ref().and_then(|w| self.link(w.id.as_ref()?)) else { return };
+        let way = want.take().expect("just seen").way;
+        drop(want);
+        if way != Way::default() {
+            self.go(&l, way);
+        }
     }
 
     /// Call the wanted device, when it is time to.
     fn try_want(self: &Arc<Self>) {
+        self.met();
         let now = now_us();
         let w = {
             let mut want = self.want.lock().unwrap();
@@ -770,6 +789,7 @@ impl Engine {
                     Err(x) => last = Some(x),
                 }
             }
+            e.met();
             let mut want = e.want.lock().unwrap();
             // A call back may be on its way in.
             if let Some(w) = want.as_mut().filter(|w| !w.held) {
@@ -994,9 +1014,8 @@ impl Engine {
     /// Stop calling.
     fn give_up(&self, whom: impl Fn(&Want) -> bool) {
         let mut want = self.want.lock().unwrap();
-        if want.take_if(|w| whom(w)).is_some() {
-            *self.chosen.lock().unwrap() = None;
-        }
+        want.take_if(|w| whom(w));
+        *self.chosen.lock().unwrap() = None;
     }
 
     fn befriend(self: &Arc<Self>, p: &Peer, at: Option<SocketAddr>) {
@@ -1070,6 +1089,8 @@ impl Engine {
             let Ok(m) = serde_json::from_slice::<Ctl>(&m) else { continue };
             match m {
                 Ctl::Bye => {
+                    // What comes next is another matter.
+                    self.chosen.lock().unwrap().take_if(|c| c.id == l.peer.id);
                     l.bye.store(true, Relaxed);
                     return Ok(());
                 }
