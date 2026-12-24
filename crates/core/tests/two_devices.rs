@@ -234,3 +234,50 @@ fn a_broken_connection_comes_back() {
     assert_eq!(pc.e.id, l.peer);
     wait("coming back", &phone, |s| link(s).filter(hears));
 }
+
+/// Windows asks about its firewall, and until someone says yes nobody can call the computer.
+#[test]
+fn behind_a_firewall_the_computer_calls_back() {
+    let (pc, phone) = (device("pc", Kind::Pc, 41_809), device("phone", Kind::Phone, 41_809));
+    pc.e.wall();
+    let link_text = pc.e.snapshot().me.link;
+    // Without the token of a scanned code, someone at the computer has to say yes.
+    let (stranger, _) = link_text.split_once("&t=").unwrap();
+    phone.e.send(Command::Open { at: stranger.into(), way: LISTEN });
+    let ask = wait("the question", &pc, |s| s.asks.first().cloned());
+    let code = wait("the code", &phone, |s| s.calling.as_ref()?.code.clone());
+    assert_eq!(ask.code.as_deref(), Some(&*code));
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(pc.e.snapshot().links.is_empty() && phone.e.snapshot().links.is_empty());
+    pc.e.send(Command::Answer { ask: ask.id, yes: false, always: false });
+    wait("the no", &phone, |s| s.calling.is_none().then_some(()));
+    assert!(phone.e.snapshot().links.is_empty());
+    // With it there is no question.
+    phone.e.send(Command::Open { at: link_text, way: LISTEN });
+    wait("sound", &phone, |s| link(s).filter(hears));
+    assert!(pc.e.snapshot().asks.is_empty());
+}
+
+#[test]
+fn both_calling_at_once_is_one_connection() {
+    let (pc, phone) = (device("pc", Kind::Pc, 41_810), device("phone", Kind::Phone, 41_810));
+    let at = |d: &Device| d.e.snapshot().me.link.replace("?h=", "?h=127.0.0.1,");
+    let (to_pc, to_phone) = (at(&pc), at(&phone));
+    for round in 0..12 {
+        // One, the other, or both at the very same moment.
+        let pause = Duration::from_micros([0, 300, 1000, 3000][round % 4]);
+        phone.e.send(Command::Open { at: to_pc.clone(), way: LISTEN });
+        std::thread::sleep(pause);
+        pc.e.send(Command::Open {
+            at: to_phone.clone(),
+            way: Way { give: Some(Source::System), take: None },
+        });
+        std::thread::sleep(Duration::from_millis(500));
+        let l = wait("a connection", &phone, |s| link(s).filter(hears));
+        wait("it at the other end", &pc, link);
+        phone.e.send(Command::Disconnect { peer: l.peer });
+        for d in [&pc, &phone] {
+            wait("the end", d, |s| (s.links.is_empty() && s.calling.is_none()).then_some(()));
+        }
+    }
+}

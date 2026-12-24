@@ -73,6 +73,9 @@ pub enum Ctl {
         /// From a scanned code, so no question has to be asked.
         #[serde(default)]
         token: Option<String>,
+        /// You asked for this call. After your welcome I have one to give too.
+        #[serde(default)]
+        back: bool,
     },
     /// Come in.
     Welcome,

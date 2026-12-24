@@ -216,6 +216,9 @@ pub struct TestResult {
     pub best: Option<String>,
 }
 
+/// Two calls within this time were made at once.
+const BOTH_US: i64 = 3_000_000;
+
 /// A connection that is to be made, and again when it breaks.
 #[derive(Clone)]
 struct Want {
@@ -229,9 +232,21 @@ struct Want {
     next: i64,
     busy: bool,
     again: bool,
+    /// It asked us to call, for it cannot reach us.
+    back: bool,
+    /// It called back, and now someone there is asked.
+    held: bool,
     step: &'static str,
     code: Option<String>,
     why: Option<String>,
+}
+
+/// Which of two connections between the same devices is the one, when both call at once.
+struct Chosen {
+    id: String,
+    /// The one we made, not the one they made.
+    ours: bool,
+    at: i64,
 }
 
 struct Speaker {
@@ -264,6 +279,8 @@ pub struct Engine {
     asks: Mutex<Vec<Ask>>,
     notices: Mutex<Vec<Notice>>,
     want: Mutex<Option<Want>>,
+    /// Only touched while `want` is locked.
+    chosen: Mutex<Option<Chosen>>,
     test: Mutex<Option<TestView>>,
     /// Devices the person disconnected from, so they are not called again by themselves.
     left: Mutex<Vec<String>>,
@@ -271,6 +288,7 @@ pub struct Engine {
     count: AtomicU64,
     watched: AtomicBool,
     stop: AtomicBool,
+    walled: AtomicBool,
     muted: AtomicBool,
     busy: AtomicBool,
     #[cfg(windows)]
@@ -331,12 +349,14 @@ impl Engine {
             asks: Mutex::default(),
             notices: Mutex::default(),
             want: Mutex::default(),
+            chosen: Mutex::default(),
             test: Mutex::default(),
             left: Mutex::default(),
             nets: Mutex::new(nets()),
             count: AtomicU64::new(1),
             watched: AtomicBool::new(true),
             stop: AtomicBool::new(false),
+            walled: AtomicBool::new(false),
             muted: AtomicBool::new(false),
             busy: AtomicBool::new(false),
             #[cfg(windows)]
@@ -350,6 +370,9 @@ impl Engine {
             for s in tcp.incoming().flatten() {
                 if e.stop.load(Relaxed) {
                     return;
+                }
+                if e.walled.load(Relaxed) {
+                    continue;
                 }
                 e.run("guest", move |e| {
                     if let Err(x) = e.answer(s) {
@@ -384,6 +407,12 @@ impl Engine {
         self.set_busy(false);
         // The threads that wait for someone notice by being called.
         let _ = TcpStream::connect((Ipv4Addr::LOCALHOST, self.port));
+    }
+
+    /// Let nobody call, as a firewall does. For tests.
+    #[doc(hidden)]
+    pub fn wall(&self) {
+        self.walled.store(true, Relaxed);
     }
 
     /// End without a goodbye, as a crash does. For tests.
@@ -543,10 +572,10 @@ impl Engine {
                 let id = t.key.as_deref().map(id_of);
                 self.want(id, name, way, t.addrs, t.key, t.token, 12);
             }
-            Command::Stop => *self.want.lock().unwrap() = None,
+            Command::Stop => self.give_up(|_| true),
             Command::Disconnect { peer } => {
                 self.left.lock().unwrap().push(peer.clone());
-                self.want.lock().unwrap().take_if(|w| w.id.as_deref() == Some(&*peer));
+                self.give_up(|w| w.id.as_deref() == Some(&*peer));
                 if let Some(l) = self.link(&peer) {
                     l.bye.store(true, Relaxed);
                     let _ = l.say(&Ctl::Bye);
@@ -698,6 +727,8 @@ impl Engine {
             next: 0,
             busy: false,
             again: false,
+            back: false,
+            held: false,
             step: "Calling",
             code: None,
             why: None,
@@ -712,7 +743,7 @@ impl Engine {
         let w = {
             let mut want = self.want.lock().unwrap();
             let Some(w) = want.as_mut() else { return };
-            if w.busy || now < w.next {
+            if w.busy || w.held || now < w.next {
                 return;
             }
             if now > w.until {
@@ -740,7 +771,8 @@ impl Engine {
                 }
             }
             let mut want = e.want.lock().unwrap();
-            if let Some(w) = want.as_mut() {
+            // A call back may be on its way in.
+            if let Some(w) = want.as_mut().filter(|w| !w.held) {
                 w.busy = false;
                 w.next = now_us() + 1_500_000;
                 w.code = None;
@@ -763,7 +795,7 @@ impl Engine {
         }
     }
 
-    fn hello(&self, session: u32, inline: bool, token: Option<String>) -> Ctl {
+    fn hello(&self, session: u32, inline: bool, token: Option<String>, back: bool) -> Ctl {
         Ctl::Hello {
             name: self.my_name(),
             kind: self.about.1,
@@ -772,6 +804,7 @@ impl Engine {
             port: self.port,
             inline,
             token,
+            back,
         }
     }
 
@@ -790,13 +823,16 @@ impl Engine {
         // Tests talk to this very computer. Otherwise that is the cable with ADB, which has no UDP.
         let inline = at.ip().is_loopback() && self.find_port == FIND_PORT;
         let session = u32::from_le_bytes(random());
-        line.say(&mut s, &serde_json::to_vec(&self.hello(session, inline, w.token.clone()))?)?;
+        line.say(&mut s, &serde_json::to_vec(&self.hello(session, inline, w.token.clone(), w.back))?)?;
         let hello = |m: Ctl| match m {
-            Ctl::Hello { name, kind, os, port, .. } => Ok((Peer { id: id.clone(), name, kind, os }, port)),
+            Ctl::Hello { name, kind, os, port, token, .. } => {
+                let name = name.chars().take(60).collect();
+                Ok((Peer { id: id.clone(), name, kind, os }, port, token))
+            }
             Ctl::Refuse { why } => Err(Refused(why).into()),
             _ => Err(anyhow!("it said something odd")),
         };
-        let (peer, port) = hello(serde_json::from_slice(&line.hear(&mut s)?)?)?;
+        let (peer, port, token) = hello(serde_json::from_slice(&line.hear(&mut s)?)?)?;
         // Someone may have to walk over to it first.
         s.set_read_timeout(Some(Duration::from_secs(75)))?;
         loop {
@@ -807,10 +843,38 @@ impl Engine {
                 _ => bail!("it said something odd"),
             }
         }
+        // It has not proven anything to us yet. That it wants us is no reason to let it in.
+        if w.back && self.config().friend(&id).is_none() && token.as_deref() != Some(&*self.token) {
+            line.say(&mut s, &serde_json::to_vec(&Ctl::Knocking)?)?;
+            if !self.ask_in(&peer, &line.code)? {
+                let no = Ctl::Refuse { why: format!("{} said no", self.my_name()) };
+                self.give_up(|v| v.back);
+                return line.say(&mut s, &serde_json::to_vec(&no)?);
+            }
+        }
         let mut to = at;
         to.set_port(port);
-        // Changed or given up meanwhile.
-        let Some(w) = self.want.lock().unwrap().take() else { return Ok(()) };
+        let w = {
+            let mut want = self.want.lock().unwrap();
+            let mut chosen = self.chosen.lock().unwrap();
+            if want.as_ref().is_some_and(|v| v.id.as_ref().is_none_or(|i| *i == id)) {
+                *chosen = Some(Chosen { id: id.clone(), ours: true, at: now_us() });
+                want.take().expect("just seen")
+            } else if !w.back
+                && self.id < id
+                && chosen.as_ref().is_some_and(|c| c.id == id && !c.ours && now_us() - c.at < BOTH_US)
+            {
+                // It called too, and we took that. But of two, the one with the larger id chooses,
+                // and with this welcome it did.
+                w.clone()
+            } else {
+                // Changed or given up meanwhile, or it goes over their call.
+                return Ok(());
+            }
+        };
+        if w.back {
+            line.say(&mut s, &serde_json::to_vec(&Ctl::Welcome)?)?;
+        }
         self.befriend(&peer, Some(at));
         self.join(s, session, true, peer, line, to, inline, Some(w.way))
     }
@@ -821,55 +885,118 @@ impl Engine {
         let from = s.peer_addr()?;
         let line = Line::open(&mut s, &self.private, false)?;
         let id = id_of(&line.peer_key);
-        let Ctl::Hello { name, kind, os, session, port, inline, token } =
+        let Ctl::Hello { name, kind, os, session, port, inline, token, back } =
             serde_json::from_slice(&line.hear(&mut s)?)?
         else {
             bail!("no hello");
         };
         let peer = Peer { id: id.clone(), name: name.chars().take(60).collect(), kind, os };
         let say = |s: &mut TcpStream, m: &Ctl| line.say(s, &serde_json::to_vec(m)?);
-        say(&mut s, &self.hello(session, inline, None))?;
-        let known = self.config().friend(&id).is_some();
-        // We asked it to call, or it scanned our code.
-        let wanted = {
-            let mut want = self.want.lock().unwrap();
-            // Two that call each other at the same time would close each other's connection. The
-            // smaller id gives way.
-            let ours = want.as_ref().is_some_and(|w| w.id.as_deref() == Some(&*id));
-            if ours { want.take() } else { None }
-        };
-        if !known && token.as_deref() != Some(&*self.token) {
-            say(&mut s, &Ctl::Knocking)?;
-            let (tx, rx) = mpsc::channel();
-            let ask = Ask {
-                id: self.next(),
-                name: peer.name.clone(),
-                kind,
-                peer: id.clone(),
-                code: Some(line.code.clone()),
-                source: None,
-                answer: Some(tx),
+        let is_it = |w: &Want| w.id.as_deref() == Some(&*id);
+        let to = SocketAddr::new(from.ip(), port);
+        if back {
+            // We asked it to call, so the question is for the other side.
+            let Some(ours) = self.want.lock().unwrap().clone().filter(|w| is_it(w)) else {
+                bail!("called back, but nobody waits for it")
             };
-            let n = ask.id;
-            {
-                let mut asks = self.asks.lock().unwrap();
-                // Someone who knocks again and again is still one question.
-                asks.retain(|a| a.peer != id || a.code.is_none());
-                if asks.len() >= 4 {
-                    bail!("too many at the door");
+            say(&mut s, &self.hello(session, inline, ours.token, false))?;
+            say(&mut s, &Ctl::Welcome)?;
+            s.set_read_timeout(Some(Duration::from_secs(75)))?;
+            let hold = |on: bool, code: Option<String>| {
+                if let Some(w) = self.want.lock().unwrap().as_mut().filter(|w| is_it(w)) {
+                    (w.held, w.busy, w.code) = (on, on, code);
+                    w.step = if on { "Say yes on the other device" } else { "Calling" };
                 }
-                asks.push(ask);
+            };
+            loop {
+                let m = line.hear(&mut s).inspect_err(|_| hold(false, None))?;
+                match serde_json::from_slice(&m)? {
+                    Ctl::Welcome => break,
+                    Ctl::Knocking => hold(true, Some(line.code.clone())),
+                    Ctl::Refuse { why } => {
+                        hold(false, None);
+                        if let Some(w) = self.want.lock().unwrap().as_mut().filter(|w| is_it(w)) {
+                            (w.until, w.why) = (0, Some(why));
+                        }
+                        return Ok(());
+                    }
+                    _ => {
+                        hold(false, None);
+                        bail!("it said something odd")
+                    }
+                }
             }
-            let yes = rx.recv_timeout(Duration::from_secs(60)).unwrap_or((false, false)).0;
-            self.asks.lock().unwrap().retain(|a| a.id != n);
-            if !yes {
+            let w = {
+                let mut want = self.want.lock().unwrap();
+                let Some(w) = want.take_if(|w| is_it(w)) else { bail!("not wanted any more") };
+                *self.chosen.lock().unwrap() = Some(Chosen { id: id.clone(), ours: false, at: now_us() });
+                w
+            };
+            self.befriend(&peer, Some(to));
+            return self.join(s, session, false, peer, line, to, inline, Some(w.way));
+        }
+        say(&mut s, &self.hello(session, inline, None, false))?;
+        if self.config().friend(&id).is_none() && token.as_deref() != Some(&*self.token) {
+            say(&mut s, &Ctl::Knocking)?;
+            if !self.ask_in(&peer, &line.code)? {
                 return say(&mut s, &Ctl::Refuse { why: format!("{} said no", self.my_name()) });
             }
         }
+        // Two that call each other at the same time would close each other's connection.
+        let wanted = {
+            let mut want = self.want.lock().unwrap();
+            let mut chosen = self.chosen.lock().unwrap();
+            if chosen.as_ref().is_some_and(|c| c.id == id && c.ours && now_us() - c.at < BOTH_US) {
+                bail!("our own call was quicker");
+            }
+            let w = want.take_if(|w| is_it(w));
+            if w.is_some() {
+                *chosen = Some(Chosen { id: id.clone(), ours: false, at: now_us() });
+            }
+            w
+        };
         say(&mut s, &Ctl::Welcome)?;
-        self.befriend(&peer, (!inline).then_some(SocketAddr::new(from.ip(), port)));
-        let to = SocketAddr::new(from.ip(), port);
+        self.befriend(&peer, (!inline).then_some(to));
         self.join(s, session, false, peer, line, to, inline, wanted.map(|w| w.way))
+    }
+
+    /// Ask the person whether a new device may come in.
+    fn ask_in(&self, peer: &Peer, code: &str) -> Result<bool> {
+        let (tx, rx) = mpsc::channel();
+        let ask = Ask {
+            id: self.next(),
+            name: peer.name.clone(),
+            kind: peer.kind,
+            peer: peer.id.clone(),
+            code: Some(code.into()),
+            source: None,
+            answer: Some(tx),
+        };
+        let n = ask.id;
+        {
+            let mut asks = self.asks.lock().unwrap();
+            // Someone who knocks again and again is still one question.
+            asks.retain(|a| a.peer != peer.id || a.code.is_none());
+            if asks.len() >= 4 {
+                bail!("too many at the door");
+            }
+            asks.push(ask);
+        }
+        let said = rx.recv_timeout(Duration::from_secs(60));
+        self.asks.lock().unwrap().retain(|a| a.id != n);
+        match said {
+            Ok((yes, _)) => Ok(yes),
+            Err(mpsc::RecvTimeoutError::Timeout) => Ok(false),
+            Err(_) => bail!("it knocked again"),
+        }
+    }
+
+    /// Stop calling.
+    fn give_up(&self, whom: impl Fn(&Want) -> bool) {
+        let mut want = self.want.lock().unwrap();
+        if want.take_if(|w| whom(w)).is_some() {
+            *self.chosen.lock().unwrap() = None;
+        }
     }
 
     fn befriend(self: &Arc<Self>, p: &Peer, at: Option<SocketAddr>) {
@@ -1373,7 +1500,8 @@ impl Engine {
                 f.seen.push((at, now_us()));
             }
             // It cannot reach us, so we call it.
-            if c.want.as_deref() == Some(&*self.id) && self.link(&c.id).is_none() && visible {
+            let asked = || self.asks.lock().unwrap().iter().any(|a| a.peer == c.id);
+            if c.want.as_deref() == Some(&*self.id) && self.link(&c.id).is_none() && visible && !asked() {
                 let mut want = self.want.lock().unwrap();
                 if want.is_none() {
                     *want = Some(Want {
@@ -1388,6 +1516,8 @@ impl Engine {
                         next: 0,
                         busy: false,
                         again: true,
+                        back: true,
+                        held: false,
                         step: "Calling back",
                         code: None,
                         why: None,

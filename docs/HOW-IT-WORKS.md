@@ -38,7 +38,7 @@ At level Power you can fix the buffer at any length, and set everything else.
 
 ## The test
 
-For 5, 10 or 45 seconds both sides send packets like those of real sound. Each side then plays what arrived, with the exact times, through the same rules as real sound once for every preset. So one test tells how all seven would have done: the delay, and the holes per minute. The first that has none with the least delay is the one it suggests.
+For 5, 10 or 45 seconds both sides send packets like those of real sound. Each side then plays what arrived, with the exact times, through the same rules as real sound once for every preset. So one test tells how all seven would have done: the delay, and the holes per minute. It suggests the quickest of those that hold.
 
 ## Finding and trusting
 
