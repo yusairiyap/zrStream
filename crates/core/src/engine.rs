@@ -1208,7 +1208,7 @@ impl Engine {
         let flow = l.flow.lock().unwrap().1.clone();
         let c = self.config();
         let was_stuck = l.stuck.load(Relaxed) > 0;
-        let mut stuck = false;
+        let (mut stuck, mut tell) = (false, false);
         if let Err(e) = self.arrange_give(l, flow.give.as_ref().filter(|l| !l.paused), &c) {
             let lane = flow.give.as_ref().expect("only then it can fail");
             let why = if e.downcast_ref::<NeedsYes>().is_some() {
@@ -1222,10 +1222,11 @@ impl Engine {
                 *l.trouble.lock().unwrap() = Some(format!("{e:#}"));
                 format!("{e:#}")
             };
+            tell = true;
             let _ = l.say(&Ctl::Trouble { source: lane.source, why });
         }
         if let Err(e) = self.arrange_take(l, flow.take.as_ref().filter(|l| !l.paused), &c) {
-            stuck = true;
+            (stuck, tell) = (true, true);
             let why = format!("{e:#}");
             if !was_stuck {
                 self.notice(why.clone(), true);
@@ -1237,6 +1238,8 @@ impl Engine {
         }
         if was_stuck && !stuck {
             *l.trouble.lock().unwrap() = None;
+        }
+        if l.told.swap(tell, Relaxed) && !tell {
             let _ = l.say(&Ctl::Trouble { source: Source::System, why: String::new() });
         }
         l.stuck.store(stuck as u32, Relaxed);

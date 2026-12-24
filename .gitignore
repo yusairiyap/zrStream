@@ -6,6 +6,7 @@
 /android/.kotlin
 /android/local.properties
 /android/key.properties
+/android/release.jks
 /android/*.jks
 .idea
 /android/*/build/

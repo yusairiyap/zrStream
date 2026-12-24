@@ -117,6 +117,8 @@ pub struct Link {
     pub their_volume: Mutex<Option<f32>>,
     /// A speaker or microphone does not open. Tried again from time to time: this counts the seconds.
     pub stuck: AtomicU32,
+    /// The other side was told of a reason for silence, and has to hear when it is over.
+    pub told: AtomicBool,
     pub trouble: Mutex<Option<String>>,
     pub probe: Mutex<Option<Probe>>,
     pub count: Counters,
@@ -165,6 +167,7 @@ impl Link {
             mine: Mutex::default(),
             their_volume: Mutex::default(),
             stuck: AtomicU32::new(0),
+            told: AtomicBool::new(false),
             trouble: Mutex::default(),
             probe: Mutex::default(),
             count: Counters::default(),

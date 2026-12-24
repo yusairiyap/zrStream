@@ -176,7 +176,9 @@ fn sound_goes_from_pc_to_phone_and_back() {
     std::thread::sleep(Duration::from_millis(200));
     phone.room.shy.store(false, Relaxed);
     phone.e.send(Command::Allowed);
-    wait("the microphone", &pc, |s| link(s).filter(hears));
+    wait("the microphone, and no reason for silence", &pc, |s| {
+        link(s).filter(|l| hears(l) && l.trouble.is_none())
+    });
 
     // Known now, so no question the second time.
     phone.e.send(Command::Disconnect { peer: pc.e.id.clone() });

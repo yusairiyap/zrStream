@@ -88,7 +88,8 @@ picture private
 from_here
 adb shell am start -W -n com.zr.tone/.Tone > /dev/null
 until_says "^loud" 20
-tail -3 "$OUT/pc.log" | grep -q "^trouble" && fail "it still complains"
+sleep 3
+tail -n +"$since" "$OUT/pc.log" | tac | sed "/^hears/q" | grep -q "^trouble" && fail "it still complains"
 echo "ok: it says when an app keeps its sound to itself"
 adb logcat -d | grep -E "FATAL EXCEPTION|JNI DETECTED" && fail "it crashed"
 exit 0
