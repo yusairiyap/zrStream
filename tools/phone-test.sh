@@ -27,6 +27,8 @@ fail() {
     echo "--- who plays and who listens"
     adb shell dumpsys activity activities | grep -i resumed | head -5
     adb shell dumpsys audio | grep -iE "AudioPlaybackConfiguration|AudioRecordingConfiguration|rec (start|stop|update)" | tail -30
+    adb shell cmd media_session volume --stream 3 --get
+    adb shell dumpsys media.audio_flinger | grep -iE "submix|Volume|Output thread|Active|yes" | head -60
     adb shell dumpsys media.audio_policy | grep -iE "submix|mix type|route flags" | head -20
     adb logcat -d | grep -iE "AudioRecord|AudioTrack|AudioFlinger|AudioPolicy|APM_|submix|com.zr.tone" | tail -80
     exit 1

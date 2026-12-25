@@ -221,6 +221,8 @@ object Capture {
         Log.i("zrStream", "capture: open")
         var silent = 0
         var broken = 0
+        var reads = 0
+        var peak = 0f
         var told = false
         try {
             while (thread === me) {
@@ -240,6 +242,11 @@ object Capture {
                 }
                 broken = 0
                 Core.heard(sound, n / 8)
+                for (i in 0 until n / 4) peak = maxOf(peak, abs(floats.get(i)))
+                if (++reads % 400 == 0) {
+                    Log.d("zrStream", "capture: $reads reads, peak $peak")
+                    peak = 0f
+                }
                 if ((0 until n / 4).any { abs(floats.get(it)) > 1e-5f }) {
                     silent = 0
                     if (told) Core.unheard("")

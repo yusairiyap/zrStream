@@ -9,6 +9,8 @@ mod frost;
 mod hub;
 mod keys;
 mod knobs;
+#[cfg(windows)]
+mod quiet;
 mod shell;
 #[cfg_attr(feature = "demo", allow(dead_code))]
 mod sound;
@@ -62,6 +64,7 @@ icon_assets!(
         Radar,
         Radio,
         RefreshCw,
+        RotateCcw,
         Settings,
         ShieldCheck,
         SkipBack,
@@ -141,7 +144,7 @@ fn main() {
         return;
     }
     #[cfg(windows)]
-    win::make_up();
+    quiet::make_up();
     #[cfg(not(feature = "demo"))]
     let host = Arc::new(sound::Computer);
     #[cfg(feature = "demo")]

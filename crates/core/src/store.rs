@@ -2,7 +2,7 @@
 
 use crate::crypt::{hex, id_of, new_key, unhex};
 use crate::dsp::{MicConfig, SoundConfig};
-use crate::model::{CUSTOM, Kind, Lane, Level, Source, Tuning, Way, preset};
+use crate::model::{CUSTOM, Kind, Lane, Level, PRESETS, Source, Tuning, Way, preset};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -103,6 +103,15 @@ impl Config {
     pub fn tuning(&self, id: &str) -> Tuning {
         let own = self.own.iter().find(|o| o.id == id).map(|o| o.tuning);
         own.or(preset(id).map(|p| p.tuning)).unwrap_or_default().sane()
+    }
+
+    /// What a setting of this preset goes back to: the preset it was made from, as its name says,
+    /// or the usual one.
+    pub fn origin(&self, id: &str, voice: bool) -> Tuning {
+        let name = self.own.iter().find(|o| o.id == id).map(|o| o.name.to_lowercase());
+        let from = name.and_then(|n| PRESETS.iter().find(|p| n == format!("my {}", p.name.to_lowercase())));
+        let usual = if voice { "voice" } else { "auto" };
+        from.or(preset(id)).or(preset(usual)).map(|p| p.tuning).unwrap_or_default()
     }
 
     /// The lane for a source, tuned as the person likes it.
@@ -248,6 +257,10 @@ mod tests {
         s.save(&c).unwrap();
         let again = Store::open(&dir).unwrap().1;
         assert_eq!((identity(&again).2, again.lane(Source::System).tuning.buffer_ms), (id, 9));
+        let from = |id: &str| crate::model::preset(id).unwrap().tuning;
+        assert_eq!((c.origin(&c.music, false), c.origin("hifi", false)), (from("game"), from("hifi")));
+        c.own[0].name = "For the car".into();
+        assert_eq!((c.origin(&c.music, false), c.origin(&c.music, true)), (from("auto"), from("voice")));
         // Another device's preset comes along, and goes along with its changes.
         let mut other = Config::default();
         other.adopt(&again.lane(Source::System));

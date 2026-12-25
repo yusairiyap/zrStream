@@ -351,7 +351,7 @@ pub fn init(engine: Arc<Engine>, cx: &mut App) {
 #[cfg(windows)]
 fn pass_on_volume(cx: &mut App) {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    crate::win::on_turn(tx);
+    crate::quiet::on_turn(tx);
     cx.spawn(async move |cx| {
         while let Some(turn) = rx.recv().await {
             cx.update(|cx| {
@@ -392,7 +392,7 @@ pub fn follow(cx: &mut App) {
                     }
                     #[cfg(windows)]
                     if let Some(l) = h.hearer() {
-                        crate::win::show(l.their_volume.unwrap_or(1.));
+                        crate::quiet::show(l.their_volume.unwrap_or(1.));
                     }
                 })
             });

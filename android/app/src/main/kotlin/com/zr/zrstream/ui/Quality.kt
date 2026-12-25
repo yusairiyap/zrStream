@@ -49,6 +49,7 @@ fun Quality() {
     val c = Hub.config
     val id = if (voice) c.voice else c.music
     val t = Hub.tuning(id)
+    val usual = Hub.origin(id, voice)
     val lv = c.level
     val set = { f: Tuning.() -> Tuning -> Hub.retune(voice, f) }
 
@@ -68,7 +69,7 @@ fun Quality() {
             // Uncompressed sound only fits in short packets.
             set { copy(codec = v, frame = minOf(frame, v.longest), copies = if (v == Codec.OPUS) copies else 0) }
         }
-        Show(t.codec == Codec.OPUS) { Knob("Bitrate", t.kbps.toFloat(), 32f..510f, { "${it.roundToInt()} kbit/s" }) { v -> set { copy(kbps = v.roundToInt()) } } }
+        Show(t.codec == Codec.OPUS) { Knob("Bitrate", t.kbps.toFloat(), 32f..510f, { "${it.roundToInt()} kbit/s" }, usual = usual.kbps.toFloat()) { v -> set { copy(kbps = v.roundToInt()) } } }
         Flip("Stereo", "", t.stereo) { set { copy(stereo = it) } }
         Show(!voice) {
             Flip("The phone's own sound effects".mine, "Dolby and its equaliser, as in other apps. Adds about 0.1 s", !t.fastPath) { set { copy(fastPath = !it) } }
@@ -78,8 +79,8 @@ fun Quality() {
         Flip("Follow the network", "Holds back just enough, all the time", t.autoBuffer) { set { copy(autoBuffer = it) } }
         // More room for small numbers, where it matters.
         val bend = { v: Float -> (v * v * 400).roundToInt() }
-        Knob(if (t.autoBuffer) "At least" else "Always", sqrt(t.bufferMs / 400f), 0f..1f, { "${bend(it)} ms" }) { v -> set { copy(bufferMs = bend(v), maxMs = maxOf(maxMs, bend(v))) } }
-        Show(t.autoBuffer) { Knob("At most", t.maxMs.toFloat(), 20f..1500f, { "${it.roundToInt()} ms" }) { v -> set { copy(maxMs = maxOf(v.roundToInt(), bufferMs)) } } }
+        Knob(if (t.autoBuffer) "At least" else "Always", sqrt(t.bufferMs / 400f), 0f..1f, { "${bend(it)} ms" }, usual = sqrt(usual.bufferMs / 400f)) { v -> set { copy(bufferMs = bend(v), maxMs = maxOf(maxMs, bend(v))) } }
+        Show(t.autoBuffer) { Knob("At most", t.maxMs.toFloat(), 20f..1500f, { "${it.roundToInt()} ms" }, usual = usual.maxMs.toFloat()) { v -> set { copy(maxMs = maxOf(v.roundToInt(), bufferMs)) } } }
         Show(lv == Level.POWER) {
             Text("Packet", style = MaterialTheme.typography.bodyLarge)
             val sizes = listOf(120 to "2.5 ms", 240 to "5 ms", 480 to "10 ms", 960 to "20 ms").filter { it.first <= t.codec.longest }
@@ -90,7 +91,7 @@ fun Quality() {
             }
             Text(why, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Show(sizes.size > 1) { Choice(sizes, t.frame) { set { copy(frame = it) } } }
-            Knob("In time", t.onTime.toFloat(), 900f..999f, { "${it.roundToInt() / 10f} % of packets" }, "More means fewer dropouts and more delay") { v -> set { copy(onTime = v.roundToInt()) } }
+            Knob("In time", t.onTime.toFloat(), 900f..999f, { "${it.roundToInt() / 10f} % of packets" }, "More means fewer dropouts and more delay", usual = usual.onTime.toFloat()) { v -> set { copy(onTime = v.roundToInt()) } }
             Flip("Catch up quickly", "Cuts tiny pieces after a hiccup. Off: only plays a little faster", t.quick) { set { copy(quick = it) } }
         }
     } }
@@ -108,8 +109,8 @@ fun Quality() {
     }
     Show(lv == Level.POWER) {
         Pane("Devices", Icons.Rounded.Memory) {
-            Knob("Keep the Wi-Fi awake", t.wakeMs.toFloat(), 0f..100f, { if (it < 5) "Never" else "Every ${it.roundToInt()} ms" }, "Phones doze between packets, which costs up to 100 ms") { v -> set { copy(wakeMs = if (v < 5) 0 else v.roundToInt()) } }
-            Show(t.codec == Codec.OPUS) { Knob("Opus effort", t.effort.toFloat(), 0f..10f, { "${it.roundToInt()}" }) { v -> set { copy(effort = v.roundToInt()) } } }
+            Knob("Keep the Wi-Fi awake", t.wakeMs.toFloat(), 0f..100f, { if (it < 5) "Never" else "Every ${it.roundToInt()} ms" }, "Phones doze between packets, which costs up to 100 ms", usual = usual.wakeMs.toFloat()) { v -> set { copy(wakeMs = if (v < 5) 0 else v.roundToInt()) } }
+            Show(t.codec == Codec.OPUS) { Knob("Opus effort", t.effort.toFloat(), 0f..10f, { "${it.roundToInt()}" }, usual = usual.effort.toFloat()) { v -> set { copy(effort = v.roundToInt()) } } }
         }
     }
     val mine = c.own.find { it.id == id }

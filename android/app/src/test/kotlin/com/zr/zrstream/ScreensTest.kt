@@ -9,6 +9,10 @@ import androidx.activity.BackEventCompat
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -17,9 +21,11 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.core.view.WindowCompat
 import com.zr.zrstream.ui.App
 import com.zr.zrstream.ui.Page
@@ -114,6 +120,25 @@ class ScreensTest {
         assertEquals(SoundConfig(mono = true) to SoundConfig(), Hub.sound to Hub.config.sound)
         Hub.snap = s
         assertEquals(Hub.config.sound, Hub.sound)
+    }
+
+    /** A slider that was moved has a way back, and only then. */
+    @Test fun wayBack() {
+        look(Level.POWER) { copy(welcomed = true, motion = false) }
+        Hub.edit { copy(music = "solid", sound = SoundConfig(balance = -0.4f)) }
+        val usual = Hub.tuning("solid").bufferMs
+        Hub.retune(false) { copy(bufferMs = 200) }
+        var page by mutableStateOf(Page.SOUND)
+        rule.setContent { key(page) { App(Gate.Open, page) } }
+        rule.onNodeWithContentDescription("Reset Balance").performScrollTo()
+        shot("way-back")
+        rule.onNodeWithContentDescription("Reset Balance").performClick()
+        rule.onNodeWithContentDescription("Reset Balance").assertDoesNotExist()
+        assertEquals(0f, Hub.config.sound.balance)
+        page = Page.QUALITY
+        rule.onNodeWithContentDescription("Reset At least").performScrollTo().performClick()
+        assertEquals(usual, Hub.tuning(Hub.config.music).bufferMs)
+        rule.onNodeWithContentDescription("Reset Bitrate").assertDoesNotExist()
     }
 
     @Test fun quality() = page(Page.QUALITY, Level.POWER, "quality")

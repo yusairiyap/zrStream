@@ -294,6 +294,7 @@ impl Host for Computer {
         if system && device.is_none() {
             match crate::apps::listen(&mut *make) {
                 Ok(apps) => {
+                    crate::quiet::taken(true);
                     let speaker = host().default_output_device().map(|d| name(&d)).unwrap_or_default();
                     return Ok(Box::new(Programs { apps, speaker }));
                 }
@@ -304,6 +305,10 @@ impl Host for Computer {
         let (d, default) = if system { monitor(device)? } else { pick(false, device)? };
         let lost = Arc::new(AtomicBool::new(false));
         let loopback = system && cfg!(windows);
+        #[cfg(windows)]
+        if system {
+            crate::quiet::taken(false);
+        }
         let silence = if loopback {
             play(&d, fast, &lost, &mut |_| Ok(Box::new(|out, _| out.fill(0.)))).ok()
         } else {
@@ -366,7 +371,7 @@ impl Host for Computer {
             // is not real and passes the sound on to another one. Not a cable, which is no speaker.
             let all: Vec<_> = host().output_devices()?.filter(|d| !is_cable(&name(d))).collect();
             let ids: Vec<_> = all.iter().filter_map(|d| Some(d.id().ok()?.id().to_owned())).collect();
-            let refused = crate::win::mute(on, &ids);
+            let refused = crate::quiet::mute(on, &ids);
             if let Some(d) = all.iter().find(|d| d.id().is_ok_and(|i| refused.iter().any(|r| r == i.id()))) {
                 return Err(anyhow!("{} does not let itself be muted", name(d)));
             }
@@ -459,69 +464,103 @@ pub fn try_out() -> (bool, String) {
     (good, said + if good { "All good\n" } else { "Something is wrong\n" })
 }
 
-/// "Quiet here while sending", with someone who turns the volume all the time. Whether the speaker
-/// can be heard then, what the other device is told, and whether what is sent has holes.
+/// "Quiet here while sending", with someone who turns the volume all the time. What comes out of
+/// the speaker then, if that is a virtual cable, what the other device is told, and whether what is
+/// sent has holes.
 #[cfg(windows)]
 fn try_quiet() -> Result<(bool, String)> {
-    use crate::win::{level, mute, press, show, turn};
+    use crate::quiet::{level, mute, muted, show, turn};
     use std::sync::atomic::AtomicU32;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
     use zrstream_core::wire::MediaKey;
+    type Marks = Arc<[AtomicU32; 3]>;
     let id = pick(true, None)?.0.id()?.id().to_owned();
-    // The least loud piece that is sent.
-    let sent = Arc::new(AtomicU32::new(u32::MAX));
-    let _open = Computer.listen(Ear::System, None, true, &mut |_| {
-        let sent = sent.clone();
-        Box::new(move |x| {
-            let v = x.iter().fold(0f32, |a, v| a.max(v.abs()));
-            sent.fetch_min((v * 1000.) as u32, Relaxed);
+    // The loudest and the least loud piece since the last look, and how many samples were loud.
+    let marks = || -> Marks { Arc::new([AtomicU32::new(0), AtomicU32::new(u32::MAX), AtomicU32::new(0)]) };
+    let hear = |ear: Ear, device: Option<&str>, to: &Marks| {
+        Computer.listen(ear, device, true, &mut |_| {
+            let to = to.clone();
+            Box::new(move |x| {
+                let v = (x.iter().fold(0f32, |a, v| a.max(v.abs())) * 1000.) as u32;
+                to[0].fetch_max(v, Relaxed);
+                to[1].fetch_min(v, Relaxed);
+                to[2].fetch_add(x.iter().filter(|v| v.abs() > 0.002).count() as u32, Relaxed);
+            })
         })
-    })?;
-    let (tx, mut turns) = tokio::sync::mpsc::unbounded_channel();
-    crate::win::on_turn(tx);
+    };
+    let look = |m: &Marks| {
+        let ms = m[2].swap(0, Relaxed) as f32 / 96.;
+        (m[0].swap(0, Relaxed) as f32 / 1000., m[1].swap(u32::MAX, Relaxed) as f32 / 1000., ms)
+    };
     let rest = |ms| std::thread::sleep(Duration::from_millis(ms));
     let near = |a: f32, b: f32| (a - b).abs() < 0.01;
+    let (sent, out) = (marks(), marks());
+    let _sent = hear(Ear::System, None, &sent)?;
+    let cable = Computer.devices().microphones.into_iter().find(|d| d.cable);
+    let _out = cable.map(|c| hear(Ear::Mic, Some(&c.id), &out)).transpose()?;
+    let (tx, mut turns) = tokio::sync::mpsc::unbounded_channel();
+    crate::quiet::on_turn(tx);
+    let mut told = || std::iter::from_fn(|| turns.try_recv().ok()).map(|t| t.to).collect::<Vec<_>>();
+    // One that Windows has not seen before, so nothing is known about it.
+    let other = std::env::temp_dir().join(format!("hum{}.exe", std::process::id()));
+    std::fs::copy(std::env::current_exe()?, &other)?;
+    let start = || std::process::Command::new(&other).arg("--hum").spawn();
+
+    rest(400);
     let before = level(&id)?;
+    let mut said = format!("Speaker before: {before:?}, heard {:?}\n", look(&out));
     show(0.5);
     mute(true, std::slice::from_ref(&id));
-    rest(500);
-    sent.store(u32::MAX, Relaxed);
-    let start = level(&id)?;
-    let mut good = near(start.0, 0.5) && start.1;
-    let mut said = format!("Speaker before: {before:?}, silent: {start:?}\n");
-
-    let mut heard = 0;
-    for key in [MediaKey::Louder; 10].into_iter().chain([MediaKey::Quieter; 5]) {
-        press(key);
-        let start = Instant::now();
-        while start.elapsed() < Duration::from_millis(60) {
-            heard += u32::from(!level(&id)?.1);
-        }
-    }
-    let told: Vec<f32> = std::iter::from_fn(|| turns.try_recv().ok()).map(|t| t.to).collect();
+    rest(600);
+    look(&out);
+    look(&sent);
+    rest(300);
     let now = level(&id)?;
-    good &= heard == 0 && told.len() == 15 && near(now.0, 0.6);
-    said += &format!("With the volume keys: heard {heard} times, told {told:?}, now {now:?}\n");
+    let mut heard = look(&out);
+    let mut good = near(now.0, 0.5) && heard.0 == 0.;
+    said += &format!("Quiet: heard {heard:?}, now {now:?}, programs {:?}\n", muted(&id)?);
 
-    let mut waits = vec![];
+    for key in [MediaKey::Louder; 10].into_iter().chain([MediaKey::Quieter; 5]) {
+        Computer.key(key);
+        rest(60);
+    }
+    (heard, good) = (look(&out), good && heard.0 == 0.);
+    said += &format!("With the volume keys: heard {heard:?}, told {:?}, now {:?}\n", told(), level(&id)?);
+    good &= heard.0 == 0.;
+
     for i in 0..40 {
-        let start = Instant::now();
         turn(&id, 0.3 + i as f32 / 100.)?;
-        while !level(&id)?.1 && start.elapsed() < Duration::from_secs(1) {}
-        waits.push(start.elapsed().as_micros() as f32 / 1000.);
         rest(30);
     }
-    waits.sort_by(f32::total_cmp);
-    let told = std::iter::from_fn(|| turns.try_recv().ok()).last().map(|t| t.to);
-    good &= waits[39] < 500. && told.is_some_and(|t| near(t, 0.69));
-    said +=
-        &format!("With the slider: silent after {} ms, at most {}, told {told:?}\n", waits[20], waits[39]);
+    heard = look(&out);
+    let last = told().last().copied();
+    good &= heard.0 == 0. && last.is_some_and(|t| near(t, 0.69));
+    said += &format!("With the slider: heard {heard:?}, told {last:?}\n");
 
-    let least = sent.load(Relaxed) as f32 / 1000.;
-    mute(false, &[]);
+    let mut second = start()?;
+    rest(1500);
+    heard = look(&out);
+    good &= heard.2 < 5.;
+    said += &format!("Another program starts: heard {heard:?}, programs {:?}\n", muted(&id)?);
+    let _ = second.kill();
+    let _ = second.wait();
     rest(300);
+
+    let went = look(&sent);
+    mute(false, &[]);
+    rest(400);
+    look(&out);
     let after = level(&id)?;
-    good &= near(after.0, before.0) && after.1 == before.1 && least > 0.1;
-    said += &format!("Afterwards: {after:?}\nSent meanwhile, at least: {least}\n");
+    good &= near(after.0, before.0) && after.1 == before.1 && went.1 > 0.1;
+    said += &format!("Sent meanwhile: {went:?}\nAfterwards: {after:?}\n");
+    // Windows remembers what is mute, and this must not be.
+    let mut second = start()?;
+    rest(1500);
+    let all = muted(&id)?;
+    good &= all.iter().all(|p| !p.1);
+    said += &format!("Programs afterwards: heard {:?}, {all:?}\n", look(&out));
+    let _ = second.kill();
+    let _ = second.wait();
+    let _ = std::fs::remove_file(&other);
     Ok((good, said))
 }

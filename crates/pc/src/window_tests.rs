@@ -96,6 +96,15 @@ fn turning_a_knob_makes_a_preset_of_ones_own(cx: &mut TestAppContext) {
         assert_eq!(c.own.len(), 1);
         assert_eq!((c.music.as_str(), c.own[0].tuning.kbps), (c.own[0].id.as_str(), 96));
     });
+    // Back to what it was made from, and then there is nothing to put back.
+    let shown = |cx: &mut TestAppContext| {
+        let find = |window: &mut gpui_kit::Window| window.try_find("reset-kbps").is_some();
+        cx.update_window(w, |_, window, cx| (window.render_frame(cx), find(window)).1).unwrap()
+    };
+    assert!(shown(cx));
+    click(w, "reset-kbps", cx);
+    cx.read(|cx| assert_eq!(config(cx).own[0].tuning.kbps, 256));
+    assert!(!shown(cx));
 }
 
 #[gpui_kit::test]

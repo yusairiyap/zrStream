@@ -1011,7 +1011,7 @@ impl Shell {
                         d.child(row(
                             whose("Balance"),
                             "",
-                            div().w(rems(12.)).child(knobs.slider("balance")),
+                            knobs.line("balance", 12., cx),
                             cx,
                         ))
                         .child(row(
@@ -1048,13 +1048,13 @@ impl Shell {
                         .child(row(
                             "Louder",
                             format!("{:+.0} dB", c.mic.gain_db),
-                            div().w(rems(12.)).child(knobs.slider("mic_gain")),
+                            knobs.line("mic_gain", 12., cx),
                             cx,
                         ))
                         .child(row(
                             "Silence between words",
                             format!("Below {:.0} dB", c.mic.gate_db),
-                            h_flex().gap_3().child(div().w(rems(9.)).child(knobs.slider("gate"))).child(
+                            h_flex().gap_3().child(knobs.line("gate", 9., cx)).child(
                                 switch("gate", c.mic.gate_on, |v, _, cx| edit(cx, |c| c.mic.gate_on = v)),
                             ),
                             cx,
@@ -1074,7 +1074,7 @@ impl Shell {
         let t = c.tuning(&id);
         let lv = level(cx);
         let own = id.starts_with(CUSTOM);
-        let slide = |id: &'static str| div().w(rems(15.)).child(knobs.slider(id));
+        let slide = |id: &'static str| knobs.line(id, 15., cx);
         let set = move |f: fn(&mut Tuning, bool)| {
             move |v: bool, _: &mut Window, cx: &mut App| edit(cx, |c| retune(c, voice, |t| f(t, v)))
         };
@@ -1633,7 +1633,16 @@ impl Shell {
                         .child(row(
                             "Size",
                             format!("{:.0} %", l.scale * 100.),
-                            div().w(rems(12.)).child(Slider::new(&self.scale)),
+                            h_flex()
+                                .gap_2()
+                                .child(reset("scale", l.scale != 1., cx, {
+                                    let scale = self.scale.clone();
+                                    move |window, cx| {
+                                        scale.update(cx, |s, cx| s.set_value(100., window, cx));
+                                        edit_look(cx, |l| l.scale = 1.);
+                                    }
+                                }))
+                                .child(div().w(rems(12.)).child(Slider::new(&self.scale))),
                             cx,
                         ))
                         .child(row(

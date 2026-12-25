@@ -45,6 +45,7 @@ import com.zr.zrstream.mine
 import com.zr.zrstream.Device
 import com.zr.zrstream.Hub
 import com.zr.zrstream.Level
+import com.zr.zrstream.MicConfig
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -85,7 +86,7 @@ fun Sound() {
     Pane("Speaker", Icons.Rounded.Speaker) {
         Show(lv >= Level.MORE) {
             DevicePick("Plays on", Hub.devices.speakers, c.speaker) { id -> Hub.edit { copy(speaker = id) } }
-            Knob(whose("Balance"), s.balance, -1f..1f, { if (abs(it) < 0.05f) "Middle" else if (it < 0) "Left ${(-it * 100).roundToInt()} %" else "Right ${(it * 100).roundToInt()} %" }) { v ->
+            Knob(whose("Balance"), s.balance, -1f..1f, { if (abs(it) < 0.05f) "Middle" else if (it < 0) "Left ${(-it * 100).roundToInt()} %" else "Right ${(it * 100).roundToInt()} %" }, usual = 0f) { v ->
                 Hub.editSound { copy(balance = if (abs(v) < 0.05f) 0f else v) }
             }
             Flip(whose("One channel"), "The same on both sides, for a single earbud", s.mono) { Hub.editSound { copy(mono = it) } }
@@ -102,7 +103,7 @@ fun Sound() {
         Flip("Muted", "Stays connected, but sends silence", m.muted) { Hub.edit { copy(mic = mic.copy(muted = it)) } }
         Flip("Take out noise", "Fans, keys and traffic. Adds 10 ms", m.denoise) { Hub.edit { copy(mic = mic.copy(denoise = it)) } }
         Show(lv >= Level.MORE) {
-            Knob("Louder", m.gainDb, -12f..24f, { "${if (it > 0) "+" else ""}${it.roundToInt()} dB" }) { v -> Hub.edit { copy(mic = mic.copy(gainDb = v.roundToInt().toFloat())) } }
+            Knob("Louder", m.gainDb, -12f..24f, { "${if (it > 0) "+" else ""}${it.roundToInt()} dB" }, usual = 0f) { v -> Hub.edit { copy(mic = mic.copy(gainDb = v.roundToInt().toFloat())) } }
             Flip("Take out this phone's speaker".mine, "For a headset without headphones. A little slower", Hub.look.echo) { on ->
                 Hub.editLook { copy(echo = on) }
                 // It counts when the microphone opens.
@@ -114,7 +115,7 @@ fun Sound() {
         }
         Show(lv == Level.POWER) {
             Flip("Silence between words", "Below ${m.gateDb.roundToInt()} dB nothing is sent", m.gateOn) { Hub.edit { copy(mic = mic.copy(gateOn = it)) } }
-            Show(m.gateOn) { Knob("Silence below", m.gateDb, -80f..-20f, { "${it.roundToInt()} dB" }) { v -> Hub.edit { copy(mic = mic.copy(gateDb = v.roundToInt().toFloat())) } } }
+            Show(m.gateOn) { Knob("Silence below", m.gateDb, -80f..-20f, { "${it.roundToInt()} dB" }, usual = MicConfig().gateDb) { v -> Hub.edit { copy(mic = mic.copy(gateDb = v.roundToInt().toFloat())) } } }
             DevicePick("Listens with", Hub.devices.microphones, c.microphone) { id -> Hub.edit { copy(microphone = id) } }
         }
     }

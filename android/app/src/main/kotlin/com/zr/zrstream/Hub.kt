@@ -214,6 +214,13 @@ object Hub {
     fun tuning(id: String): Tuning =
         config.own.find { it.id == id }?.tuning ?: presets.find { it.id == id }?.tuning ?: presets.firstOrNull()?.tuning ?: Tuning()
 
+    /** What a setting of this preset goes back to: the preset it was made from, as its name says, or the usual one. */
+    fun origin(id: String, voice: Boolean): Tuning {
+        val name = config.own.find { it.id == id }?.name?.lowercase()
+        val from = presets.find { name == "my ${it.name.lowercase()}" } ?: presets.find { it.id == id }
+        return (from ?: presets.find { it.id == if (voice) "voice" else "auto" })?.tuning ?: Tuning()
+    }
+
     fun nameOf(id: String) = config.own.find { it.id == id }?.name ?: presets.find { it.id == id }?.name ?: "Auto"
 
     fun choose(id: String, voice: Boolean) = edit { if (voice) copy(voice = id) else copy(music = id) }

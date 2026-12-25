@@ -239,6 +239,30 @@ pub fn switch(id: &'static str, on: bool, f: impl Fn(bool, &mut Window, &mut App
     Switch::new(id).checked(on).on_click(move |v, w, cx| f(*v, w, cx))
 }
 
+/// Puts a setting back. Its place is there all the time, so that nothing moves when it comes.
+pub fn reset(id: &'static str, shown: bool, cx: &App, f: impl Fn(&mut Window, &mut App) + 'static) -> Div {
+    let k = skin(cx);
+    div().size(rems(1.6)).flex_none().when(shown, |d| {
+        let name = SharedString::from(format!("reset-{id}"));
+        let el = div()
+            .id(name.clone())
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .bg(k.raised)
+            .text_color(k.muted)
+            .cursor_pointer()
+            .hover(|d| d.text_color(k.text))
+            .child(icon(IconName::RotateCcw).size(rems(0.85)))
+            .tip("Reset")
+            .on_click(move |_, w, cx| f(w, cx))
+            .test_support();
+        d.child(animate(name, 200, el, cx, |d, t| d.opacity(t)))
+    })
+}
+
 /// A small coloured label.
 pub fn chip(i: Option<IconName>, text: impl Into<SharedString>, color: Hsla) -> Div {
     h_flex()

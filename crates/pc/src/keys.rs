@@ -163,7 +163,7 @@ mod sys {
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey};
     use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
-    use windows_sys::Win32::UI::WindowsAndMessaging::WM_HOTKEY;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{WM_ENDSESSION, WM_HOTKEY};
 
     static ASK: OnceLock<UnboundedSender<Act>> = OnceLock::new();
 
@@ -194,6 +194,10 @@ mod sys {
     }
 
     unsafe extern "system" fn on(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _: usize, _: usize) -> LRESULT {
+        if msg == WM_ENDSESSION && w != 0 {
+            // Windows remembers what is mute for longer than it lets us live now.
+            crate::quiet::mute(false, &[]);
+        }
         if msg == WM_HOTKEY
             && let (Some(tx), Some(act)) = (ASK.get(), ACTS.get(w))
         {

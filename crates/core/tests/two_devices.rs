@@ -17,6 +17,8 @@ struct Room {
     keys: Mutex<Vec<MediaKey>>,
     /// The system has not allowed listening yet.
     shy: AtomicBool,
+    /// Nothing plays there yet, though it is listened to.
+    silent: AtomicBool,
     /// Neither speaker nor microphone opens.
     broken: AtomicBool,
     /// Files that are done.
@@ -73,8 +75,11 @@ impl Host for Fake {
         anyhow::ensure!(!self.0.broken.load(Relaxed), "The microphone does not open");
         // A device with a rate of its own.
         let mut to = make(44_100);
-        let mut n = 0;
+        let (mut n, room) = (0, self.0.clone());
         Ok(every(10, move || {
+            if room.silent.load(Relaxed) {
+                return to(&[0.; 882]);
+            }
             let b: Vec<f32> = (0..441)
                 .flat_map(|i| [((n + i) as f32 * 440. * std::f32::consts::TAU / 44_100.).sin() * 0.5; 2])
                 .collect();
@@ -322,6 +327,33 @@ fn what_does_not_open_is_said_and_tried_again() {
         broken.room.broken.store(false, Relaxed);
         wait("sound again", &phone, |s| link(s).filter(|l| hears(l) && l.trouble.is_none()));
         wait("no complaint", &pc, |s| link(s).filter(|l| l.trouble.is_none()));
+    }
+}
+
+#[test]
+fn sound_that_starts_later_is_heard() {
+    let (pc, phone) = (device("pc", Kind::Pc, 41_816), device("phone", Kind::Phone, 41_816));
+    let at = pc.e.snapshot().me.link.replace("?h=", "?h=127.0.0.1,");
+    phone.e.send(Command::Open { at, way: Way { give: Some(Source::Mic), take: Some(Source::System) } });
+    wait("sound", &phone, |s| link(s).filter(hears));
+    for ms in [200, 700, 1300, 2600] {
+        phone.room.silent.store(true, Relaxed);
+        let peer = phone.e.id.clone();
+        for way in
+            [Way { give: None, take: Some(Source::Mic) }, Way { give: None, take: Some(Source::System) }]
+        {
+            pc.e.send(Command::Way { peer: peer.clone(), way });
+            wait("the question", &phone, |s| {
+                for a in &s.asks {
+                    phone.e.send(Command::Answer { ask: a.id, yes: true, always: true });
+                }
+                link(s)?.give.filter(|g| Some(g.lane.source) == way.take).map(|_| ())
+            });
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        std::thread::sleep(Duration::from_millis(ms));
+        phone.room.silent.store(false, Relaxed);
+        wait("what plays now", &pc, |_| (pc.room.heard.load(Relaxed) > 300).then_some(()));
     }
 }
 

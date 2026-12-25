@@ -13,6 +13,9 @@ type Set = Rc<dyn Fn(f32, &mut App)>;
 pub struct Knob {
     pub state: Entity<SliderState>,
     get: Get,
+    set: Set,
+    /// What it goes back to.
+    usual: Get,
 }
 
 pub struct Knobs {
@@ -71,11 +74,12 @@ impl Knobs {
         for (id, range, get, set) in tunings {
             for voice in [false, true] {
                 let id = if voice { voiced(id) } else { id };
-                k.add(
+                k.put(
                     id,
                     range,
                     move |c| get(&c.tuning(tuned(c, voice))),
-                    move |c, v| retune(c, voice, |t| set(t, v)),
+                    move |c| get(&c.origin(tuned(c, voice), voice)),
+                    move |v, cx| edit(cx, |c| retune(c, voice, |t| set(t, v))),
                     cx,
                 );
             }
@@ -104,8 +108,8 @@ impl Knobs {
         set: impl Fn(&mut Config, f32) + 'static,
         cx: &mut Context<Self>,
     ) {
-        let set = Rc::new(set);
-        self.put(id, range, get, move |v, cx| edit(cx, |c| set(c, v)), cx);
+        let usual = get(&Config::default());
+        self.put(id, range, get, move |_| usual, move |v, cx| edit(cx, |c| set(c, v)), cx);
     }
 
     /// Part of what is heard, here or over there.
@@ -117,7 +121,9 @@ impl Knobs {
         set: impl Fn(&mut SoundConfig, f32) + 'static,
         cx: &mut Context<Self>,
     ) {
-        self.put(id, range, move |c| get(&c.sound), move |v, cx| edit_sound(cx, |s| set(s, v)), cx);
+        let usual = get(&SoundConfig::default());
+        let get = move |c: &Config| get(&c.sound);
+        self.put(id, range, get, move |_| usual, move |v, cx| edit_sound(cx, |s| set(s, v)), cx);
     }
 
     fn put(
@@ -125,25 +131,43 @@ impl Knobs {
         id: &'static str,
         (min, max, step): (f32, f32, f32),
         get: impl Fn(&Config) -> f32 + 'static,
+        usual: impl Fn(&Config) -> f32 + 'static,
         set: impl Fn(f32, &mut App) + 'static,
         cx: &mut Context<Self>,
     ) {
         let now = get(config(cx));
         let state = cx.new(|_| SliderState::new().min(min).max(max).step(step).default_value(now));
         let set: Set = Rc::new(set);
+        let on = set.clone();
         cx.subscribe(&state, move |_, _, e: &SliderEvent, cx| {
             if let SliderEvent::Change(v) = e {
-                let (v, set) = (v.start(), set.clone());
+                let (v, set) = (v.start(), on.clone());
                 cx.defer(move |cx| set(v, cx));
             }
         })
         .detach();
-        self.all.insert(id, Knob { state, get: Rc::new(get) });
+        self.all.insert(id, Knob { state, get: Rc::new(get), set, usual: Rc::new(usual) });
+    }
+
+    fn id(&self, id: &'static str) -> &'static str {
+        if self.voice { self.all.get(voiced(id)).map_or(id, |_| voiced(id)) } else { id }
     }
 
     pub fn slider(&self, id: &'static str) -> Slider {
-        let id = if self.voice { self.all.get(voiced(id)).map_or(id, |_| voiced(id)) } else { id };
-        Slider::new(&self.all[id].state)
+        Slider::new(&self.all[self.id(id)].state)
+    }
+
+    /// The slider, and before it a way back once it was moved.
+    pub fn line(&self, id: &'static str, wide: f32, cx: &App) -> Div {
+        let id = self.id(id);
+        let k = &self.all[id];
+        let c = Config { sound: sound(cx), ..config(cx).clone() };
+        let (usual, set) = ((k.usual)(&c), k.set.clone());
+        let moved = ((k.get)(&c) - usual).abs() > 1e-3;
+        h_flex()
+            .gap_2()
+            .child(reset(id, moved, cx, move |_, cx| set(usual, cx)))
+            .child(div().w(rems(wide)).child(Slider::new(&k.state)))
     }
 }
 

@@ -60,8 +60,11 @@ fn main() -> anyhow::Result<()> {
                 let how = if r.playing && r.delay_ms > 0. { "playing" } else { "waiting" };
                 now += &format!("{what} {}: {how}\n", l.name);
             }
-            if l.take.is_some() && e.meters(&l.peer, &mut [0.; 24])[0] > 0.1 {
+            let level = if l.take.is_some() { e.meters(&l.peer, &mut [0.; 24])[0] } else { 0. };
+            if level > 0.1 {
                 now += "loud\n";
+            } else if level > 0.0005 {
+                now += "soft\n";
             }
             if let Some(why) = &l.trouble {
                 now += &format!("trouble: {why}\n");

@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -155,11 +157,14 @@ fun Flip(name: String, help: String, on: Boolean, enabled: Boolean = true, onCha
     }
 }
 
-/** Shows the value while it moves, and tells about it when the finger is lifted, unless it is [live]. */
+/**
+ * Shows the value while it moves, and tells about it when the finger is lifted, unless it is [live]. With a [usual]
+ * value there is a way back to it.
+ */
 @Composable
 fun Knob(
     name: String, value: Float, range: ClosedFloatingPointRange<Float>, text: (Float) -> String, help: String = "",
-    live: Boolean = false, onChange: (Float) -> Unit,
+    live: Boolean = false, usual: Float? = null, onChange: (Float) -> Unit,
 ) {
     var held by remember { mutableStateOf<Float?>(null) }
     // Runs to a value set elsewhere, follows a finger at once.
@@ -167,8 +172,19 @@ fun Knob(
     val moved by animateFloatAsState(held ?: value, if (held == null) m.defaultEffectsSpec() else snap(), label = name)
     val v = held ?: moved
     Column {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        // As high as the way back, so that nothing moves when that comes.
+        Row(Modifier.heightIn(min = if (usual == null) 0.dp else 32.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+            // By what it says: a slider never stops at exactly the same place.
+            Beside(usual != null && text(value) != text(usual)) {
+                val tap = rememberTap()
+                Icon(
+                    Icons.Rounded.RestartAlt, "Reset $name",
+                    Modifier.padding(end = 8.dp).size(32.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                        .clickable(role = Role.Button) { tap(); usual?.let(onChange) }.padding(7.dp),
+                    MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             Text(text(v), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
         }
         if (help.isNotEmpty()) Text(help, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
