@@ -93,7 +93,8 @@ tap Yes 30 question || fail "no question about the microphone"
 until_says "^hears .*: playing" 40
 echo "ok: the computer hears the phone's microphone"
 
-tap More 20 level || fail "no levels"
+# The end of the welcome, which leaves with what is chosen there.
+tap More 20 level && tap Done 20 done || fail "the welcome does not end"
 sleep 1
 tap Record 10 record || { adb shell input swipe 300 1200 300 600 300; tap Record 20 record; } || fail "no button to record"
 sleep 4
