@@ -61,7 +61,7 @@ data class Tuning(
 
 @Serializable
 data class Friend(
-    val id: String, val name: String = "", val kind: Kind = Kind.PC, val mayListen: Boolean = false,
+    val id: String, val name: String = "", val kind: Kind = Kind.PC, val laptop: Boolean = false, val mayListen: Boolean = false,
     val auto: Boolean = false, val way: Way = Way(), val volume: Float? = null, val addr: String? = null,
 )
 
@@ -88,13 +88,13 @@ data class Config(
     val look: Map<String, JsonElement> = emptyMap(),
 )
 
-@Serializable data class Me(val id: String = "", val name: String = "", val kind: Kind = Kind.PHONE, val port: Int = 0, val link: String = "")
+@Serializable data class Me(val id: String = "", val name: String = "", val kind: Kind = Kind.PHONE, val laptop: Boolean = false, val port: Int = 0, val link: String = "")
 
 @Serializable data class Net(val name: String, val ip: String, val mask: String = "", val road: Road = Road.WIFI)
 
 @Serializable
 data class Found(
-    val id: String, val name: String, val kind: Kind, val os: String = "", val roads: List<List<String>> = emptyList(),
+    val id: String, val name: String, val kind: Kind, val laptop: Boolean = false, val os: String = "", val roads: List<List<String>> = emptyList(),
     val online: Boolean = false, val friend: Boolean = false, val auto: Boolean = false, val linked: Boolean = false,
 ) {
     val road: Road? get() = roads.firstOrNull()?.firstOrNull()?.let { r -> Road.entries.find { it.name.equals(r, true) } }
@@ -110,7 +110,7 @@ data class Report(
 
 @Serializable
 data class LinkView(
-    val peer: String, val name: String, val kind: Kind = Kind.PC, val os: String = "", val road: Road = Road.WIFI,
+    val peer: String, val name: String, val kind: Kind = Kind.PC, val laptop: Boolean = false, val os: String = "", val road: Road = Road.WIFI,
     val addr: String = "", val inline: Boolean = false, val seconds: Long = 0, val give: LaneView? = null,
     val take: LaneView? = null, val paused: Boolean = false, val rttMs: Float = 0f, val volume: Float = 1f,
     val theirVolume: Float? = null, val theirSound: SoundConfig? = null, val trouble: String? = null, val past: List<Float> = emptyList(),

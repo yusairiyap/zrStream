@@ -77,6 +77,8 @@ pub enum Ctl {
         /// You asked for this call. After your welcome I have one to give too.
         #[serde(default)]
         back: bool,
+        #[serde(default)]
+        laptop: bool,
     },
     /// Come in.
     Welcome,

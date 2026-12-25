@@ -130,6 +130,7 @@ pub struct Me {
     pub id: String,
     pub name: String,
     pub kind: Kind,
+    pub laptop: bool,
     pub port: u16,
     /// What the code to scan says.
     pub link: String,
@@ -140,6 +141,7 @@ pub struct Found {
     pub id: String,
     pub name: String,
     pub kind: Kind,
+    pub laptop: bool,
     pub os: String,
     /// Best first.
     pub roads: Vec<(Road, String)>,
@@ -156,6 +158,7 @@ pub struct LinkView {
     pub peer: String,
     pub name: String,
     pub kind: Kind,
+    pub laptop: bool,
     pub os: String,
     pub road: Road,
     pub addr: String,
@@ -304,6 +307,7 @@ pub struct Engine {
     public: Vec<u8>,
     pub id: String,
     about: (String, Kind, String),
+    laptop: bool,
     token: String,
     config: Mutex<Config>,
     mic: Arc<Mutex<MicConfig>>,
@@ -380,6 +384,7 @@ impl Engine {
         let finder = udp(find_port, true).or_else(|_| udp(0, true))?;
         let e = Arc::new(Self {
             about: host.about(),
+            laptop: host.laptop(),
             mic: Arc::new(Mutex::new(config.mic.clone())),
             token: hex(&random::<8>()),
             host,
@@ -902,6 +907,7 @@ impl Engine {
             inline,
             token,
             back,
+            laptop: self.laptop,
         }
     }
 
@@ -922,9 +928,9 @@ impl Engine {
         let session = u32::from_le_bytes(random());
         line.say(&mut s, &serde_json::to_vec(&self.hello(session, inline, w.token.clone(), w.back))?)?;
         let hello = |m: Ctl| match m {
-            Ctl::Hello { name, kind, os, port, token, .. } => {
+            Ctl::Hello { name, kind, os, port, token, laptop, .. } => {
                 let name = name.chars().take(60).collect();
-                Ok((Peer { id: id.clone(), name, kind, os }, port, token))
+                Ok((Peer { id: id.clone(), name, kind, laptop, os }, port, token))
             }
             Ctl::Refuse { why } => Err(Refused(why).into()),
             _ => Err(anyhow!("it said something odd")),
@@ -983,12 +989,12 @@ impl Engine {
         let from = s.peer_addr()?;
         let line = Line::open(&mut s, &self.private, false)?;
         let id = id_of(&line.peer_key);
-        let Ctl::Hello { name, kind, os, session, port, inline, token, back } =
+        let Ctl::Hello { name, kind, os, session, port, inline, token, back, laptop } =
             serde_json::from_slice(&line.hear(&mut s)?)?
         else {
             bail!("no hello");
         };
-        let peer = Peer { id: id.clone(), name: name.chars().take(60).collect(), kind, os };
+        let peer = Peer { id: id.clone(), name: name.chars().take(60).collect(), kind, laptop, os };
         let say = |s: &mut TcpStream, m: &Ctl| line.say(s, &serde_json::to_vec(m)?);
         let is_it = |w: &Want| w.id.as_deref() == Some(&*id);
         let to = SocketAddr::new(from.ip(), port);
@@ -1109,7 +1115,7 @@ impl Engine {
                 c.friends.len() - 1
             });
             let f = &mut c.friends[i];
-            (f.name, f.kind) = (p.name.clone(), p.kind);
+            (f.name, f.kind, f.laptop) = (p.name.clone(), p.kind, p.laptop);
             if let Some(at) = at.filter(|a| !a.ip().is_loopback()) {
                 f.addr = Some(at.to_string());
             }
@@ -1778,6 +1784,7 @@ impl Engine {
             port: self.port,
             ask,
             want,
+            laptop: self.laptop,
         };
         let b = serde_json::to_vec(&c).unwrap_or_default();
         for a in to {
@@ -1808,6 +1815,7 @@ impl Engine {
                     id: c.id.clone(),
                     name: String::new(),
                     kind: c.kind,
+                    laptop: c.laptop,
                     os: String::new(),
                     roads: vec![],
                     online: true,
@@ -1817,7 +1825,7 @@ impl Engine {
                     seen: vec![],
                 });
                 f.name = c.name.chars().take(60).collect();
-                (f.kind, f.os) = (c.kind, c.os);
+                (f.kind, f.laptop, f.os) = (c.kind, c.laptop, c.os);
                 f.seen.retain(|s| s.0 != at);
                 f.seen.push((at, now_us()));
             }
@@ -2051,6 +2059,7 @@ impl Engine {
                     id: f.id.clone(),
                     name: f.name.clone(),
                     kind: f.kind,
+                    laptop: f.laptop,
                     os: String::new(),
                     roads: vec![],
                     online: false,
@@ -2079,6 +2088,7 @@ impl Engine {
                 id: self.id.clone(),
                 name: self.my_name(),
                 kind: self.about.1,
+                laptop: self.laptop,
                 port: self.port,
                 link: self.link_text(&nets),
             },
@@ -2123,6 +2133,7 @@ impl Engine {
             peer: l.peer.id.clone(),
             name: l.peer.name.clone(),
             kind: l.peer.kind,
+            laptop: l.peer.laptop,
             os: l.peer.os.clone(),
             road: road_to(to.ip(), nets),
             addr: to.ip().to_string(),

@@ -169,7 +169,7 @@ private fun Find(gate: Gate) {
             }
             Each(if (calling == null) here else emptyList(), { it.id }) { d ->
                 Button({ gate.pass(Hub.look.mode.way) { Hub.connect(d.id) } }, Modifier.fillMaxWidth().height(64.dp)) {
-                    Icon(iconOf(d.kind), null, Modifier.size(24.dp))
+                    Icon(iconOf(d.kind, d.laptop), null, Modifier.size(24.dp))
                     Text("Connect to ${d.name}", Modifier.padding(start = 12.dp), style = MaterialTheme.typography.titleMedium, maxLines = 1)
                 }
             }

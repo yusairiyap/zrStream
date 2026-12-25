@@ -65,6 +65,10 @@ impl std::error::Error for NeedsYes {}
 pub trait Host: Send + Sync + 'static {
     /// The device's own name, what it is, and its system.
     fn about(&self) -> (String, Kind, String);
+    /// A computer to carry around, so its picture is one with a keyboard.
+    fn laptop(&self) -> bool {
+        false
+    }
     fn devices(&self) -> Devices {
         Devices::default()
     }

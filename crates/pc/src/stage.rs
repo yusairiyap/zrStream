@@ -236,6 +236,19 @@ fn stream(level: f32, time: f32, flow: f32, color: Hsla, awake: f32, still: bool
     .size_full()
 }
 
+/// What a screen of this width stands on: its own keyboard, or a foot.
+fn stand(wide: f32, laptop: bool, grow: f32, color: Hsla) -> Div {
+    let big = |r: f32| rems(r * grow);
+    v_flex().items_center().map(|d| {
+        if laptop {
+            d.child(div().w(big(wide * 1.13)).h(big(0.55)).rounded_b(big(0.5)).rounded_t(px(2.)).bg(color))
+        } else {
+            d.child(div().w(big(wide * 0.18)).h(big(0.9)).bg(color))
+                .child(div().w(big(wide * 0.41)).h(rems(0.4)).rounded_full().bg(color))
+        }
+    })
+}
+
 impl Render for Stage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let k = skin(cx);
@@ -243,6 +256,8 @@ impl Render for Stage {
         let h = self.hub.read(cx);
         let link = h.link().cloned();
         let calling = h.snap.calling.clone();
+        let here = h.snap.me.laptop;
+        let there = link.as_ref().is_some_and(|l| l.laptop);
         let (name, kind, os) = match (&link, &calling) {
             (Some(l), _) => (l.name.clone(), l.kind, l.os.clone()),
             (_, Some(c)) => (c.name.clone(), Kind::Phone, String::new()),
@@ -257,7 +272,7 @@ impl Render for Stage {
         let tall = window.viewport_size().height / window.rem_size();
         let below = if crate::hub::level(cx) == Level::Basic { 36. } else { 45. };
         let middle = if self.room < 34. { 8. } else { 12. };
-        let grow = (1. + (tall - below) / 13.).max(1.).min((self.room - 1. - middle) / (14.5 + w));
+        let grow = (1. + (tall - below) / 13.).max(1.).min((self.room - 1. - middle) / (16.5 + w));
         let grow = grow.clamp(0.35, 1.7);
         let big = |r: f32| rems(r * grow);
         // In a small picture thick frames would leave nothing of the screens.
@@ -292,13 +307,12 @@ impl Render for Stage {
                             .bg(k.well)
                             .child(screen(bands, v, self.time, color, faint)),
                     )
-                    .child(div().w(big(2.6)).h(big(0.9)).bg(k.border))
-                    .child(div().w(big(6.)).h(rems(0.4)).rounded_full().bg(k.border)),
+                    .child(stand(14.5, here, grow, k.border)),
             )
             .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).max_w(big(14.5)).truncate().child(me));
 
         // ---- the other one
-        let there = link.is_some() || calling.is_some() || self.show;
+        let (laptop, there) = (there, link.is_some() || calling.is_some() || self.show);
         let other = v_flex()
             .items_center()
             .gap_2()
@@ -312,17 +326,22 @@ impl Render for Stage {
                     .rounded(px(if kind == Kind::Phone { 22. } else { 16. } * grow.min(1.)))
                     .border_color(k.border)
                     .bg(k.well)
-                    .child(div().w(big(1.4)).h(px(if fine { 3. } else { 4. })).rounded_full().bg(k.border))
+                    .when(kind != Kind::Pc, |d| {
+                        d.child(
+                            div().w(big(1.4)).h(px(if fine { 3. } else { 4. })).rounded_full().bg(k.border),
+                        )
+                    })
                     .child(if live {
                         div().flex_1().w_full().child(screen(bands, v, self.time, color, faint))
                     } else {
                         div().flex_1().w_full().flex().items_center().justify_center().child(
-                            icon(kind_icon(kind))
+                            icon(kind_icon(kind, laptop))
                                 .size(rems(2. * grow.min(1.)))
                                 .text_color(k.muted.opacity(0.6)),
                         )
                     }),
             )
+            .when(kind == Kind::Pc, |d| d.gap_0().child(stand(w, laptop, grow, k.border)))
             .child(
                 div()
                     .text_sm()

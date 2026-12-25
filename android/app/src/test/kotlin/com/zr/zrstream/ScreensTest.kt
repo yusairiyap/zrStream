@@ -193,7 +193,7 @@ class ScreensTest {
 
     /** All of it, and that it says what was chosen. */
     @Test fun floatingNumbers() {
-        look(Level.MORE) { copy(welcomed = true, motion = false, floating = Floating(on = true, parts = listOf(Part.GLITCHES, Part.GRAPH))) }
+        look(Level.POWER) { copy(welcomed = true, motion = false, floating = Floating(on = true, parts = listOf(Part.GLITCHES, Part.GRAPH))) }
         Hub.mayFloat = true
         rule.setContent { App(Gate.Open, Page.SETTINGS) }
         rule.onNodeWithText("Show the delay on top").performScrollTo()
@@ -205,6 +205,12 @@ class ScreensTest {
         rule.onNodeWithText("Jitter").performScrollTo().performClick()
         assertEquals(listOf(Part.GLITCHES, Part.GRAPH, Part.JITTER), Hub.look.floating.parts)
         assertTrue(Hub.look.floating.flat)
+        // Basic has it too, but not all there is to set.
+        Hub.edit { copy(level = Level.BASIC) }
+        rule.onNodeWithText("Show the delay on top").performScrollTo()
+        rule.onNodeWithText("Size").assertExists()
+        rule.onNodeWithText("Quick presets").assertDoesNotExist()
+        shot("floating-basic")
     }
 
     /** A tap goes round the presets that were chosen for it. */
@@ -293,6 +299,12 @@ class ScreensTest {
         shot("with-phone")
         rule.onNodeWithText("Plays the other phone's sound").assertExists()
         noPc()
+    }
+
+    @Test fun aLaptopLooksLikeOne() {
+        val s = connected()
+        Hub.snap = s.copy(links = s.links.map { it.copy(laptop = true) })
+        page(Page.HOME, Level.BASIC, "laptop")
     }
 
     @Test fun nobodyKnowsYetWhichOne() {

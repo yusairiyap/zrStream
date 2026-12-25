@@ -74,6 +74,11 @@ object Hub {
         val calling = snap.calling?.id?.let { id -> snap.devices.find { it.id == id } }
         link?.kind ?: calling?.kind
     }
+
+    /** It is a PC to carry around. */
+    val laptop by derivedStateOf {
+        link?.laptop ?: snap.calling?.id?.let { id -> snap.devices.find { it.id == id } }?.laptop ?: false
+    }
     val look by derivedStateOf {
         config.look["android"]?.let { runCatching { json.decodeFromJsonElement<Look>(it) }.getOrNull() } ?: Look()
     }

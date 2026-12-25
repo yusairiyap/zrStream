@@ -77,6 +77,7 @@ icon_assets!(
         House,
         Info,
         Keyboard,
+        Laptop,
         Layers,
         Leaf,
         Link,

@@ -20,6 +20,7 @@ pub struct Peer {
     pub id: String,
     pub name: String,
     pub kind: Kind,
+    pub laptop: bool,
     pub os: String,
 }
 

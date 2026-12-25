@@ -1,9 +1,14 @@
-//! Mends tiny holes in what a computer plays.
+//! Mends tiny holes in what a computer plays, as Windows hands it over. Its own speaker does not have
+//! them.
 //!
-//! Some computers now and then lose a few samples of what a program plays, and Windows puts exact
-//! silence in their place, without telling anyone. Eight samples are enough for a tick, which quiet
+//! On some computers a few samples are now and then missing, with exact silence in their place, and
+//! nobody is told. Eight samples are enough for a tick, which quiet
 //! music does not hide. Real sound is never exactly zero on both sides for so short a time, so such
 //! a hole is easy to see, and the sound around it says what must have been there.
+//!
+//! And when the speaker's clock is slower than the computer's own, Windows now and then has nothing to
+//! give and puts about 30 ms of silence in between. There nothing is lost: the sound goes on right
+//! after it. So it is taken out, if both ends fit.
 
 /// Longer ones are pauses, or too long to guess.
 const LONGEST: usize = 64;
@@ -15,6 +20,8 @@ const ORDER: usize = 24;
 /// Holes are rare. Silence that comes back sooner belongs to the sound, as in the pulses of old
 /// games.
 const APART: usize = 900;
+/// Silence put in between is shorter than this, in ms.
+const PUT_IN: usize = 45;
 
 type Frame = [f32; 2];
 
@@ -23,17 +30,18 @@ pub struct Mend {
     all: Vec<Frame>,
     /// Frames since the last silence, however short.
     since: usize,
-}
-
-impl Default for Mend {
-    fn default() -> Self {
-        let mut all = Vec::with_capacity(BEFORE + LONGEST + 48_000);
-        all.resize(BEFORE, [0.; 2]);
-        Self { all, since: 0 }
-    }
+    /// The most frames that are taken out at once.
+    put_in: usize,
 }
 
 impl Mend {
+    pub fn new(rate: u32) -> Self {
+        let put_in = rate as usize * PUT_IN / 1000;
+        let mut all = Vec::with_capacity(BEFORE + put_in + 48_000);
+        all.resize(BEFORE, [0.; 2]);
+        Self { all, since: 0, put_in }
+    }
+
     /// Gives on all of `x`, mended. Only when it ends in the middle of a hole, that comes with the
     /// next. Makes no allocations, so it may run where sound comes in.
     pub fn run(&mut self, x: &[f32], mut on: impl FnMut(&[f32])) {
@@ -61,6 +69,15 @@ impl Mend {
             if sound && n <= LONGEST && after < 4 {
                 return i;
             }
+            if sound && n > LONGEST && n <= self.put_in && sudden(&all[i - 48..i]) {
+                if after < ORDER {
+                    return i;
+                }
+                if goes_on(&all[i - BEFORE..i], &all[i + n..i + n + ORDER]) {
+                    all.drain(i..i + n);
+                    continue;
+                }
+            }
             if self.since > APART && (SHORTEST..=LONGEST).contains(&n) {
                 mend(&mut all[i - BEFORE..i + n + after.min(ORDER)], n);
             }
@@ -71,6 +88,22 @@ impl Mend {
         }
         all.len()
     }
+}
+
+/// Still sound, and not at the end of a fade.
+fn sudden(last: &[Frame]) -> bool {
+    last.as_flattened().iter().map(|v| v * v).sum::<f32>() > last.len() as f32 * 2e-8
+}
+
+/// Whether `after` is what comes right after `before`.
+fn goes_on(before: &[Frame], after: &[Frame]) -> bool {
+    (0..2).all(|c| {
+        let (a, usual) = habits(before, c);
+        let at = |i: usize| before.get(i).unwrap_or_else(|| &after[i - BEFORE])[c] as f64;
+        let off = |r| (0..=ORDER).map(|k| a[k] * at(BEFORE + r - k)).sum::<f64>();
+        let much = (0..after.len()).map(|r| off(r).powi(2)).sum::<f64>();
+        much < (25. * usual).max(1e-9) * after.len() as f64
+    })
 }
 
 /// `all` is what was before, a hole of `n`, and what comes after.
@@ -165,7 +198,7 @@ mod tests {
     }
 
     fn run(x: &[Frame], block: usize) -> Vec<Frame> {
-        let mut m = Mend::default();
+        let mut m = Mend::new(48_000);
         let mut out = vec![];
         x.chunks(block).for_each(|b| m.run(b.as_flattened(), |o| out.extend_from_slice(o.as_chunks().0)));
         out
@@ -191,12 +224,31 @@ mod tests {
         }
     }
 
+    /// As others measured it: 30 ms of silence, and then the sound goes on where it was.
+    #[test]
+    fn silence_that_was_put_in_between_is_taken_out() {
+        let real = music(48_000);
+        let mut x = real.clone();
+        for at in [40_000, 21_111, 9_600] {
+            x.splice(at..at, vec![[0.; 2]; 1440]);
+        }
+        for block in [480, 128, 37, 96_000] {
+            assert_eq!(run(&x, block), real, "{block}");
+        }
+    }
+
     #[test]
     fn what_has_no_hole_stays_as_it_is() {
         let mut all = vec![music(48_000), vec![[0.; 2]; 9600]];
         // Starts and stops, as between songs.
         let mut parts = music(48_000);
         parts[10_000..30_000].fill([0.; 2]);
+        all.push(parts);
+        // Short breaks in the music itself.
+        let mut parts = music(48_000);
+        for at in (10_000..40_000).step_by(6000) {
+            parts[at..at + 1500].fill([0.; 2]);
+        }
         all.push(parts);
         // An old game: a pulse that is silent for a part of every wave.
         let wave = |i: usize| [[0.3f32, 0., 0., -0.3, -0.3, 0., 0., 0.3][i / 14 % 8]; 2];

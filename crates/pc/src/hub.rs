@@ -287,12 +287,18 @@ impl Mode {
     }
 }
 
-pub fn kind_icon(k: Kind) -> IconName {
+pub fn kind_icon(k: Kind, laptop: bool) -> IconName {
     match k {
+        Kind::Pc if laptop => IconName::Laptop,
         Kind::Phone => IconName::Smartphone,
         Kind::Tablet => IconName::Tablet,
         Kind::Pc => IconName::Monitor,
     }
+}
+
+/// Of this computer.
+pub fn own_icon(cx: &App) -> IconName {
+    kind_icon(Kind::Pc, hub(cx).read(cx).snap.me.laptop)
 }
 
 pub struct Hub {

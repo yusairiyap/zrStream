@@ -49,7 +49,6 @@ import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Update
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Vibration
-import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.ZoomOutMap
@@ -133,11 +132,11 @@ fun SettingsPage(gate: Gate) {
             Each(Hub.snap.nets, { it.name + it.ip }) { n -> Line(roadOf(n.road).second, "${n.ip}:${Hub.me.port}", icon = roadOf(n.road).first) }
         }
     }
-    Show(lv >= Level.MORE) { FloatingNumbers(gate) }
+    FloatingNumbers(gate)
     Show(c.friends.isNotEmpty()) {
         Pane("Known devices", Icons.Rounded.VerifiedUser) {
             Each(c.friends, { it.id }) { f ->
-                Line(f.name.ifEmpty { f.id }, if (lv == Level.POWER) f.id else "", icon = iconOf(f.kind)) { TextButton({ Hub.forget(f.id) }) { ButtonFace(Icons.Rounded.Delete, "Forget") } }
+                Line(f.name.ifEmpty { f.id }, if (lv == Level.POWER) f.id else "", icon = iconOf(f.kind, f.laptop)) { TextButton({ Hub.forget(f.id) }) { ButtonFace(Icons.Rounded.Delete, "Forget") } }
                 Show(lv >= Level.MORE) {
                     Flip("May listen without asking", "To this phone and its microphone".mine, f.mayListen, icon = Icons.Rounded.Hearing) { on ->
                         Hub.edit { copy(friends = friends.map { if (it.id == f.id) it.copy(mayListen = on) else it }) }
@@ -151,7 +150,6 @@ fun SettingsPage(gate: Gate) {
         Line("zrStream ${BuildConfig.VERSION_NAME}", "Free, no account, no ads. Your sound never leaves your network", icon = Icons.Rounded.Info) { FilledTonalButton({ web.openUri(PROJECT) }) { ButtonFace(Icons.AutoMirrored.Rounded.OpenInNew, "Project") } }
         Flip("Say when there is a new version", "Asks GitHub once a day, and tells it nothing about you", c.updates, icon = Icons.Rounded.Update) { Hub.edit { copy(updates = it) } }
         Line("First steps", "The welcome from the start", icon = Icons.Rounded.Flag) { FilledTonalButton({ Hub.editLook { copy(welcomed = false) } }) { ButtonFace(Icons.Rounded.PlayArrow, "Show") } }
-        Flip("Video", "Not there yet, it is on the roadmap", on = false, enabled = false, icon = Icons.Rounded.Videocam) {}
     }
 }
 
@@ -159,6 +157,7 @@ fun SettingsPage(gate: Gate) {
 @Composable
 private fun FloatingNumbers(gate: Gate) {
     val f = Hub.look.floating
+    val lv = Hub.config.level
     fun set(change: Floating.() -> Floating) = Hub.editLook { copy(floating = floating.change()) }
     Pane("Floating numbers", Icons.Rounded.Speed) {
         Flip("Show the delay on top", "Over every app, also games", f.on, icon = Icons.Rounded.PictureInPicture) { on ->
@@ -181,19 +180,27 @@ private fun FloatingNumbers(gate: Gate) {
                     val said = Overlay.say(LocalContext.current, f)
                     AndroidView(::NumbersView, Modifier.glide(), { it.show(said, f) })
                 }
-                Head(Icons.Rounded.Checklist, "Also show")
-                Several(Part.entries.map { it to it.title }, f.parts, ::iconOf) { set { copy(parts = it) } }
-                Line("Quick presets", "Tap the numbers to go through these", icon = Icons.Rounded.Bolt)
-                Several((Hub.presets.map { it.id } + Hub.config.own.map { it.id }).map { it to Hub.nameOf(it) }, f.quick, ::iconOfPreset) { set { copy(quick = it) } }
-                Flip("Let touches through", "Off: drag to move them, tap for the next preset", f.through, icon = Icons.Rounded.TouchApp) { set { copy(through = it) } }
-                Head(Icons.Rounded.Palette, "Colour")
-                Choice(listOf(Tint.DELAY to "By delay", Tint.ACCENT to "Accent", Tint.WHITE to "White"), f.tint, icon = { when (it) { Tint.DELAY -> Icons.Rounded.Speed; Tint.ACCENT -> Icons.Rounded.Palette; Tint.WHITE -> Icons.Rounded.RadioButtonUnchecked } }) { set { copy(tint = it) } }
-                Head(Icons.Rounded.Category, "Shape")
-                Choice(listOf(false to "Stacked", true to "One line"), f.flat, icon = { if (it) Icons.Rounded.HorizontalRule else Icons.Rounded.ViewAgenda }) { set { copy(flat = it) } }
                 val usual = Floating()
                 val share = { v: Float -> "${(v * 100).roundToInt()} %" }
                 Knob("Size", f.size, 0.3f..2.5f, share, live = true, usual = usual.size, icon = Icons.Rounded.ZoomOutMap) { v -> set { copy(size = v) } }
-                Knob("Dark behind it", f.back, 0f..1f, share, live = true, usual = usual.back, icon = Icons.Rounded.Contrast) { v -> set { copy(back = v) } }
+                Show(lv >= Level.MORE) {
+                    Stack {
+                        Head(Icons.Rounded.Checklist, "Also show")
+                        Several(Part.entries.map { it to it.title }, f.parts, ::iconOf) { set { copy(parts = it) } }
+                        Line("Quick presets", "Tap the numbers to go through these", icon = Icons.Rounded.Bolt)
+                        Several((Hub.presets.map { it.id } + Hub.config.own.map { it.id }).map { it to Hub.nameOf(it) }, f.quick, ::iconOfPreset) { set { copy(quick = it) } }
+                        Flip("Let touches through", "Off: drag to move them, tap for the next preset", f.through, icon = Icons.Rounded.TouchApp) { set { copy(through = it) } }
+                        Head(Icons.Rounded.Palette, "Colour")
+                        Choice(listOf(Tint.DELAY to "By delay", Tint.ACCENT to "Accent", Tint.WHITE to "White"), f.tint, icon = { when (it) { Tint.DELAY -> Icons.Rounded.Speed; Tint.ACCENT -> Icons.Rounded.Palette; Tint.WHITE -> Icons.Rounded.RadioButtonUnchecked } }) { set { copy(tint = it) } }
+                    }
+                }
+                Show(lv == Level.POWER) {
+                    Stack {
+                        Head(Icons.Rounded.Category, "Shape")
+                        Choice(listOf(false to "Stacked", true to "One line"), f.flat, icon = { if (it) Icons.Rounded.HorizontalRule else Icons.Rounded.ViewAgenda }) { set { copy(flat = it) } }
+                        Knob("Dark behind it", f.back, 0f..1f, share, live = true, usual = usual.back, icon = Icons.Rounded.Contrast) { v -> set { copy(back = v) } }
+                    }
+                }
             }
         }
     }

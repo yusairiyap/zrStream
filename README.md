@@ -67,7 +67,7 @@ Windows 10 or 11, Android 10 or newer.
 
 ## Next
 
-Video is on the roadmap and shows as switched off in the apps. Linux builds, macOS and iPhone come after it. See [docs/ROADMAP.md](docs/ROADMAP.md).
+Video is on the roadmap and has a tile on Home that does nothing yet. Linux builds, macOS and iPhone come after it. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Contributing
 

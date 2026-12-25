@@ -40,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -151,11 +152,12 @@ fun Stage(modifier: Modifier = Modifier, high: Dp = 172.dp, show: Boolean = fals
     val inbound by animateColorAsState(if (into && out) signs.incoming else c.primary, m.slowEffectsSpec(), label = "inbound")
 
     // One kind of device grows into the other.
-    val theirs = Shape.of(other)
+    val theirs = Shape.of(other, Hub.laptop)
     val mine = Shape.of(me.kind)
     val desk by animateFloatAsState(theirs.desk, m.slowEffectsSpec(), label = "desk")
     val slim by animateFloatAsState(theirs.slim, m.slowEffectsSpec(), label = "slim")
-    val left = Shape(desk, slim)
+    val lap by animateFloatAsState(theirs.lap, m.slowEffectsSpec(), label = "lap")
+    val left = Shape(desk, slim, lap)
 
     BoxWithConstraints(modifier.fillMaxWidth()) {
         // Air at both ends, and on a wide screen the two do not stand worlds apart.
@@ -172,7 +174,7 @@ fun Stage(modifier: Modifier = Modifier, high: Dp = 172.dp, show: Boolean = fals
                 val bands = pulse.bands
                 for (s in listOf(left, right)) screen(s.deflate(size.height * 0.05f), bands, look.visual, pulse.time, ink, c.onSurfaceVariant.copy(alpha = 0.14f), live)
                 val gap = 10.dp.toPx()
-                val between = Rect(left.right + gap, size.height * 0.12f, right.left - gap, size.height * 0.82f)
+                val between = Rect(left.right + gap + left.width * KEYS * lap, size.height * 0.12f, right.left - gap, size.height * 0.82f)
                 val level = if (calling != null) 0.5f else if (live) (bands.average().toFloat() * 1.5f).coerceAtMost(1f) else 0f
                 val still = awake < 0.02f
                 val all = (inward + outward).coerceAtLeast(0.01f)
@@ -214,15 +216,21 @@ private fun Under(left: Dp, right: Dp, span: Dp, content: @Composable () -> Unit
     }
 }
 
-/** How a device is drawn: 1 stands on a desk, 0 is held in a hand. And how wide it is for its height. */
-private data class Shape(val desk: Float, val slim: Float) {
+/** How far the keyboard of a laptop sticks out at each side, as a share of its screen. */
+private const val KEYS = 0.07f
+
+/**
+ * How a device is drawn. [desk]: 1 stands on a desk, 0 is held in a hand. [slim]: how wide it is for its height.
+ * [lap]: 1 stands on its own keyboard, 0 on a foot.
+ */
+private data class Shape(val desk: Float, val slim: Float, val lap: Float = 0f) {
     val tall get() = 0.96f + (0.74f - 0.96f) * desk
 
     fun wide(high: Dp, span: Dp) = minOf(high * tall * slim, span * (0.42f + 0.08f * desk))
 
     companion object {
-        fun of(k: Kind) = when (k) {
-            Kind.PC -> Shape(1f, 1.55f)
+        fun of(k: Kind, laptop: Boolean = false) = when (k) {
+            Kind.PC -> Shape(1f, if (laptop) 1.7f else 1.55f, if (laptop) 1f else 0f)
             Kind.TABLET -> Shape(0f, 0.75f)
             Kind.PHONE -> Shape(0f, 0.48f)
         }
@@ -310,11 +318,17 @@ private fun Waiting() {
 
 /** A device at the left or right end. Gives back where its screen is. */
 private fun DrawScope.device(s: Shape, side: Float, frame: Color, glass: Color): Rect {
-    val w = s.wide(size.height.toDp(), size.width.toDp()).toPx()
+    // The keyboard sticks out at both sides of the screen.
+    val all = s.wide(size.height.toDp(), size.width.toDp()).toPx()
+    val w = all / (1 + 2 * KEYS * s.lap)
     val h = size.height * s.tall
-    val at = Rect(Offset((size.width - w) * side, size.height * (0.02f + 0.02f * s.desk)), Size(w, h))
+    val at = Rect(Offset((size.width - all) * side + (all - w) / 2, size.height * (0.02f + 0.02f * s.desk)), Size(w, h))
     if (s.desk > 0.01f) {
-        val stand = frame.copy(alpha = frame.alpha * s.desk)
+        val keys = frame.copy(alpha = frame.alpha * s.desk * s.lap)
+        val slab = Rect(at.center.x - all / 2, at.bottom, at.center.x + all / 2, at.bottom + size.height * 0.055f)
+        val (top, low) = CornerRadius(2.dp.toPx()) to CornerRadius(slab.height * 0.9f)
+        drawPath(Path().apply { addRoundRect(RoundRect(slab, top, top, low, low)) }, keys)
+        val stand = frame.copy(alpha = frame.alpha * s.desk * (1 - s.lap))
         val neck = Size(w * 0.18f, size.height * 0.1f)
         drawRect(stand, Offset(at.center.x - neck.width / 2, at.bottom), neck)
         val foot = Size(w * 0.44f, size.height * 0.04f)

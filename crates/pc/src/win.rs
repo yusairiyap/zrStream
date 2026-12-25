@@ -11,6 +11,10 @@ use windows_sys::Win32::NetworkManagement::IpHelper::{
 use windows_sys::Win32::Networking::WinHttp::*;
 use windows_sys::Win32::Networking::WinSock::{AF_INET, SOCKADDR_IN};
 use windows_sys::Win32::System::Com::CoTaskMemFree;
+use windows_sys::Win32::System::Power::{
+    GetPwrCapabilities, POWER_PLATFORM_ROLE_V2, PlatformRoleMobile, PlatformRoleSlate,
+    PlatformRoleUnspecified, PowerDeterminePlatformRoleEx, SYSTEM_POWER_CAPABILITIES,
+};
 use windows_sys::Win32::System::Registry::{
     HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
 };
@@ -19,6 +23,20 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::Shell::{FOLDERID_Music, SHGetKnownFolderPath};
 use windows_sys::w;
 use zrstream_core::wire::MediaKey;
+
+/// A battery says little: one that only bridges a power cut looks the same. What the computer was
+/// built as stands in its firmware, and if not, a lid gives it away.
+pub fn laptop() -> bool {
+    // SAFETY: plain calls, with a place to write that is valid if empty.
+    unsafe {
+        let role = PowerDeterminePlatformRoleEx(POWER_PLATFORM_ROLE_V2);
+        if role != PlatformRoleUnspecified {
+            return [PlatformRoleMobile, PlatformRoleSlate].contains(&role);
+        }
+        let mut can: SYSTEM_POWER_CAPABILITIES = std::mem::zeroed();
+        GetPwrCapabilities(&mut can) && can.LidPresent
+    }
+}
 
 /// As if the key on a keyboard was pressed, so it reaches whatever plays.
 pub fn press(key: MediaKey) {

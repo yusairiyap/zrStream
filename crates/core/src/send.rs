@@ -228,7 +228,7 @@ impl Caster {
             let make: MakeListen = &mut |rate| {
                 let (mut to, wake) = (ToOurs::new(rate), wake.clone());
                 let Some(mut tx) = tx.take() else { return Box::new(|_| ()) };
-                let mut mend = (ear == Ear::System).then(Mend::default);
+                let mut mend = (ear == Ear::System).then(|| Mend::new(rate));
                 Box::new(move |x| {
                     // When the queue is full nobody takes from it, so there is no one to miss it.
                     let mut give = |x: &[f32]| {

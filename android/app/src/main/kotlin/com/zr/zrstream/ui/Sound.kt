@@ -131,7 +131,7 @@ fun Sound() {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilledTonalButton({ Hub.chime(null) }) { ButtonFace(iconOf(Hub.me.kind), "Here") }
             val link = Hub.link
-            Beside(link != null) { FilledTonalButton({ link?.let { Hub.chime(it.peer) } }) { ButtonFace(iconOf(link?.kind ?: Kind.PC), "There") } }
+            Beside(link != null) { FilledTonalButton({ link?.let { Hub.chime(it.peer) } }) { ButtonFace(iconOf(link?.kind ?: Kind.PC, link?.laptop == true), "There") } }
         }
     }
     Pane("Microphone", Icons.Rounded.Mic) {

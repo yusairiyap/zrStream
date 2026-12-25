@@ -25,6 +25,8 @@ pub struct Call {
     /// but not in, as the one of Windows does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub want: Option<String>,
+    #[serde(default)]
+    pub laptop: bool,
 }
 
 /// What kind of road an address is on, best first.

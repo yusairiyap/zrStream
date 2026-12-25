@@ -13,7 +13,7 @@ crates/core     the engine, no UI and no real devices. Both apps are thin around
   send.rs         a microphone or the system's sound -> packets for each listener, bitrate that gives way
   playout.rs      packets in, smooth sound out. How the app sounds is decided here. aim.rs: how much to hold back
   resample.rs codec.rs dsp.rs   speed and rate; Opus and PCM; equaliser, limiter, noise removal, gate
-  mend.rs         closes the tiny holes Windows leaves in what programs play
+  mend.rs         closes the holes Windows makes in what programs play
   record.rs       what flows into files: Tap (from the sound threads, without waiting) and WAV
   news.rs         whether there is a newer version
   linktest.rs     the connection test: replays what arrived against every preset
@@ -67,7 +67,7 @@ CI does these, builds the exe on Windows, and runs the finished APK on an emulat
 - Changing what goes over the wire: keep reading what older versions send (`serde(default)`), or raise the prologue in `crypt.rs` and the major version.
 - Changing a type in the snapshot, config or presets: change `Model.kt` too, then write the fixture again: `cargo run -q -p zrstream-core --features demo --example shapes > android/app/src/test/resources/shapes.json`. `ShapesTest` fails on a field Kotlin does not know.
 - Both apps have the same pages, names, levels (Basic, More, Power) and accents. Change one, change the other.
-- A new option belongs to a level. Basic stays: connect, pick a mode, pick a preset, volume.
+- A new option belongs to a level. Basic stays: connect, pick a mode, pick a preset, volume. The floating numbers and the volume panel are on every level, each level with more to set: Basic only where they are and how large.
 - Texts are short, plain and say what happens. On Android, words about this device go through `.mine`, words about the other one say "the PC" and go through `.about(kind)` or `Mode.line()`; on the PC they say "the phone" and go through `their()`. Until one is connected both make that "the other device": nothing takes for granted what it is. Names of modes fit any device. Never "phone" on a tablet.
 - Every setting, choice and button has an icon, the same meaning in both apps. On the PC a new `IconName` also goes into `icon_assets!` in `main.rs`. Leave it out only where there is no room.
 - The PC window may have any size: `Room` in `shell.rs` decides what goes where, `it_fits_any_size` checks it.
@@ -89,4 +89,4 @@ CI does these, builds the exe on Windows, and runs the finished APK on an emulat
 
 ## Not there yet
 
-See `docs/ROADMAP.md`. Video is shown as switched off on purpose: do not remove it, do not build it unasked. iPhone and macOS are on hold.
+See `docs/ROADMAP.md`. Video is a tile on Home that says so, on purpose, and nothing in the settings: do not build it unasked. iPhone and macOS are on hold.

@@ -3,7 +3,7 @@
 use crate::float::{self, PARTS, TINTS};
 use crate::hub::{
     self, Hub, MODES, Mode, Mood, VISUALS, Visual, config, edit, edit_look, hub, kind_icon, level, look,
-    send, their,
+    own_icon, send, their,
 };
 use crate::keys;
 use crate::knobs::{Knobs, retune, tuned};
@@ -402,7 +402,7 @@ impl Shell {
                     .rounded_full()
                     .bg(if on { k.accent } else { k.raised })
                     .text_color(if on { k.on_accent } else { k.text })
-                    .child(icon(kind_icon(d.kind)).size(rems(1.15)))
+                    .child(icon(kind_icon(d.kind, d.laptop)).size(rems(1.15)))
                     .when(on, |f| f.hover(|f| f.opacity(0.8)).tip("Disconnect").on_click(hang_up(id.clone())))
                     .test_support(),
             )
@@ -801,7 +801,7 @@ impl Shell {
             .when(hears, |d| d.child(volume(&self.here, IconName::Volume2, "Loudness here", l.volume)))
             .when(l.give.is_some(), |d| {
                 let v = l.their_volume.unwrap_or(1.);
-                d.child(volume(&self.there, kind_icon(l.kind), "Loudness over there", v))
+                d.child(volume(&self.there, kind_icon(l.kind, l.laptop), "Loudness over there", v))
             })
             .when(l.recorded, |d| {
                 let text = format!("{} records this", l.name);
@@ -1173,13 +1173,13 @@ impl Shell {
                             .child(
                                 Button::new("chime")
                                     .small()
-                                    .icon(icon(IconName::Monitor))
+                                    .icon(icon(own_icon(cx)))
                                     .label("Here")
                                     .on_click(|_, _, cx| send(cx, Command::Chime { peer: None })),
                             )
                             .children(self.hub.read(cx).link().map(|l| {
                                 let p = l.peer.clone();
-                                Button::new("chime-there").small().icon(icon(kind_icon(l.kind))).label(their("On the phone", cx)).on_click(
+                                Button::new("chime-there").small().icon(icon(kind_icon(l.kind, l.laptop))).label(their("On the phone", cx)).on_click(
                                     move |_, _, cx| send(cx, Command::Chime { peer: Some(p.clone()) }),
                                 )
                             })),
@@ -1955,7 +1955,7 @@ impl Shell {
                     }),
             )
             .child(
-                card("This computer", IconName::Monitor, cx)
+                card("This computer", own_icon(cx), cx)
                     .child(row(
                         IconName::Tag,
                         "Name",
@@ -1998,8 +1998,8 @@ impl Shell {
                         ))
                     }),
             )
-            .when(lv >= Level::More && float::THERE, |d| d.child(self.floating(cx)))
-            .when(lv >= Level::More && osd::THERE, |d| d.child(self.volume_panel(cx)))
+            .when(float::THERE, |d| d.child(self.floating(cx)))
+            .when(osd::THERE, |d| d.child(self.volume_panel(cx)))
             .when(lv >= Level::More && keys::THERE, |d| d.child(self.shortcuts(cx)))
             .when(!c.friends.is_empty(), |d| {
                 d.child(card("Known devices", IconName::ShieldCheck, cx).children(c.friends.iter().map(
@@ -2008,7 +2008,7 @@ impl Shell {
                         let may = f.may_listen;
                         h_flex()
                             .gap_3()
-                            .child(icon(kind_icon(f.kind)).text_color(k.muted))
+                            .child(icon(kind_icon(f.kind, f.laptop)).text_color(k.muted))
                             .child(div().flex_1().min_w_0().text_sm().child(f.name.clone()))
                             .when(lv >= Level::More, |d| {
                                 d.child(div().text_xs().text_color(k.muted).child("May use the microphone"))
@@ -2070,13 +2070,6 @@ impl Shell {
                                 cx.defer(|cx| edit_look(cx, |l| l.seen_welcome = false));
                             }),
                         ),
-                        cx,
-                    ))
-                    .child(row(
-                        IconName::Video,
-                        "Video",
-                        "Not there yet, it is on the roadmap",
-                        Switch::new("video").checked(false).disabled(true),
                         cx,
                     )),
             )
@@ -2140,60 +2133,14 @@ impl Shell {
                     .child(h_flex().flex_wrap().gap_2().children(all))
             };
         let usual = float::Float::default();
+        let lv = level(cx);
         let rows = v_flex()
             .gap_3()
-            .child(several(IconName::ListChecks, "Also show", "", parts.into()))
-            .child(several(
-                IconName::Zap,
-                "Quick presets",
-                "Go through these with the shortcut Next preset, also in a game",
-                quick,
-            ))
-            .child(row(
-                IconName::MousePointerClick,
-                "Click it for the next preset",
-                "Off: clicks go to what is below",
-                switch("float-clicks", f.clicks, |v, _, cx| edit_look(cx, |l| l.float.clicks = v)),
-                cx,
-            ))
             .child(row(
                 IconName::MapPin,
                 "Place",
                 "On the screen of the window in front",
                 places("float-place", f.place, |l, at| l.float.place = at, cx),
-                cx,
-            ))
-            .child(row(
-                IconName::Palette,
-                "Colour",
-                "",
-                segmented(
-                    "float-tint",
-                    TINTS.map(|(t, n)| {
-                        let i = match t {
-                            float::Tint::Delay => IconName::Gauge,
-                            float::Tint::Accent => IconName::Palette,
-                            float::Tint::White => IconName::Circle,
-                        };
-                        faced((t, i, n))
-                    }),
-                    f.tint,
-                    cx,
-                    |v, _, cx| edit_look(cx, |l| l.float.tint = v),
-                ),
-                cx,
-            ))
-            .child(row(
-                IconName::Shapes,
-                "Shape",
-                "",
-                segmented(
-                    "float-shape",
-                    [(false, IconName::Rows3, "Stacked"), (true, IconName::Minus, "One line")].map(faced),
-                    f.flat,
-                    cx,
-                    |v, _, cx| edit_look(cx, |l| l.float.flat = v),
-                ),
                 cx,
             ))
             .child(row(
@@ -2203,13 +2150,64 @@ impl Shell {
                 measure("float-size", &self.float_size, f.size, usual.size, cx),
                 cx,
             ))
-            .child(row(
-                IconName::Contrast,
-                "Dark behind it",
-                format!("{:.0} %", f.back * 100.),
-                measure("float-back", &self.float_back, f.back, usual.back, cx),
-                cx,
-            ));
+            .when(lv >= Level::More, |d| {
+                d.child(several(IconName::ListChecks, "Also show", "", parts.into()))
+                    .child(several(
+                        IconName::Zap,
+                        "Quick presets",
+                        "Go through these with the shortcut Next preset, also in a game",
+                        quick,
+                    ))
+                    .child(row(
+                        IconName::MousePointerClick,
+                        "Click it for the next preset",
+                        "Off: clicks go to what is below",
+                        switch("float-clicks", f.clicks, |v, _, cx| edit_look(cx, |l| l.float.clicks = v)),
+                        cx,
+                    ))
+                    .child(row(
+                        IconName::Palette,
+                        "Colour",
+                        "",
+                        segmented(
+                            "float-tint",
+                            TINTS.map(|(t, n)| {
+                                let i = match t {
+                                    float::Tint::Delay => IconName::Gauge,
+                                    float::Tint::Accent => IconName::Palette,
+                                    float::Tint::White => IconName::Circle,
+                                };
+                                faced((t, i, n))
+                            }),
+                            f.tint,
+                            cx,
+                            |v, _, cx| edit_look(cx, |l| l.float.tint = v),
+                        ),
+                        cx,
+                    ))
+            })
+            .when(lv == Level::Power, |d| {
+                d.child(row(
+                    IconName::Shapes,
+                    "Shape",
+                    "",
+                    segmented(
+                        "float-shape",
+                        [(false, IconName::Rows3, "Stacked"), (true, IconName::Minus, "One line")].map(faced),
+                        f.flat,
+                        cx,
+                        |v, _, cx| edit_look(cx, |l| l.float.flat = v),
+                    ),
+                    cx,
+                ))
+                .child(row(
+                    IconName::Contrast,
+                    "Dark behind it",
+                    format!("{:.0} %", f.back * 100.),
+                    measure("float-back", &self.float_back, f.back, usual.back, cx),
+                    cx,
+                ))
+            });
         card("Floating numbers", IconName::Gauge, cx)
             .child(row(
                 IconName::PictureInPicture2,
@@ -2224,28 +2222,9 @@ impl Shell {
     /// How loud it is now, over everything else, when that changes.
     fn volume_panel(&self, cx: &mut Context<Self>) -> Div {
         let (o, usual) = (look(cx).osd.clone(), osd::Osd::default());
+        let lv = level(cx);
         let rows = v_flex()
             .gap_3()
-            .child(row(
-                IconName::Shapes,
-                "Shape",
-                "",
-                segmented(
-                    "osd-shape",
-                    SHAPES.map(|(s, n)| {
-                        let i = match s {
-                            osd::Shape::Bar => IconName::RectangleHorizontal,
-                            osd::Shape::Tall => IconName::RectangleVertical,
-                            osd::Shape::Ring => IconName::Circle,
-                        };
-                        faced((s, i, n))
-                    }),
-                    o.shape,
-                    cx,
-                    |v, _, cx| edit_look(cx, |l| l.osd.shape = v),
-                ),
-                cx,
-            ))
             .child(row(
                 IconName::MapPin,
                 "Place",
@@ -2254,53 +2233,77 @@ impl Shell {
                 cx,
             ))
             .child(row(
-                IconName::Palette,
-                "Colour",
-                "",
-                segmented(
-                    "osd-tint",
-                    [(true, IconName::Palette, "Accent"), (false, IconName::Circle, "White")].map(faced),
-                    o.accent,
-                    cx,
-                    |v, _, cx| edit_look(cx, |l| l.osd.accent = v),
-                ),
-                cx,
-            ))
-            .when(o.shape != osd::Shape::Tall, |d| {
-                d.child(row(
-                    IconName::Tag,
-                    "Say whose volume it is",
-                    "This computer, or the device that plays its sound",
-                    switch("osd-name", o.name, |v, _, cx| edit_look(cx, |l| l.osd.name = v)),
-                    cx,
-                ))
-            })
-            .child(row(
                 IconName::Scaling,
                 "Size",
                 format!("{:.0} %", o.size * 100.),
                 measure("osd-size", &self.osd_size, o.size, usual.size, cx),
                 cx,
             ))
-            .child(row(
-                IconName::Contrast,
-                "Dark behind it",
-                format!("{:.0} %", o.back * 100.),
-                measure("osd-back", &self.osd_back, o.back, usual.back, cx),
-                cx,
-            ))
-            .child(row(
-                IconName::Timer,
-                "Stays for",
-                format!("{} s", (o.stays * 100.).round() / 100.),
-                measure("osd-stays", &self.osd_stays, o.stays, usual.stays, cx),
-                cx,
-            ));
+            .when(lv >= Level::More, |d| {
+                d.child(row(
+                    IconName::Shapes,
+                    "Shape",
+                    "",
+                    segmented(
+                        "osd-shape",
+                        SHAPES.map(|(s, n)| {
+                            let i = match s {
+                                osd::Shape::Bar => IconName::RectangleHorizontal,
+                                osd::Shape::Tall => IconName::RectangleVertical,
+                                osd::Shape::Ring => IconName::Circle,
+                            };
+                            faced((s, i, n))
+                        }),
+                        o.shape,
+                        cx,
+                        |v, _, cx| edit_look(cx, |l| l.osd.shape = v),
+                    ),
+                    cx,
+                ))
+                .child(row(
+                    IconName::Palette,
+                    "Colour",
+                    "",
+                    segmented(
+                        "osd-tint",
+                        [(true, IconName::Palette, "Accent"), (false, IconName::Circle, "White")].map(faced),
+                        o.accent,
+                        cx,
+                        |v, _, cx| edit_look(cx, |l| l.osd.accent = v),
+                    ),
+                    cx,
+                ))
+            })
+            .when(lv == Level::Power, |d| {
+                d.when(o.shape != osd::Shape::Tall, |d| {
+                    d.child(row(
+                        IconName::Tag,
+                        "Say whose volume it is",
+                        "The name of the device that is turned",
+                        switch("osd-name", o.name, |v, _, cx| edit_look(cx, |l| l.osd.name = v)),
+                        cx,
+                    ))
+                })
+                .child(row(
+                    IconName::Contrast,
+                    "Dark behind it",
+                    format!("{:.0} %", o.back * 100.),
+                    measure("osd-back", &self.osd_back, o.back, usual.back, cx),
+                    cx,
+                ))
+                .child(row(
+                    IconName::Timer,
+                    "Stays for",
+                    format!("{} s", (o.stays * 100.).round() / 100.),
+                    measure("osd-stays", &self.osd_stays, o.stays, usual.stays, cx),
+                    cx,
+                ))
+            });
         card("Volume panel", IconName::Volume2, cx)
             .child(row(
                 IconName::PictureInPicture2,
                 "Show the volume when it changes",
-                "Over every program. The one of Windows may show up as well",
+                their("While this computer is quiet and its volume is the phone's. Otherwise Windows shows its own", cx),
                 switch("osd", o.on, |v, _, cx| edit_look(cx, |l| l.osd.on = v)),
                 cx,
             ))
@@ -2420,9 +2423,12 @@ impl Shell {
             .rounded(px(28.))
             .bg(k.surface)
             .shadow_lg()
-            .child(div().p_3().rounded_full().bg(k.accent.opacity(0.18)).text_color(k.accent).child(
-                icon(if a.source.is_some() { IconName::Mic } else { kind_icon(a.kind) }).size(rems(1.6)),
-            ))
+            .child(
+                div().p_3().rounded_full().bg(k.accent.opacity(0.18)).text_color(k.accent).child(
+                    icon(if a.source.is_some() { IconName::Mic } else { kind_icon(a.kind, false) })
+                        .size(rems(1.6)),
+                ),
+            )
             .map(|d| match &a.code {
                 Some(code) => d
                     .child(div().text_lg().font_weight(FontWeight::BOLD).child(format!("Let {} in?", a.name)))

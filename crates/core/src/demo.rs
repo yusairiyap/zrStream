@@ -64,6 +64,10 @@ impl Host for Demo {
         (self.name.clone(), self.kind, self.os.clone())
     }
 
+    fn laptop(&self) -> bool {
+        self.kind == Kind::Pc && std::env::var_os("ZRSTREAM_LAPTOP").is_some()
+    }
+
     fn devices(&self) -> Devices {
         let d = |name: &str, default: bool| Device {
             id: name.into(),

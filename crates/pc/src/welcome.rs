@@ -224,7 +224,7 @@ impl Shell {
                             .primary()
                             .large()
                             .rounded(px(24.))
-                            .icon(icon(kind_icon(p.kind)))
+                            .icon(icon(kind_icon(p.kind, p.laptop)))
                             .label(format!("Connect to {}", p.name))
                             .on_click(move |_, _, cx| hub::connect(p.id.clone(), cx))
                     })),

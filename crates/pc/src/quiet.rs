@@ -33,7 +33,6 @@ type Was = (String, f32, bool);
 static SPEAKERS: Mutex<Vec<Was>> = Mutex::new(vec![]);
 /// Leave them silent afterwards, as the settings say, also when Windows ends before we do.
 pub static STAY: AtomicBool = AtomicBool::new(false);
-static ON: AtomicBool = AtomicBool::new(false);
 static KEEPER: Mutex<Option<Keeper>> = Mutex::new(None);
 
 /// The same in a file, as Windows remembers it for longer than we may run.
@@ -60,10 +59,6 @@ pub fn make_up() {
         *SPEAKERS.lock().unwrap() = was;
         mute(false, false, &[]);
     }
-}
-
-pub fn on() -> bool {
-    ON.load(Relaxed)
 }
 
 fn volume(speaker: &str) -> Result<IAudioEndpointVolume> {
@@ -99,10 +94,8 @@ pub fn mute(on: bool, stay: bool, speakers: &[String]) -> Vec<String> {
     *keeper = None;
     if !on {
         give_back(stay);
-        ON.store(false, Relaxed);
         return vec![];
     }
-    ON.store(true, Relaxed);
     let (new, loud) = Keeper::new(speakers.to_vec());
     *keeper = new;
     loud

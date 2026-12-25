@@ -9,7 +9,7 @@ In this order, unless something turns out to matter more.
 
 ## Video
 
-Shown in both apps as switched off.
+Both apps have a tile for it on Home, which does nothing yet.
 
 - The PC's screen on the phone, and the phone's on the PC, with the sound in step.
 - The phone as a webcam.

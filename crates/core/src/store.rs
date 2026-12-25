@@ -24,6 +24,7 @@ pub struct Friend {
     pub id: String,
     pub name: String,
     pub kind: Kind,
+    pub laptop: bool,
     /// It may switch this device's microphone or sound on without asking.
     pub may_listen: bool,
     /// Connect as soon as it is there.

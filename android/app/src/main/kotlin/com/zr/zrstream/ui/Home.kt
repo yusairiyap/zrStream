@@ -34,7 +34,8 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CloudUpload
-import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.DesktopWindows
+import androidx.compose.material.icons.rounded.LaptopWindows
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.DoneAll
@@ -125,10 +126,10 @@ import com.zr.zrstream.line
 import com.zr.zrstream.mine
 import kotlin.math.roundToInt
 
-fun iconOf(k: Kind) = when (k) {
+fun iconOf(k: Kind, laptop: Boolean = false) = when (k) {
     Kind.PHONE -> Icons.Rounded.PhoneAndroid
     Kind.TABLET -> Icons.Rounded.TabletAndroid
-    Kind.PC -> Icons.Rounded.Computer
+    Kind.PC -> if (laptop) Icons.Rounded.LaptopWindows else Icons.Rounded.DesktopWindows
 }
 
 fun iconOf(m: Mode) = when (m) {
@@ -314,7 +315,7 @@ private fun Controls(l: LinkView) {
         }
         Show(l.recorded) { Tag("${l.name} records this", MaterialTheme.colorScheme.error, Icons.Rounded.FiberManualRecord) }
         Show(hears) { Loudness(Icons.Rounded.VolumeUp, "Loudness here", l.volume, 1.5f) { Hub.volume(l.peer, it) } }
-        Show(l.give != null) { Loudness(iconOf(l.kind), "Loudness over there", l.theirVolume ?: 1f, 1f) { Hub.theirVolume(l.peer, it) } }
+        Show(l.give != null) { Loudness(iconOf(l.kind, l.laptop), "Loudness over there", l.theirVolume ?: 1f, 1f) { Hub.theirVolume(l.peer, it) } }
     }
 }
 
@@ -456,7 +457,7 @@ private fun DeviceLine(d: Found, gate: Gate) {
         Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
     ) {
         Dot(
-            iconOf(d.kind), tint(if (d.linked) c.primary else c.surfaceContainerHighest), tint(if (d.linked) c.onPrimary else c.onSurface),
+            iconOf(d.kind, d.laptop), tint(if (d.linked) c.primary else c.surfaceContainerHighest), tint(if (d.linked) c.onPrimary else c.onSurface),
             if (d.linked) Modifier.clickable(onClickLabel = "Disconnect") { Hub.disconnect(d.id) } else Modifier,
         )
         Column(Modifier.weight(1f).alpha(if (d.online || d.linked) 1f else 0.6f)) {

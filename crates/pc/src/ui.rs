@@ -7,7 +7,7 @@ pub use gpui_kit::component::input::{Input, InputEvent, InputState};
 pub use gpui_kit::component::scroll::ScrollableElement as _;
 pub use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 pub use gpui_kit::component::switch::Switch;
-pub use gpui_kit::component::{Disableable as _, Icon, Sizable as _, WindowExt as _, h_flex, v_flex};
+pub use gpui_kit::component::{Icon, Sizable as _, WindowExt as _, h_flex, v_flex};
 pub use gpui_kit::prelude::*;
 pub use gpui_kit::*;
 pub use std::rc::Rc;

@@ -1,5 +1,6 @@
-//! The volume panel: shows for a moment how loud it is now, over any program, when that changes.
-//! Windows' own one looks the same for everybody, and does not know about the other device.
+//! The volume panel: shows for a moment how loud the other device is now, over any program, when that
+//! changes while this computer's keys and slider turn it. Windows knows nothing about that. When they
+//! turn this computer, it shows a panel of its own, and two of them would be one too many.
 //!
 //! It has a thread of its own that sleeps until something happens, and then draws in step with the
 //! screen, whatever the window is busy with.
@@ -101,24 +102,23 @@ pub fn install(cx: &mut App) {
 
 // ---- Drawing ---------------------------------------------------------------------------
 
-/// How loud, whether silent all the same, and whose volume that is.
-#[derive(Clone, Debug, Default, PartialEq)]
+/// How loud, and whether silent.
+#[derive(Clone, Copy, Debug)]
 struct Loud {
     level: f32,
     mute: bool,
-    whose: String,
 }
 
 /// `z` is a point in dots.
 #[cfg_attr(not(any(windows, test)), allow(dead_code))]
-fn draw(l: &Loud, o: &Osd, accent: Rgb, z: f32, ink: &mut dyn Ink) -> Canvas {
+fn draw(l: Loud, whose: &str, o: &Osd, accent: Rgb, z: f32, ink: &mut dyn Ink) -> Canvas {
     let color = match o.accent {
         _ if l.mute => GREY,
         true => accent,
         false => WHITE,
     };
     let number = format!("{:.0}", l.level * 100.);
-    let name = (o.name && o.shape != Shape::Tall && !l.whose.is_empty()).then_some(l.whose.as_str());
+    let name = (o.name && o.shape != Shape::Tall && !whose.is_empty()).then_some(whose);
     let rest = |c: &mut Canvas, a, b, thick| c.stroke(a, b, WHITE, 0.2, thick);
     match o.shape {
         Shape::Bar => {
@@ -194,7 +194,7 @@ fn fit(text: &str, size: f32, room: f32, ink: &mut dyn Ink) -> String {
 }
 
 /// A small speaker with as many waves as it is loud, or a cross.
-fn speaker(c: &mut Canvas, (x, y): (f32, f32), size: f32, l: &Loud, color: Rgb) {
+fn speaker(c: &mut Canvas, (x, y): (f32, f32), size: f32, l: Loud, color: Rgb) {
     let p = |a: f32, b: f32| (x + a * size, y + b * size);
     let body =
         [p(-0.46, -0.15), p(-0.26, -0.15), p(-0.02, -0.36), p(-0.02, 0.36), p(-0.26, 0.15), p(-0.46, 0.15)];
@@ -208,7 +208,7 @@ fn speaker(c: &mut Canvas, (x, y): (f32, f32), size: f32, l: &Loud, color: Rgb) 
     let middle = p(-0.02, 0.);
     for (far, from) in [(0.21, 0.), (0.4, 0.5)] {
         let solid = if l.level > from { 1. } else { 0.3 };
-        c.arc((middle.0, middle.1, far * size), 0.12, 0.26, color, solid, thick);
+        c.arc((middle.0, middle.1, far * size), 0.13, 0.37, color, solid, thick);
     }
 }
 
@@ -223,14 +223,7 @@ mod sys {
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
     use std::time::Instant;
-    use windows::Win32::Foundation::PROPERTYKEY;
-    use windows::Win32::Media::Audio::Endpoints::{
-        IAudioEndpointVolume, IAudioEndpointVolumeCallback, IAudioEndpointVolumeCallback_Impl,
-    };
-    use windows::Win32::Media::Audio::*;
-    use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
     use windows::Win32::System::Threading::GetCurrentThreadId;
-    use windows::core::{PCWSTR, Result, implement};
     use windows_sys::Win32::Graphics::Dwm::DwmFlush;
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
@@ -248,13 +241,11 @@ mod sys {
     /// How much of it is seen, for the trial, as the bits of a float.
     static SEEN: AtomicU32 = AtomicU32::new(0);
 
-    /// The volume of this computer is now so, or if the last is 1 that of the other device.
+    /// The other device is so loud now.
     const LOUD: u32 = WM_APP;
-    /// There may be another speaker to listen to.
-    const SPEAKER: u32 = WM_APP + 1;
     /// Show how it looks.
-    const SHOW: u32 = WM_APP + 2;
-    const END: u32 = WM_APP + 3;
+    const SHOW: u32 = WM_APP + 1;
+    const END: u32 = WM_APP + 2;
 
     fn tell(what: u32, w: usize, l: isize) {
         let to = THREAD.load(Relaxed);
@@ -298,7 +289,7 @@ mod sys {
         }
     }
 
-    /// Whose volume this computer's keys and slider change while it is quiet here.
+    /// The device whose volume this computer's keys and slider change.
     pub fn other(name: &str) {
         if let Some(w) = &mut *WISH.lock().unwrap()
             && w.other != name
@@ -309,108 +300,13 @@ mod sys {
 
     /// The other device is so loud now.
     pub fn touched(level: f32) {
-        tell(LOUD, level.to_bits() as usize, 2 | (level <= 0.) as isize);
-    }
-
-    /// Windows calls these, and must not wait. So all else happens on our thread.
-    #[implement(IAudioEndpointVolumeCallback, IMMNotificationClient)]
-    struct Ear;
-
-    impl IAudioEndpointVolumeCallback_Impl for Ear_Impl {
-        fn OnNotify(&self, what: *mut AUDIO_VOLUME_NOTIFICATION_DATA) -> Result<()> {
-            // SAFETY: Windows hands over one that lives as long as this call.
-            if let Some(w) = unsafe { what.as_ref() }
-                && w.guidEventContext != crate::quiet::OURS
-                && !crate::quiet::on()
-            {
-                let level = w.fMasterVolume;
-                tell(LOUD, level.to_bits() as usize, w.bMuted.as_bool() as isize);
-            }
-            Ok(())
-        }
-    }
-
-    impl IMMNotificationClient_Impl for Ear_Impl {
-        fn OnDeviceStateChanged(&self, _: &PCWSTR, _: DEVICE_STATE) -> Result<()> {
-            Ok(())
-        }
-        fn OnDeviceAdded(&self, _: &PCWSTR) -> Result<()> {
-            Ok(())
-        }
-        fn OnDeviceRemoved(&self, _: &PCWSTR) -> Result<()> {
-            Ok(())
-        }
-        fn OnDefaultDeviceChanged(&self, flow: EDataFlow, role: ERole, _: &PCWSTR) -> Result<()> {
-            if flow == eRender && role == eConsole {
-                tell(SPEAKER, 0, 0);
-            }
-            Ok(())
-        }
-        fn OnPropertyValueChanged(&self, _: &PCWSTR, _: &PROPERTYKEY) -> Result<()> {
-            Ok(())
-        }
-    }
-
-    /// Hears when the speaker in use is turned up or down.
-    struct Watch {
-        all: IMMDeviceEnumerator,
-        ear: IMMNotificationClient,
-        on: IAudioEndpointVolumeCallback,
-        speaker: Option<IAudioEndpointVolume>,
-    }
-
-    impl Watch {
-        fn new() -> Result<Self> {
-            // SAFETY: COM calls on objects that live as long as this, or are let go of in `drop`.
-            unsafe {
-                let all: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
-                let mut w = Self { all, ear: Ear.into(), on: Ear.into(), speaker: None };
-                let _ = w.all.RegisterEndpointNotificationCallback(&w.ear);
-                w.find();
-                Ok(w)
-            }
-        }
-
-        fn find(&mut self) {
-            self.leave();
-            // SAFETY: as above.
-            self.speaker = unsafe {
-                self.all.GetDefaultAudioEndpoint(eRender, eConsole).and_then(|d| {
-                    let v: IAudioEndpointVolume = d.Activate(CLSCTX_ALL, None)?;
-                    v.RegisterControlChangeNotify(&self.on)?;
-                    Ok(v)
-                })
-            }
-            .ok();
-        }
-
-        fn leave(&mut self) {
-            if let Some(v) = self.speaker.take() {
-                // SAFETY: as above.
-                let _ = unsafe { v.UnregisterControlChangeNotify(&self.on) };
-            }
-        }
-
-        fn now(&self) -> Option<(f32, bool)> {
-            let v = self.speaker.as_ref()?;
-            // SAFETY: as above.
-            unsafe { Some((v.GetMasterVolumeLevelScalar().ok()?, v.GetMute().ok()?.as_bool())) }
-        }
-    }
-
-    impl Drop for Watch {
-        fn drop(&mut self) {
-            self.leave();
-            // SAFETY: as above.
-            let _ = unsafe { self.all.UnregisterEndpointNotificationCallback(&self.ear) };
-        }
+        tell(LOUD, level.to_bits() as usize, 0);
     }
 
     fn run() {
         let none = std::ptr::null_mut();
-        let mut watch = Watch::new().ok();
         let mut pane = Pane::new(None);
-        let mut loud = Loud { level: 0.5, ..Default::default() };
+        let mut loud = Loud { level: 0.5, mute: false };
         // What is drawn runs after what is.
         let (mut shown, mut seen) = (None::<f32>, 0f32);
         let mut until = Instant::now();
@@ -440,32 +336,11 @@ mod sys {
                 };
                 let show = match m.message {
                     LOUD => {
-                        let level = f32::from_bits(m.wParam as u32).clamp(0., 1.);
-                        let whose = match m.lParam & 2 {
-                            0 => "This computer".to_owned(),
-                            _ => WISH.lock().unwrap().as_ref().map(|w| w.other.clone()).unwrap_or_default(),
-                        };
-                        if whose != loud.whose {
-                            // Another device's level is not on the way to this one.
-                            shown = None;
-                        }
-                        loud = Loud { level, mute: m.lParam & 1 != 0, whose };
+                        loud.level = f32::from_bits(m.wParam as u32).clamp(0., 1.);
+                        loud.mute = loud.level <= 0.;
                         true
                     }
-                    SPEAKER => {
-                        if let Some(w) = &mut watch {
-                            w.find();
-                        }
-                        false
-                    }
-                    SHOW => {
-                        if loud.whose.is_empty()
-                            && let Some((level, mute)) = watch.as_ref().and_then(Watch::now)
-                        {
-                            loud = Loud { level, mute, whose: "This computer".into() };
-                        }
-                        true
-                    }
+                    SHOW => true,
                     END => break,
                     _ => {
                         // SAFETY: as Windows wants it.
@@ -503,11 +378,11 @@ mod sys {
                 }
                 let soft = seen * seen * (3. - 2. * seen);
                 SEEN.store(soft.to_bits(), Relaxed);
-                let now = Loud { level: shown.unwrap_or(loud.level), ..loud.clone() };
-                let o = &w.osd;
+                let now = Loud { level: shown.unwrap_or(loud.level), ..loud };
+                let (o, name) = (&w.osd, w.other.as_str());
                 let at = Stand { place: o.place, edge: 40., clicks: false };
                 if seen > 0. {
-                    pane.put(at, soft, &mut |dots, ink| draw(&now, o, w.accent, dots * o.size, ink));
+                    pane.put(at, soft, &mut |dots, ink| draw(now, name, o, w.accent, dots * o.size, ink));
                 } else {
                     pane.fade(0.);
                 }
@@ -532,9 +407,9 @@ mod sys {
             [(Shape::Bar, 4, 0.64, false), (Shape::Tall, 0, 0.3, true), (Shape::Ring, 5, 0.86, false)]
         {
             let o = Osd { shape, place, ..Default::default() };
-            let l = Loud { level, mute, whose: "Galaxy Tab S11 Ultra of the family".into() };
+            let (l, name) = (Loud { level, mute }, "Galaxy Tab S11 Ultra of the family");
             let at = Stand { place, edge: 40., clicks: false };
-            p.put(at, 1., &mut |dots, ink| draw(&l, &o, accent, dots, ink));
+            p.put(at, 1., &mut |dots, ink| draw(l, name, &o, accent, dots, ink));
             let (fine, words) = p.check(false);
             good &= fine;
             said += &words;
@@ -545,7 +420,8 @@ mod sys {
         let o = Osd { on: true, stays: 0.5, ..Default::default() };
         set(&o, accent, true, false);
         let seen = || f32::from_bits(SEEN.load(Relaxed));
-        let mut follow = |what: &str| {
+        touched(0.4);
+        {
             let start = Instant::now();
             let mut all = vec![];
             while start.elapsed() < Duration::from_millis(1500) {
@@ -557,25 +433,11 @@ mod sys {
             let most = all.iter().copied().fold(0., f32::max);
             let jump = all.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0., f32::max);
             said += &format!(
-                "{what}: seen up to {most}, in {} steps of at most {jump:.2}, at last {}\n",
+                "Comes and goes: seen up to {most}, in {} steps of at most {jump:.2}, at last {}\n",
                 all.len(),
                 seen()
             );
-            most == 1. && seen() == 0. && all.len() > 8
-        };
-        touched(0.4);
-        good &= follow("The other device was turned");
-        // As someone does it with the keys or the slider.
-        let speaker = Watch::new().ok().and_then(|w| w.speaker.clone().zip(w.now()));
-        if let Some((v, was)) = speaker {
-            let to = if was.0 > 0.5 { was.0 - 0.2 } else { was.0 + 0.2 };
-            // SAFETY: plain calls.
-            let _ = unsafe { v.SetMasterVolumeLevelScalar(to, std::ptr::null()) };
-            good &= follow("This computer was turned");
-            // SAFETY: plain calls.
-            let _ = unsafe { v.SetMasterVolumeLevelScalar(was.0, std::ptr::null()) };
-        } else {
-            said += "No speaker to turn\n";
+            good &= most == 1. && seen() == 0. && all.len() > 8;
         }
         set(&Osd::default(), accent, true, false);
         (good, said)
@@ -610,8 +472,7 @@ mod tests {
             for size in [0.5, 1., 2.5] {
                 let o = Osd { shape, ..Default::default() };
                 let lit = |level: f32, mute: bool| {
-                    let l = Loud { level, mute, whose: "Tablet".into() };
-                    let c = draw(&l, &o, ACCENT, size, &mut Plain);
+                    let c = draw(Loud { level, mute }, "Tablet", &o, ACCENT, size, &mut Plain);
                     assert!(c.dots.iter().all(|d| d[..3].iter().all(|v| *v <= d[3])), "shines through");
                     c.dots.iter().filter(|d| d[..3] == [ACCENT[2], ACCENT[1], ACCENT[0]]).count()
                 };

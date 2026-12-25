@@ -10,7 +10,7 @@ The first one. Sound between your PCs, phones and tablets, both ways and in any 
 - **Between phones and tablets too**, without a PC. Each shows a code the other can scan, and always asks before it lets others hear it.
 - **Little delay, few dropouts.** The buffer follows your network, clocks that differ are evened out, and what gets lost is asked for again or hidden. It learns from each hole, and only Gaming and Voice ever cut something out to catch up.
 - **Seven presets**: Auto, Gaming, Movies, Hi-Fi (24 bit, uncompressed), Voice, Rock solid and Battery saver. Change anything and it becomes your own: right click it, or hold it on Android, to rename or remove it.
-- **Sounds as in other apps**: Hi-Fi goes through the phone's own sound effects, such as Dolby, and any preset can. From Windows 11 the sound is taken before the effects of the PC's speaker. It is taken at the rate that speaker runs at, as Windows' own way of changing it adds a soft crackle. Tiny holes that Windows itself leaves in it are filled before it is sent.
+- **Sounds as in other apps**: Hi-Fi goes through the phone's own sound effects, such as Dolby, and any preset can. From Windows 11 the sound is taken before the effects of the PC's speaker. It is taken at the rate that speaker runs at, as Windows' own way of changing it adds a soft crackle. Tiny holes that Windows leaves in what it hands over are filled before it is sent, and silence it puts in between is taken out.
 - **Set it from either end**: a preset, the equaliser or balance changed on one device changes on the other.
 - **A connection test** that plays your network back against every preset, then says which one to use. Nothing needs to play for it.
 - **Connect any way**: same Wi-Fi, the phone's hotspot, a Wi-Fi the phone makes just for this, USB tethering, a USB cable with debugging, LAN or VPN. Devices find each other, or scan a code.
@@ -26,7 +26,7 @@ The first one. Sound between your PCs, phones and tablets, both ways and in any 
 - **Starts with Windows** if you like, as an icon beside the clock.
 - **Mute the microphone** from Home, whether it is yours or the one you hear.
 - **Quiet here while sending**: the PC's speakers stay silent, and its volume keys and slider set how loud the other device plays, as if that was its speaker. *Stay silent afterwards* keeps it that way when the connection ends.
-- **A volume panel on the PC**, if you like: whenever the volume changes, a bar, a column or a ring fades in where you want it.
+- **A volume panel on the PC**, if you like: when its keys and slider set how loud the other device is, a bar, a column or a ring fades in where you want it.
 - **Fits any window**: one narrow column with the pages below, or two columns side by side on a big screen.
 - **Dropouts count from zero** with each preset, so you see what the new one does.
 - **An icon with every setting and button**, the same ones in both apps.
@@ -34,4 +34,5 @@ The first one. Sound between your PCs, phones and tablets, both ways and in any 
 - **Says when there is a new version.** It asks GitHub once a day, and can be switched off.
 - **It says why there is no sound**, on both screens: an app that does not let itself be heard (Spotify, most video services), a speaker that does not open, a question that waits for a yes. And it tries again by itself.
 - **Everything moves** instead of jumping: numbers run, lines wake up, cards slide to their new place. Light fades into dark. One switch turns that off.
+- **Laptops look like laptops** in the picture, PCs like PCs.
 - Video is not there yet. It is on the roadmap.

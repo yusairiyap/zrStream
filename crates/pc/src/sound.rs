@@ -256,6 +256,14 @@ impl Host for Computer {
         (name.map_or("My computer".into(), |n| n.trim().to_owned()), Kind::Pc, os.into())
     }
 
+    fn laptop(&self) -> bool {
+        #[cfg(windows)]
+        return crate::win::laptop();
+        #[cfg(not(windows))]
+        std::fs::read_to_string("/sys/class/dmi/id/chassis_type")
+            .is_ok_and(|t| matches!(t.trim(), "8" | "9" | "10" | "14" | "30" | "31" | "32"))
+    }
+
     fn devices(&self) -> Devices {
         let h = host();
         let list = |all: Vec<cpal::Device>, default: Option<cpal::Device>| {
