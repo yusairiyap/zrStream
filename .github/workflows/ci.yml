@@ -49,6 +49,20 @@ jobs:
           name: zrStream-windows
           path: target/release/zrstream.exe
           if-no-files-found: error
+      # Scanners distrust what is new and not signed. This says what Windows' own one makes of it, and
+      # the sum lets anyone compare the file they have with the one that was built here.
+      - name: Scan it for viruses
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path target/release/zrstream.exe).Path
+          (Get-FileHash $exe -Algorithm SHA256).Hash
+          $mp = Get-ChildItem "$env:ProgramData\Microsoft\Windows Defender\Platform\*\MpCmdRun.exe", "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" -ErrorAction SilentlyContinue | Select-Object -Last 1
+          if (-not $mp) { "No scanner here"; exit 0 }
+          Get-MpComputerStatus | Format-List AMServiceEnabled, AntivirusEnabled, AntivirusSignatureVersion, RealTimeProtectionEnabled
+          & $mp -SignatureUpdate | Select-Object -Last 2
+          & $mp -Scan -ScanType 3 -File $exe -DisableRemediation
+          "exit $LASTEXITCODE"
+          exit 0
       - name: Start out of sight, and come up when started again
         shell: pwsh
         run: |
