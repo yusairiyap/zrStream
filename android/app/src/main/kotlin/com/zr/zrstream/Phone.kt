@@ -218,6 +218,7 @@ object Capture {
         val floats = sound.asFloatBuffer()
         // If it was stopped before, that is over.
         Core.unheard("")
+        Log.i("zrStream", "capture: open")
         var silent = 0
         var broken = 0
         var told = false

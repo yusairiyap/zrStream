@@ -24,6 +24,11 @@ fail() {
     picture failed
     cat "$OUT/pc.log"
     adb logcat -d | grep -iE "zrstream|AndroidRuntime|AAudio" | tail -150
+    echo "--- who plays and who listens"
+    adb shell dumpsys activity activities | grep -i resumed | head -5
+    adb shell dumpsys audio | grep -iE "AudioPlaybackConfiguration|AudioRecordingConfiguration|rec (start|stop|update)" | tail -30
+    adb shell dumpsys media.audio_policy | grep -iE "submix|mix type|route flags" | head -20
+    adb logcat -d | grep -iE "AudioRecord|AudioTrack|AudioFlinger|AudioPolicy|APM_|submix|com.zr.tone" | tail -80
     exit 1
 }
 # Waits for a line, only among those after the last `from_here`.
