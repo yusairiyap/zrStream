@@ -72,6 +72,9 @@ jobs:
         with:
           key: android
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          # Otherwise only main keeps what it downloaded, and Maven Central turns away who asks too often.
+          cache-read-only: false
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-ndk
