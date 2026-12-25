@@ -1,12 +1,8 @@
 package com.zr.zrstream.ui
 
-import androidx.activity.BackEventCompat
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.ContentTransform
-import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
@@ -14,8 +10,10 @@ import androidx.compose.animation.animateBounds
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.EaseOutCubic
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.SeekableTransitionState
 import androidx.compose.animation.core.animate
@@ -30,21 +28,17 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MotionScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -52,13 +46,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LookaheadScope
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlin.coroutines.cancellation.CancellationException
@@ -199,75 +193,53 @@ fun <T> Swap(
 }
 
 /**
- * Whole screens that take each other's place. Going back follows the finger: the screen shrinks
- * towards the edge and shows what is under it, and comes back if the finger changes its mind.
- * [back] is where that leads, or nothing when Android should close the app.
+ * Steps after each other: the next one slides in from the right, going back slides it out again.
+ * With a gesture the first bit of that follows the finger, and the rest is quick.
  */
 @Composable
-fun <T : Any> Screens(
-    now: T, back: T?, onBack: () -> Unit, modifier: Modifier = Modifier,
-    forth: AnimatedContentTransitionScope<T>.() -> ContentTransform, content: @Composable (T) -> Unit,
-) {
+fun Steps(now: Int, onBack: () -> Unit, modifier: Modifier = Modifier, content: @Composable (Int) -> Unit) {
     val seek = remember { SeekableTransitionState(now) }
     val scope = rememberCoroutineScope()
     val still = MaterialTheme.motionScheme === Still
-    var leaving by remember { mutableStateOf(false) }
-    var toRight by remember { mutableStateOf(true) }
-    // Each one gone back to lies under the one before.
-    var low by remember { mutableFloatStateOf(0f) }
-    // Another one while the finger is still there, or while it goes back, wins.
+    // On its way back because the finger changed its mind. Whatever comes next wins.
     var returning by remember { mutableStateOf<Job?>(null) }
     LaunchedEffect(now) {
         returning?.cancel()
-        if (still) seek.snapTo(now) else seek.animateTo(now)
-        leaving = false
+        // What the finger did already takes no time any more.
+        val left = if (seek.targetState == now) 1 - seek.fraction else 1f
+        if (still) seek.snapTo(now) else seek.animateTo(now, tween((SLIDE * left).toInt(), easing = if (left < 1) LinearOutSlowInEasing else FastOutSlowInEasing))
     }
-    PredictiveBackHandler(back != null) { events ->
-        val to = back ?: return@PredictiveBackHandler
+    PredictiveBackHandler(now > 0) { events ->
         returning?.cancel()
-        leaving = true
-        low--
         try {
-            events.collect { e ->
-                toRight = e.swipeEdge == BackEventCompat.EDGE_LEFT
-                if (!still) seek.seekTo(e.progress * HELD, to)
-            }
+            events.collect { if (!still) seek.seekTo(it.progress * HELD, now - 1) }
             onBack()
         } catch (e: CancellationException) {
             returning = scope.launch {
-                val from = seek.currentState
-                animate(seek.fraction, 0f, animationSpec = tween(200)) { v, _ -> launch { if (seek.currentState == from && v > 0f) seek.seekTo(v, to) } }
-                seek.snapTo(from)
-                leaving = false
+                animate(seek.fraction, 0f, animationSpec = tween(SLIDE / 2)) { v, _ -> launch { if (v > 0f) seek.seekTo(v, now - 1) } }
+                seek.snapTo(now)
             }
             throw e
         }
     }
-    val c = MaterialTheme.colorScheme
-    val edge = RoundedCornerShape(32.dp)
-    rememberTransition(seek, "screens").AnimatedContent(
+    rememberTransition(seek, "steps").AnimatedContent(
         modifier,
         transitionSpec = {
+            // Even here, so that it stays under the finger. How it speeds up is said above.
+            val even = tween<IntOffset>(SLIDE, easing = LinearEasing)
+            val way = if (targetState > initialState) 1 else -1
             if (still) {
                 EnterTransition.None togetherWith ExitTransition.None
-            } else if (leaving) {
-                val out = scaleOut(tween(GO, easing = LinearEasing), 0.8f) + fadeOut(tween(GO / 2, GO / 2)) +
-                    slideOutHorizontally(tween(GO, easing = LinearEasing)) { if (toRight) it / 8 else -it / 8 }
-                (scaleIn(tween(GO), 0.95f) + fadeIn(tween(GO / 3))).togetherWith(out).apply { targetContentZIndex = low }
             } else {
-                forth()
+                slideInHorizontally(even) { it * way } togetherWith slideOutHorizontally(even) { -it * way }
             }
         },
-    ) { s ->
-        // The one that leaves is a card on top of the other.
-        val card = leaving && transition.targetState != EnterExitState.Visible
-        Box(if (card) Modifier.shadow(12.dp, edge).background(c.background).border(1.dp, c.outlineVariant, edge) else Modifier) { content(s) }
-    }
+    ) { content(it) }
 }
 
-/** How long going back takes, in ms, and how much of that a finger alone can do. */
-private const val GO = 360
-private const val HELD = 0.5f
+/** How long one step takes, in ms, and how much of it a finger alone can do. */
+private const val SLIDE = 260
+private const val HELD = 0.4f
 
 /** Things below each other. The gap before one that comes or goes grows and shrinks with it. */
 @Composable

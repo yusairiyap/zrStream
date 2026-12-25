@@ -50,15 +50,15 @@ pub fn edit_look(cx: &mut App, f: impl FnOnce(&mut Look)) {
     crate::theme::apply(&l, cx);
 }
 
-/// Words about the other device: it is a phone, unless something else is connected.
+/// Words about the other device, written for a phone. Before one is connected it can be anything.
 pub fn their(text: &str, cx: &App) -> SharedString {
     let h = hub(cx);
     let h = h.read(cx);
-    let here = || h.snap.devices.iter().find(|d| d.online).map(|d| d.kind);
-    match h.link().map(|l| l.kind).or_else(here) {
+    match h.link().map(|l| l.kind) {
+        None => reword(text, "other device", "Other device"),
         Some(Kind::Tablet) => reword(text, "tablet", "Tablet"),
         Some(Kind::Pc) => reword(text, "other PC", "Other PC"),
-        _ => text.into(),
+        Some(Kind::Phone) => text.into(),
     }
     .into()
 }
@@ -211,11 +211,11 @@ impl Mode {
 
     pub fn name(self) -> &'static str {
         match self {
-            Mode::Play => "PC to phone",
-            Mode::Mic => "Phone as mic",
-            Mode::Hear => "Phone to PC",
+            Mode::Play => "Play there",
+            Mode::Mic => "Use its mic",
+            Mode::Hear => "Listen here",
             Mode::Headset => "Headset",
-            Mode::Talk => "PC mic to phone",
+            Mode::Talk => "Be its mic",
         }
     }
 
@@ -233,7 +233,7 @@ impl Mode {
         match self {
             Mode::Play => IconName::Speaker,
             Mode::Mic => IconName::Mic,
-            Mode::Hear => IconName::Smartphone,
+            Mode::Hear => IconName::Volume2,
             Mode::Headset => IconName::Headphones,
             Mode::Talk => IconName::Radio,
         }
@@ -398,7 +398,7 @@ mod tests {
     #[test]
     fn a_tablet_is_not_called_a_phone() {
         let r = |t| reword(t, "tablet", "Tablet");
-        assert_eq!(r("Phone as mic"), "Tablet as mic");
+        assert_eq!(r("Phone here"), "Tablet here");
         assert_eq!(r("The phone's microphone and headphones"), "The tablet's microphone and headphones");
         assert_eq!(reword("On the phone", "other PC", "Other PC"), "On the other PC");
         assert_eq!(r("honey, no telephone"), "honey, no telephone");

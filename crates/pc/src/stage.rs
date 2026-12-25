@@ -286,7 +286,7 @@ impl Render for Stage {
         let (name, kind, os) = match (&link, &calling) {
             (Some(l), _) => (l.name.clone(), l.kind, l.os.clone()),
             (_, Some(c)) => (c.name.clone(), Kind::Phone, String::new()),
-            _ => ("Your phone".into(), Kind::Phone, String::new()),
+            _ => ("Other device".into(), Kind::Phone, String::new()),
         };
         let there = link.is_some() || calling.is_some() || self.show;
         let (w, high) = match kind {
@@ -347,7 +347,7 @@ impl Render for Stage {
                 Some(_) => format!("{} on {name}", c.step),
                 None => format!("{} {name}", c.step),
             },
-            _ => "Pick a device, or scan the code with your phone".into(),
+            _ => "Pick a device, or scan the code".into(),
         };
         let delay = link.as_ref().filter(|_| live).and_then(delay_of);
         let good = |d: f32| {

@@ -39,9 +39,6 @@ fun String.about(other: Kind?): String {
     return THE_PC.replace(this, "the $name")
 }
 
-/** What a mode is called, and what it does, with the device it is for. */
-fun Mode.title(other: Kind? = Hub.other) = title.about(other)
-
 fun Mode.line(other: Kind? = Hub.other) = line.mine.about(other)
 
 /** What the whole app looks at: a fresh picture of the core, and the settings. */
@@ -59,11 +56,10 @@ object Hub {
     var picked by mutableStateOf<String?>(null)
     val link by derivedStateOf { snap.links.find { it.peer == picked } ?: snap.links.firstOrNull() }
 
-    /** What the other one is: connected, about to be, or the only kind around. Nothing when there are several. */
+    /** What the other one is, once there is one. Before that it can be anything. */
     val other: Kind? by derivedStateOf {
         val calling = snap.calling?.id?.let { id -> snap.devices.find { it.id == id } }
-        val around = snap.devices.filter { it.online }.map { it.kind }.distinct()
-        link?.kind ?: calling?.kind ?: if (around.isEmpty()) Kind.PC else around.singleOrNull()
+        link?.kind ?: calling?.kind
     }
     val look by derivedStateOf {
         config.look["android"]?.let { runCatching { json.decodeFromJsonElement<Look>(it) }.getOrNull() } ?: Look()

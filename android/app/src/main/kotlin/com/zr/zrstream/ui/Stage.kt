@@ -137,7 +137,8 @@ fun Stage(modifier: Modifier = Modifier, high: Dp = 172.dp, show: Boolean = fals
     val into = mode?.way?.take != null
     val live = show || link != null && !link.paused
     val pulse = rememberPulse(link, calling != null, signs.motion && look.visual != Visual.CALM, show)
-    val other = Hub.other ?: Kind.PC
+    // Nobody yet: something between a phone and a screen, which then grows into what it is.
+    val other = Hub.other ?: Kind.TABLET
     val me = Hub.snap.me
 
     // Lines come, go and change colour instead of being there at once.
@@ -184,7 +185,7 @@ fun Stage(modifier: Modifier = Modifier, high: Dp = 172.dp, show: Boolean = fals
                 }
             }
             Under(left.wide(high, span) / 2, span - mine.wide(high, span) / 2, span) {
-                Name(link?.name ?: calling?.name ?: if (Hub.other == Kind.PC) "Your computer" else "the PC".about(Hub.other).removePrefix("the ").replaceFirstChar { it.uppercase() })
+                Name(link?.name ?: calling?.name ?: "Other device")
                 Name(me.name.ifEmpty { "This phone".mine })
             }
         }

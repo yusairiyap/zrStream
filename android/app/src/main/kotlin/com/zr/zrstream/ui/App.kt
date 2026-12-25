@@ -1,5 +1,6 @@
 package com.zr.zrstream.ui
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -102,11 +103,11 @@ fun App(gate: Gate, first: Page = Page.HOME) {
                             }
                             Spacer(Modifier.weight(1f))
                         }
-                        Pages(page, { page = it }, gate, Modifier.weight(1f))
+                        Pages(page, gate, Modifier.weight(1f))
                     }
                 } else {
                     Column {
-                        Pages(page, { page = it }, gate, Modifier.weight(1f).statusBarsPadding())
+                        Pages(page, gate, Modifier.weight(1f).statusBarsPadding())
                         ShortNavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
                             for (p in Page.entries) {
                                 ShortNavigationBarItem(p == page, { page = p }, { Icon(p.icon, null) }, { Text(p.title) })
@@ -126,13 +127,15 @@ fun App(gate: Gate, first: Page = Page.HOME) {
 private fun SnackHost() = Box(Modifier.fillMaxSize().safeDrawingPadding(), Alignment.BottomCenter) { SnackbarHost(Talk.host) }
 
 @Composable
-private fun Pages(page: Page, onPage: (Page) -> Unit, gate: Gate, modifier: Modifier) {
+private fun Pages(page: Page, gate: Gate, modifier: Modifier) {
     val m = MaterialTheme.motionScheme
-    Screens(
-        page, Page.HOME.takeIf { page != it }, { onPage(Page.HOME) }, modifier,
-        forth = {
+    // Pages are beside each other, not on top: going back leaves the app from any of them.
+    AnimatedContent(
+        page, modifier,
+        transitionSpec = {
             (fadeIn(m.defaultEffectsSpec()) + slideInVertically(m.defaultSpatialSpec()) { it / 24 }) togetherWith fadeOut(m.fastEffectsSpec())
         },
+        label = "page",
     ) { p ->
         // Every page starts at its top.
         key(p) {

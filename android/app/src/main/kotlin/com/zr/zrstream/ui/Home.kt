@@ -2,7 +2,6 @@ package com.zr.zrstream.ui
 
 import android.Manifest
 import android.os.Build
-import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -70,7 +69,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.movableContentOf
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -79,7 +77,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.platform.LocalContext
@@ -100,7 +97,6 @@ import com.zr.zrstream.Source
 import com.zr.zrstream.Way
 import com.zr.zrstream.line
 import com.zr.zrstream.mine
-import com.zr.zrstream.title
 import kotlin.math.roundToInt
 
 fun iconOf(k: Kind) = when (k) {
@@ -155,7 +151,7 @@ private fun Modes(gate: Gate) {
         for (pair in shown.chunked(2)) {
             Row(Modifier.height(IntrinsicSize.Min), Arrangement.spacedBy(8.dp)) {
                 for (m in pair) {
-                    Tile(m.title(), m.line(), iconOf(m), m == now, Modifier.weight(1f).fillMaxHeight().arrive()) {
+                    Tile(m.title, m.line(), iconOf(m), m == now, Modifier.weight(1f).fillMaxHeight().arrive()) {
                         Hub.editLook { copy(mode = m) }
                         if (link != null) gate.pass(m.way) { Hub.way(link.peer, m) }
                     }
@@ -439,26 +435,10 @@ fun Questions(gate: Gate) {
     }
     val text = if (source == null) "Say yes only if it shows the same code. You are asked once for each device." else "Android asks once more after this."
     fun yes(always: Boolean) = gate.pass(Way(give = source)) { Hub.answer(a.id, true, always) }
-    // Going back is a no, and shows it on the way.
-    var pulled by remember(a.id) { mutableFloatStateOf(0f) }
-    val still = !LocalSigns.current.motion
     AlertDialog(
         { Hub.answer(a.id, false) },
-        modifier = Modifier.graphicsLayer {
-            scaleX = 1f - 0.1f * pulled
-            scaleY = scaleX
-            alpha = 1f - 0.3f * pulled
-        },
         icon = { Icon(iconOf(a.kind), null) }, title = { Text(title) },
         text = {
-            PredictiveBackHandler { events ->
-                try {
-                    events.collect { if (!still) pulled = it.progress }
-                    Hub.answer(a.id, false)
-                } finally {
-                    pulled = 0f
-                }
-            }
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 a.code?.let { Text(it, style = MaterialTheme.typography.displaySmall, color = MaterialTheme.colorScheme.primary) }
                 Text(text, Modifier.widthIn(max = 320.dp))

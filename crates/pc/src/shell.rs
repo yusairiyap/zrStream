@@ -403,7 +403,7 @@ impl Shell {
                         .text_color(k.muted)
                         .child(icon(IconName::Radar).size(rems(1.4)))
                         .child(div().text_xs().flex_1().min_w_0().child(
-                            "Looking for devices. Open zrStream on your phone, on the same Wi-Fi, \
+                            "Looking for devices. Open zrStream there, on the same Wi-Fi, \
                              its hotspot or a USB cable.",
                         )),
                 )
@@ -503,9 +503,7 @@ impl Shell {
                         }
                     })
                     .child(icon(m.icon()).size(rems(1.3)))
-                    .child(
-                        div().pt_1().text_sm().font_weight(FontWeight::SEMIBOLD).child(their(m.name(), cx)),
-                    )
+                    .child(div().pt_1().text_sm().font_weight(FontWeight::SEMIBOLD).child(m.name()))
                     .child(div().text_xs().opacity(0.75).child(their(m.line(), cx)))
                     .on_click(move |_, _, cx| hub::choose(m, cx))
                     .test_support()

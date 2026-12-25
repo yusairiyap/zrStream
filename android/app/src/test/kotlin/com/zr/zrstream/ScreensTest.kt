@@ -15,6 +15,8 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -154,7 +156,7 @@ class ScreensTest {
         val l = s.links.first().copy(name = "Galaxy Tab", kind = Kind.TABLET, os = "Android 16")
         Hub.snap = s.copy(links = listOf(l), devices = s.devices.take(1).map { it.copy(id = l.peer, name = l.name, kind = Kind.TABLET, linked = true, online = true) })
         page(Page.HOME, Level.BASIC, "with-tablet")
-        rule.onNodeWithText("Hear the tablet").assertExists()
+        rule.onNodeWithText("Plays the tablet's sound").assertExists()
         // The tablet hears this phone and speaks to it, which this phone would not pick by itself.
         Hub.snap = Hub.snap.copy(links = listOf(l.copy(give = l.give?.copy(lane = Lane(Source.SYSTEM)), take = l.take?.copy(lane = Lane(Source.MIC)))))
         shot("with-tablet-back")
@@ -162,7 +164,7 @@ class ScreensTest {
         noPc()
         Hub.snap = Hub.snap.copy(links = listOf(l.copy(name = "Pixel 8", kind = Kind.PHONE)))
         shot("with-phone")
-        rule.onNodeWithText("Hear the other phone").assertExists()
+        rule.onNodeWithText("Plays the other phone's sound").assertExists()
         noPc()
     }
 
@@ -170,7 +172,7 @@ class ScreensTest {
         val some = connected().devices.first().copy(linked = false, online = true)
         Hub.snap = Snapshot(me = Hub.snap.me, devices = listOf(some.copy(id = "a", kind = Kind.PC), some.copy(id = "b", kind = Kind.TABLET)))
         page(Page.HOME, Level.BASIC, "several")
-        rule.onNodeWithText("Hear the other device").assertExists()
+        rule.onNodeWithText("Plays the other device's sound").assertExists()
     }
 
     private fun texts() = rule.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Text), useUnmergedTree = true).fetchSemanticsNodes()
@@ -225,38 +227,17 @@ class ScreensTest {
         }
     }
 
-    /** Going back shows where it leads while the finger is still there, and only goes there if it lets go. */
-    @Test fun backFollowsTheFinger() {
+    /** Pages are beside each other: back leaves the app from any of them, which Android does and shows by itself. */
+    @Test fun backLeavesFromEveryPage() {
         val back = gestures(Page.SOUND)
-        fun pull() {
-            rule.runOnUiThread { back().dispatchOnBackStarted(finger(0f)) }
-            for (i in 1..10) {
-                rule.runOnUiThread { back().dispatchOnBackProgressed(finger(i / 10f)) }
-                rule.mainClock.advanceTimeBy(32)
-            }
+        for (p in listOf("Sound", "Quality", "Test", "Settings", "Home")) {
+            rule.onAllNodesWithText(p).onLast().performClick()
+            rule.mainClock.advanceTimeBy(1000)
+            assertFalse(p, back().hasEnabledCallbacks())
         }
-        rule.onNodeWithText("Devices").assertDoesNotExist()
-        pull()
-        rule.onNodeWithText("Devices").assertExists()
-        rule.onNodeWithText("Equaliser").assertExists()
-        film("back-half")
-        rule.runOnUiThread { back().dispatchOnBackCancelled() }
-        rule.mainClock.advanceTimeBy(1000)
-        rule.onNodeWithText("Devices").assertDoesNotExist()
-        rule.onNodeWithText("Equaliser").assertExists()
-        film("back-stayed")
-        pull()
-        rule.runOnUiThread { back().onBackPressed() }
-        rule.mainClock.advanceTimeBy(48)
-        film("back-going")
-        rule.mainClock.advanceTimeBy(1000)
-        rule.onNodeWithText("Equaliser").assertDoesNotExist()
-        rule.onNodeWithText("Devices").assertExists()
-        // From here Android closes the app, and shows that by itself.
-        assertFalse(back().hasEnabledCallbacks())
     }
 
-    /** The welcome goes back a step at a time, each under the one before. */
+    /** In the welcome, back slides to the step before, under the finger or by itself. */
     @Test fun backInTheWelcome() {
         Hub.snap = Snapshot(me = Hub.snap.me)
         look { copy(welcomed = false, motion = true) }
@@ -266,18 +247,37 @@ class ScreensTest {
             rule.onNodeWithText(t).performClick()
             rule.mainClock.advanceTimeBy(1000)
         }
-        repeat(2) {
-            assertTrue(back().hasEnabledCallbacks())
-            rule.runOnUiThread {
-                back().dispatchOnBackStarted(finger(0f))
-                back().dispatchOnBackProgressed(finger(0.6f))
-            }
-            rule.mainClock.advanceTimeBy(100)
-            film("back-welcome-$it")
-            rule.runOnUiThread { back().onBackPressed() }
-            rule.mainClock.advanceTimeBy(1000)
+        val third = "Not on it yet?"
+        fun left(t: String) = rule.onNodeWithText(t).fetchSemanticsNode().positionInRoot.x
+        val home = left(third)
+        fun pull() = (1..10).forEach { i ->
+            rule.runOnUiThread { if (i == 1) back().dispatchOnBackStarted(finger(0f)) else back().dispatchOnBackProgressed(finger(i / 10f)) }
+            rule.mainClock.advanceTimeBy(16)
         }
+        pull()
+        assertTrue(left(third) > home + 100 && left("What first?") < home)
+        film("back-welcome")
+        rule.runOnUiThread { back().dispatchOnBackCancelled() }
+        rule.mainClock.advanceTimeBy(300)
+        assertEquals(home, left(third), 1f)
+        rule.onNodeWithText("What first?").assertDoesNotExist()
+        pull()
+        rule.runOnUiThread { back().onBackPressed() }
+        // Quick once the finger lets go.
+        var took = 0
+        while (rule.onAllNodesWithText(third).fetchSemanticsNodes().isNotEmpty()) {
+            rule.mainClock.advanceTimeBy(16)
+            took += 16
+            assertTrue("still there after $took ms", took < 300)
+        }
+        rule.onNodeWithText("What first?").assertExists()
+        // A tap on back, without a gesture.
+        rule.runOnUiThread { back().onBackPressed() }
+        rule.mainClock.advanceTimeBy(100)
+        film("back-tapped")
+        rule.mainClock.advanceTimeBy(300)
         rule.onNodeWithText("Let's go").assertExists()
+        rule.onNodeWithText("What first?").assertDoesNotExist()
         assertFalse(back().hasEnabledCallbacks())
     }
 

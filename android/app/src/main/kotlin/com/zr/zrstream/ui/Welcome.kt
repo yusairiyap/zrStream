@@ -2,11 +2,6 @@ package com.zr.zrstream.ui
 
 import android.content.Intent
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -57,7 +52,6 @@ import com.zr.zrstream.Level
 import com.zr.zrstream.Mode
 import com.zr.zrstream.line
 import com.zr.zrstream.mine
-import com.zr.zrstream.title
 
 private const val STEPS = 4
 
@@ -68,22 +62,14 @@ fun Welcome(gate: Gate, first: Int = 0) {
     val done = { Hub.editLook { copy(welcomed = true) } }
     // Whoever connects from the other side has nothing left to do here.
     LaunchedEffect(Hub.link != null) { if (Hub.link != null && step < 3) step = 3 }
-    val m = MaterialTheme.motionScheme
     Column(Modifier.fillMaxSize().safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.fillMaxWidth().padding(20.dp, 20.dp, 20.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             Dots(step)
             Box(Modifier.height(48.dp)) { Beside(step < 3) { TextButton(done) { Text("Skip") } } }
         }
-        Screens(
-            step, (step - 1).takeIf { it >= 0 }, { step-- }, Modifier.weight(1f),
-            forth = {
-                val way = if (targetState > initialState) 1 else -1
-                (slideInHorizontally(m.defaultSpatialSpec()) { it / 4 * way } + fadeIn(m.defaultEffectsSpec())) togetherWith
-                    (slideOutHorizontally(m.defaultSpatialSpec()) { -it / 4 * way } + fadeOut(m.fastEffectsSpec()))
-            },
-        ) { s ->
+        Steps(step, { step-- }, Modifier.weight(1f)) { s ->
             Box(Modifier.fillMaxSize().padding(20.dp, 0.dp, 20.dp, 20.dp), Alignment.TopCenter) { Box(Modifier.widthIn(max = 560.dp)) { when (s) {
-                0 -> Step("Your PC and your phone, one sound".mine, "Hear the computer on this phone, or make the phone its microphone. Free, without ads, and nothing leaves your network.".mine + " It works between phones and tablets too.", "Let's go", { step = 1 }) {
+                0 -> Step("Your devices, one sound", "Hear another device on this phone, or be its microphone.".mine + " Any mix of PCs, phones and tablets. Free, without ads, and nothing leaves your network.", "Let's go", { step = 1 }) {
                     Pane { Stage(high = 210.dp, show = true) }
                 }
                 1 -> Step("What first?", "You can switch at any time.", "Next", { step = 2 }) {
@@ -129,7 +115,7 @@ private fun Wish(m: Mode) {
         Row(Modifier.padding(16.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
             Icon(iconOf(m), null, Modifier.size(28.dp))
             Column {
-                Text(m.title(), style = MaterialTheme.typography.titleMedium)
+                Text(m.title, style = MaterialTheme.typography.titleMedium)
                 Text(m.line(), style = MaterialTheme.typography.bodyMedium)
             }
         }

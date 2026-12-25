@@ -9,7 +9,7 @@
 
 # zrStream
 
-Hear your PC on your phone. Make your phone the PC's microphone. Play the phone on the PC's speakers. Or do both at once and call it a **wireless headset**. Phones and tablets, with as little delay as your network allows.
+Sound between your devices, in any mix of PCs, phones and tablets. Hear one on another, use one as the microphone of another, or do both at once and call it a **wireless headset**. With as little delay as your network allows.
 
 ## Start in a minute
 
@@ -21,7 +21,7 @@ After that they find each other by themselves.
 
 ## What you can do
 
-- 🎧 **Four ways, one tap each.** PC to phone, phone as microphone, phone to PC, or headset: both together.
+- 🎧 **Four ways, one tap each.** Listen here, play there, be its microphone, or headset: both together.
 - 🔁 **Phone to phone, too.** Or phone to tablet, either way round, without a PC. Scan the code of one with the other, even without a router: *More* has a Wi-Fi of its own.
 - 📱 **Several devices at once.** One PC on many phones, or many PCs on one phone, each with its own volume and pause.
 - 🎚️ **Presets that mean something.** Auto, Gaming, Movies, Hi-Fi, Voice, Rock solid and Battery saver. Move any slider and it becomes your own.

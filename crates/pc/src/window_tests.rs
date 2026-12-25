@@ -99,7 +99,7 @@ fn the_welcome_leads_to_the_app(cx: &mut TestAppContext) {
     let (w, shell) = open("welcome", cx);
     cx.update(|cx| hub::edit_look(cx, |l| l.seen_welcome = false));
     cx.run_until_parked();
-    click(w, "Phone as mic", cx);
+    click(w, "Use its mic", cx);
     click(w, "next", cx);
     cx.read(|cx| {
         assert_eq!((look(cx).mode, shell.read(cx).step), (Mode::Mic, 1));
