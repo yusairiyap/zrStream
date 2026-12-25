@@ -1,0 +1,10 @@
+#!/bin/bash
+# Gradle with a short answer: only Kotlin errors, failed tests and the result.
+# The whole log is in android/build/gw.log. LINES_MAX=200 shows more.
+cd "$(dirname "$0")/../android" || exit 1
+export ANDROID_HOME=${ANDROID_HOME:-/opt/android}
+mkdir -p build
+./gradlew -I ../tools/mirror.init.gradle --console=plain "$@" > build/gw.log 2>&1
+r=$?
+grep -a -E "^e: |^error|FAILED|^BUILD|went wrong|tests completed" -A3 build/gw.log | sed "s#file://$PWD/##" | head -"${LINES_MAX:-60}"
+exit $r

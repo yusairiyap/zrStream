@@ -1,0 +1,263 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - name: Linux libraries for windows and sound
+        run: >
+          sudo apt-get update && sudo apt-get install -y
+          libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libx11-xcb-dev
+          libwayland-dev libfontconfig-dev libssl-dev libasound2-dev
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+      - run: cargo build -p zrstream-core --features demo --example pretend
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pretend
+          path: target/debug/examples/pretend
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -p zrstream-core
+      - run: cargo build --release --locked -p zrstream
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zrStream-windows
+          path: target/release/zrstream.exe
+          if-no-files-found: error
+      # Scanners distrust what is new and not signed. This says what Windows' own one makes of it, and
+      # the sum lets anyone compare the file they have with the one that was built here.
+      - name: Scan it for viruses
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path target/release/zrstream.exe).Path
+          (Get-FileHash $exe -Algorithm SHA256).Hash
+          $mp = Get-ChildItem "$env:ProgramData\Microsoft\Windows Defender\Platform\*\MpCmdRun.exe", "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" -ErrorAction SilentlyContinue | Select-Object -Last 1
+          if (-not $mp) { "No scanner here"; exit 0 }
+          Get-MpComputerStatus | Format-List AMServiceEnabled, AntivirusEnabled, AntivirusSignatureVersion, RealTimeProtectionEnabled
+          & $mp -SignatureUpdate | Select-Object -Last 2
+          & $mp -Scan -ScanType 3 -File $exe -DisableRemediation
+          "exit $LASTEXITCODE"
+          exit 0
+      - name: Start out of sight, and come up when started again
+        shell: pwsh
+        run: |
+          $env:ZRSTREAM_HOME = "$env:RUNNER_TEMP\hidden"
+          mkdir $env:ZRSTREAM_HOME | Out-Null
+          '{"look":{"pc":{"tray":true,"seen_welcome":true}}}' | Set-Content "$env:ZRSTREAM_HOME\zrstream.json"
+          $exe = 'target/release/zrstream.exe'
+          $p = Start-Process $exe -ArgumentList '--hidden' -PassThru
+          Start-Sleep 6
+          $p.Refresh()
+          "running: $(-not $p.HasExited), window: $($p.MainWindowHandle)"
+          if ($p.HasExited -or $p.MainWindowHandle -ne 0) { exit 1 }
+          Start-Process $exe -Wait
+          Start-Sleep 3
+          $p.Refresh()
+          Add-Type 'using System; using System.Runtime.InteropServices; public struct R { public int L, T, R2, B; } public class W { [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r); }'
+          $r = New-Object R
+          [W]::GetWindowRect($p.MainWindowHandle, [ref]$r) | Out-Null
+          "running: $(-not $p.HasExited), window: $($p.MainWindowHandle), $($r.R2 - $r.L) x $($r.B - $r.T)"
+          $good = -not $p.HasExited -and $p.MainWindowHandle -ne 0 -and ($r.R2 - $r.L) -gt 800
+          if (-not $p.HasExited) { Stop-Process $p }
+          exit [int](-not $good)
+      # What only Windows has, and the window without showing it.
+      - run: cargo test -p zrstream
+      # The runner has no sound of its own. This gives it a virtual cable: what is played into one
+      # end comes out of the other. After the upload, so that nothing of it gets near the exe.
+      - uses: LABSN/sound-ci-helpers@v1
+      - name: Play and listen for real, over and over
+        shell: pwsh
+        run: |
+          # What programs play is heard without the one that listens, so another one has to play.
+          $hum = Start-Process target/release/zrstream.exe -ArgumentList '--hum' -PassThru
+          $p = Start-Process target/release/zrstream.exe -ArgumentList '--try-sound','sound.txt' -PassThru -Wait
+          if (-not $hum.HasExited) { Stop-Process $hum }
+          Get-Content sound.txt
+          # Silence has to come in as well, or every pause in the music counts as a hole.
+          Start-Process target/release/zrstream.exe -ArgumentList '--try-sound','silence.txt' -Wait
+          "Nothing plays:"; Get-Content silence.txt
+          # The floating numbers, on a real desktop: seen, on top, and in nobody's way.
+          $f = Start-Process target/release/zrstream.exe -ArgumentList '--try-float','float' -PassThru -Wait
+          "Floating numbers:"; Get-Content float.txt
+          if ($f.ExitCode) { exit $f.ExitCode }
+          exit $p.ExitCode
+      # Computers have speakers at all kinds of rates, and Windows crackles when it has to change that.
+      - name: Listen for soft ticks, at every rate a speaker may have
+        shell: pwsh
+        run: |
+          Add-Type @'
+          using System; using System.Runtime.InteropServices;
+          [ComImport, Guid("f8679f50-850a-41cf-9c72-430f290290c8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+          public interface IPolicyConfig {
+            [PreserveSig] int GetMixFormat([MarshalAs(UnmanagedType.LPWStr)] string id, out IntPtr f);
+            [PreserveSig] int GetDeviceFormat([MarshalAs(UnmanagedType.LPWStr)] string id, int usual, out IntPtr f);
+            [PreserveSig] int ResetDeviceFormat([MarshalAs(UnmanagedType.LPWStr)] string id);
+            [PreserveSig] int SetDeviceFormat([MarshalAs(UnmanagedType.LPWStr)] string id, IntPtr device, IntPtr mix);
+          }
+          public static class Speaker {
+            static IntPtr At(IntPtr f, int rate) {
+              Marshal.WriteInt32(f, 4, rate); Marshal.WriteInt32(f, 8, rate * Marshal.ReadInt16(f, 12)); return f;
+            }
+            public static string Set(string id, int rate) {
+              var p = (IPolicyConfig)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("870af99c-171d-4f9e-af0d-e63df40c2bc9")));
+              IntPtr d, m;
+              int a = p.GetDeviceFormat(id, 0, out d), b = p.GetMixFormat(id, out m);
+              return a.ToString("x") + " " + b.ToString("x") + " " + p.SetDeviceFormat(id, At(d, rate), At(m, rate)).ToString("x");
+            }
+          }
+          '@
+          $id = (Get-PnpDevice -Class AudioEndpoint | Where-Object FriendlyName -Like 'Speakers (VB-Audio*' | Select-Object -First 1).InstanceId -replace '.*MMDEVAPI\\', ''
+          $bad = 0
+          # The speaker's rate, and that of the program that plays.
+          foreach ($r in @(48000, 48000), @(48000, 44100), @(44100, 44100), @(44100, 48000), @(96000, 96000), @(96000, 44100), @(192000, 192000)) {
+            "--- speaker at $($r[0]), program at $($r[1]): $([Speaker]::Set($id.ToLower(), $r[0]))"
+            Start-Sleep 1
+            $hum = Start-Process target/release/zrstream.exe -ArgumentList '--hum', $r[1] -PassThru
+            Start-Sleep 1
+            $t = Start-Process target/release/zrstream.exe -ArgumentList '--try-ticks','ticks.txt' -PassThru -Wait
+            if (-not $hum.HasExited) { Stop-Process $hum }
+            Get-Content ticks.txt
+            # A program at another rate goes through Windows' changing for everyone.
+            if ($t.ExitCode -and $r[0] -eq $r[1]) { $bad = 1 }
+          }
+          exit $bad
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          # The screen tests run Android 16, which wants this one.
+          java-version: "21"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: android
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          # Otherwise only main keeps what it downloaded, and Maven Central turns away who asks too often.
+          cache-read-only: false
+      # The Android that the screen tests run on, which they fetch from Maven Central by themselves.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('android/app/build.gradle.kts') }}
+          restore-keys: robolectric-
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+      - name: Android NDK and platform
+        run: |
+          rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+          ndk=$(sed -n 's/.*ndkVersion = "\(.*\)"/\1/p' android/app/build.gradle.kts)
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$ndk" "platforms;android-37.2" > /dev/null
+      # With these secrets every build has the same signature and installs over the last one.
+      - name: Signing key
+        working-directory: android
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE" ]; then echo "::notice::No keystore in the secrets, signing with a debug key"; exit 0; fi
+          echo "$KEYSTORE" | base64 -d > release.jks
+          printf 'storeFile=release.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' "$PASSWORD" "$ALIAS" "$KEY_PASSWORD" > key.properties
+      - run: ./gradlew --no-daemon testDebugUnitTest :app:assembleRelease :tone:assembleDebug
+        working-directory: android
+      - name: Check the signature
+        run: |
+          cp android/app/build/outputs/apk/release/app-release.apk zrStream.apk
+          "$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)" verify --print-certs zrStream.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zrStream-android
+          path: zrStream.apk
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tone
+          path: android/tone/build/outputs/apk/debug/tone-debug.apk
+          if-no-files-found: error
+
+  # The finished app on an emulator, playing sound from a pretend computer and lending it its
+  # microphone. See tools/phone-test.sh.
+  phone:
+    if: github.event_name == 'pull_request' || startsWith(github.ref, 'refs/tags/v')
+    needs: [check, android]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+          pattern: "{pretend,tone,zrStream-android}"
+      - name: Let the emulator use the processor directly
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          chmod +x pretend
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_7
+          emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: tools/phone-test.sh zrStream.apk ./pretend tone-debug.apk
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phone-test
+          path: phone-test
+
+  # Push a tag like v0.2.0 to publish both apps on the Releases page.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [check, windows, android, phone]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+          pattern: zrStream-*
+      - name: Publish, with this version's part of the changelog as notes
+        run: |
+          mv zrstream.exe zrStream.exe
+          awk -v v="## ${GITHUB_REF_NAME#v}" '$0 == v { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > notes.md
+          grep -q . notes.md
+          gh release create "$GITHUB_REF_NAME" zrStream.exe zrStream.apk --title "zrStream ${GITHUB_REF_NAME#v}" --notes-file notes.md
+        env:
+          GH_TOKEN: ${{ github.token }}
