@@ -9,8 +9,10 @@ const STEPS: usize = 1200;
 /// The floor is the least of this many half seconds.
 const FLOORS: usize = 24;
 const FLOOR_US: i64 = 500_000;
-/// Old packets count for less and less.
+/// Old packets count for less and less. Who wants nearly all of them in time also wants it to
+/// remember for longer: Wi-Fi hiccups come back every now and then.
 const FADE_US: f64 = 8_000_000.;
+const LONG_US: f64 = 12_000_000.;
 /// Nothing is known at first, so be careful, and less so as time goes by.
 const CAREFUL_US: i64 = 15_000;
 const LEARNT_US: i64 = 3_000_000;
@@ -87,7 +89,8 @@ impl Aim {
             self.first_at = now;
         }
         if self.known() {
-            self.weight *= ((now - self.seen_at).max(0) as f64 / FADE_US).exp();
+            let fade = if self.share >= 0.995 { LONG_US } else { FADE_US };
+            self.weight *= ((now - self.seen_at).max(0) as f64 / fade).exp();
             self.jitter += ((transit - self.last).abs() as f64 - self.jitter) / 16.;
         }
         (self.last, self.seen_at) = (transit, now);

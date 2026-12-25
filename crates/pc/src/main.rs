@@ -3,6 +3,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod adb;
+#[cfg(windows)]
+mod apps;
 mod frost;
 mod hub;
 mod keys;
@@ -126,6 +128,9 @@ fn main() {
     let mut args = std::env::args_os().skip(1);
     let first = args.next();
     let hidden = first.as_ref().is_some_and(|a| a == tray::HIDDEN);
+    if first.as_ref().is_some_and(|a| a == "--hum") {
+        std::process::exit(sound::hum(60).is_err() as i32);
+    }
     if first.is_some_and(|a| a == "--try-sound") {
         let (good, said) = sound::try_out();
         let _ = std::fs::write(args.next().unwrap_or("zrstream-sound.txt".into()), said);

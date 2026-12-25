@@ -25,7 +25,7 @@ crates/core     the engine, no UI and no real devices. Both apps are thin around
 crates/pc       the Windows app
   hub.rs          Hub: engine + Snapshot + Look. Views read it and call `send`, `edit`, `edit_look`. Mode = the big choices.
   shell.rs        the window and all pages; stage.rs the picture; welcome.rs the first start; knobs.rs sliders
-  sound.rs win.rs adb.rs tray.rs   cpal and loopback; Windows only parts; USB debugging; the icon by the clock, starting with Windows
+  sound.rs apps.rs win.rs adb.rs tray.rs   cpal and loopback; what programs play, before the speaker's effects; Windows only parts; USB debugging; the icon by the clock, starting with Windows
   keys.rs         shortcuts that work in any program
   theme.rs ui.rs frost.rs   Skin has all colours; small helpers
 crates/android  the same engine for the phone: lib.rs is JNI (JSON in and out), sound.rs is AAudio

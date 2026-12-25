@@ -10,6 +10,8 @@ pub const EVERY_US: u32 = 5000;
 pub const SIZE: u16 = 260;
 /// Speakers and microphones add about this much, in ms.
 pub const DEVICES_MS: f32 = 14.;
+/// And a phone this much more on the way that has its own sound effects.
+pub const EFFECTS_MS: f32 = 80.;
 
 /// Test packets that went one way.
 #[derive(Clone, Debug, Default)]
@@ -124,6 +126,7 @@ impl Trace {
         let dropouts = if counted > 0 { holes as f32 / minutes } else { 999. };
         let codec_ms = if t.codec == Codec::Opus { 2.5 } else { 0. };
         let frame_ms = t.frame_us() as f32 / 1000.;
+        let devices_ms = DEVICES_MS + if t.fast_path { 0. } else { EFFECTS_MS };
         let hold_ms = hold_sum as f32 / counted.max(1) as f32 / 1000.;
         // One dropout in a few seconds may well be the only one for long, so it counts as if the
         // test took at least this long.
@@ -133,7 +136,7 @@ impl Trace {
             preset: id.into(),
             name: name.into(),
             score: score.round() as u32,
-            delay_ms: hold_ms + frame_ms + codec_ms + DEVICES_MS + rtt_us as f32 / 2000.,
+            delay_ms: hold_ms + frame_ms + codec_ms + devices_ms + rtt_us as f32 / 2000.,
             dropouts,
         }
     }

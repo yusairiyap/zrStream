@@ -4,6 +4,7 @@ use crate::ui::*;
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use zrstream_core::dsp::SoundConfig;
 use zrstream_core::engine::{Command, Engine, LinkView, Snapshot};
 use zrstream_core::host::Devices;
 use zrstream_core::model::{Kind, Level, Source, Way};
@@ -33,6 +34,34 @@ pub fn edit(cx: &mut App, f: impl FnOnce(&mut Config)) {
     hub(cx).update(cx, |h, cx| {
         h.engine.edit(f);
         h.config = h.engine.config();
+        cx.notify();
+    });
+}
+
+/// The equaliser, balance and all that where the sound is heard: here, or on the other device.
+pub fn sound(cx: &App) -> SoundConfig {
+    let h = hub(cx);
+    let h = h.read(cx);
+    h.link().and_then(|l| l.sound_there()).unwrap_or(&h.config.sound).clone()
+}
+
+pub fn sound_there(cx: &App) -> bool {
+    hub(cx).read(cx).link().is_some_and(|l| l.sound_there().is_some())
+}
+
+pub fn edit_sound(cx: &mut App, f: impl FnOnce(&mut SoundConfig)) {
+    let mut s = sound(cx);
+    f(&mut s);
+    if !sound_there(cx) {
+        return edit(cx, |c| c.sound = s);
+    }
+    hub(cx).update(cx, |h, cx| {
+        let Some(peer) = h.link().map(|l| l.peer.clone()) else { return };
+        // The next change may come before the next picture.
+        if let Some(l) = h.snap.links.iter_mut().find(|l| l.peer == peer) {
+            l.their_sound = Some(s.clone());
+        }
+        h.engine.send(Command::TheirSound { peer, sound: s });
         cx.notify();
     });
 }

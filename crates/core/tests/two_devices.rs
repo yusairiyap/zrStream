@@ -341,6 +341,37 @@ fn going_quiet_here_does_not_interrupt_the_sound() {
 }
 
 #[test]
+fn a_change_on_one_device_shows_on_the_other() {
+    let (pc, phone) = (device("pc", Kind::Pc, 41_814), device("phone", Kind::Phone, 41_814));
+    let at = pc.e.snapshot().me.link.replace("?h=", "?h=127.0.0.1,");
+    phone.e.send(Command::Open { at, way: LISTEN });
+    wait("sound", &phone, |s| link(s).filter(hears));
+    let revised = pc.e.snapshot().revised;
+    phone.e.edit(|c| c.music = "game".into());
+    wait("the preset", &pc, |s| (s.revised > revised).then_some(()));
+    assert_eq!(pc.e.config().music, "game");
+    // One of their own, with its name, and then a change to it from the other end.
+    let mine = std::sync::Mutex::new(String::new());
+    phone.e.edit(|c| {
+        c.music = c.make_own("solid");
+        *mine.lock().unwrap() = c.music.clone();
+    });
+    let mine = mine.into_inner().unwrap();
+    wait("their own preset", &pc, |_| (pc.e.config().music == mine).then_some(()));
+    pc.e.edit(|c| c.own[0].tuning.kbps = 100);
+    wait("the change", &phone, |_| (phone.e.config().own[0].tuning.kbps == 100).then_some(()));
+    assert_eq!((&*phone.e.config().own[0].name, pc.e.config().own.len()), ("My rock solid", 1));
+    // The sound plays on the phone, so the computer sets the phone's equaliser.
+    let mut sound = wait("their sound", &pc, |s| link(s)?.their_sound);
+    sound.mono = true;
+    pc.e.send(Command::TheirSound { peer: phone.e.id.clone(), sound: sound.clone() });
+    wait("one channel", &phone, |_| phone.e.config().sound.mono.then_some(()));
+    assert!(!pc.e.config().sound.mono);
+    phone.e.edit(|c| c.sound.balance = 0.5);
+    wait("the balance", &pc, |s| (link(s)?.their_sound?.balance == 0.5).then_some(()));
+}
+
+#[test]
 fn a_long_test_brings_back_all_it_measured() {
     let (pc, phone) = (device("pc", Kind::Pc, 41_813), device("phone", Kind::Phone, 41_813));
     let at = pc.e.snapshot().me.link.replace("?h=", "?h=127.0.0.1,");

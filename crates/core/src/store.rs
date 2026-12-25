@@ -108,7 +108,54 @@ impl Config {
     /// The lane for a source, tuned as the person likes it.
     pub fn lane(&self, source: Source) -> Lane {
         let id = if source == Source::Mic { &self.voice } else { &self.music };
-        Lane { source, preset: id.clone(), tuning: self.tuning(id), paused: false }
+        let name = self.own.iter().find(|o| o.id == *id).map(|o| o.name.clone()).unwrap_or_default();
+        Lane { source, preset: id.clone(), name, tuning: self.tuning(id), paused: false }
+    }
+
+    /// Use the preset the other device chose, so both show the same. One that a person made comes
+    /// along with it.
+    pub fn adopt(&mut self, lane: &Lane) {
+        let id = &lane.preset;
+        if *id == self.lane(lane.source).preset
+            && self.lane(lane.source) == (Lane { paused: false, ..lane.clone() })
+        {
+            return;
+        }
+        if preset(id).is_none() {
+            if !id.starts_with(CUSTOM) || id.len() > 40 {
+                return;
+            }
+            let name: String = lane.name.chars().take(24).collect();
+            if let Some(o) = self.own.iter_mut().find(|o| o.id == *id) {
+                o.tuning = lane.tuning;
+                if !name.is_empty() {
+                    o.name = name;
+                }
+            } else if self.own.len() < 50 {
+                let name = if name.is_empty() { "Mine".into() } else { name };
+                self.own.push(Own { id: id.clone(), name, tuning: lane.tuning });
+            } else {
+                return;
+            }
+        }
+        let mine = if lane.source == Source::Mic { &mut self.voice } else { &mut self.music };
+        mine.clone_from(id);
+    }
+
+    /// Names that count up are the same on two devices, but mean something else on each.
+    fn name_apart(&mut self) {
+        for o in &mut self.own {
+            let n = o.id.strip_prefix(CUSTOM).and_then(|n| n.strip_prefix('-')).unwrap_or_default();
+            if n.len() < 4 && n.parse::<u32>().is_ok() {
+                let new = new_id();
+                for used in [&mut self.music, &mut self.voice] {
+                    if *used == o.id {
+                        used.clone_from(&new);
+                    }
+                }
+                o.id = new;
+            }
+        }
     }
 
     pub fn friend(&self, id: &str) -> Option<&Friend> {
@@ -125,15 +172,16 @@ impl Config {
             return o.id.clone();
         }
         let tuning = self.tuning(from);
-        let mut n = self.own.len() + 1;
-        while self.own.iter().any(|o| o.id == format!("{CUSTOM}-{n}")) {
-            n += 1;
-        }
-        let id = format!("{CUSTOM}-{n}");
+        let id = new_id();
         let name = preset(from).map_or("Mine".into(), |p| format!("My {}", p.name.to_lowercase()));
         self.own.push(Own { id: id.clone(), name, tuning });
         id
     }
+}
+
+/// For a preset someone made. No other device has the same one.
+fn new_id() -> String {
+    format!("{CUSTOM}-{}", hex(&crate::crypt::random::<4>()))
 }
 
 pub struct Store {
@@ -153,6 +201,7 @@ impl Store {
             }),
             Err(_) => Config::default(),
         };
+        c.name_apart();
         if unhex(&c.key).is_none_or(|k| k.len() != 64) {
             let (private, public) = new_key();
             c.key = hex(&private) + &hex(&public);
@@ -199,6 +248,18 @@ mod tests {
         s.save(&c).unwrap();
         let again = Store::open(&dir).unwrap().1;
         assert_eq!((identity(&again).2, again.lane(Source::System).tuning.buffer_ms), (id, 9));
+        // Another device's preset comes along, and goes along with its changes.
+        let mut other = Config::default();
+        other.adopt(&again.lane(Source::System));
+        assert_eq!(other.lane(Source::System), again.lane(Source::System));
+        assert_eq!(other.own[0].name, "My gaming");
+        other.adopt(&Config::default().lane(Source::System));
+        assert_eq!((&*other.music, other.own.len()), ("auto", 1));
+        // Two devices counted up on their own.
+        let mut old = Config { music: "custom-1".into(), ..Config::default() };
+        old.own.push(Own { id: "custom-1".into(), name: "x".into(), tuning: Tuning::default() });
+        old.name_apart();
+        assert!(old.music == old.own[0].id && old.music.len() > 10, "{}", old.music);
         // Only a few fields, as an older version might have written.
         let old: Config = serde_json::from_str(r#"{"name":"x","sound":{"volume":0.5}}"#).unwrap();
         assert_eq!((old.sound.volume, old.visible), (0.5, true));

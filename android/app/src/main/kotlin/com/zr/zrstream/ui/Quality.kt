@@ -38,6 +38,7 @@ import com.zr.zrstream.Hub
 import com.zr.zrstream.Level
 import com.zr.zrstream.Mode
 import com.zr.zrstream.Tuning
+import com.zr.zrstream.mine
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
@@ -65,10 +66,13 @@ fun Quality() {
         Text("Opus is small and hard to tell from the original. PCM is the original.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Choice(listOf(Codec.OPUS to "Opus", Codec.PCM16 to "PCM 16", Codec.PCM24 to "PCM 24"), t.codec) { v ->
             // Uncompressed sound only fits in short packets.
-            set { copy(codec = v, frame = if (v == Codec.PCM24) 120 else if (v == Codec.PCM16) minOf(frame, 240) else frame, copies = if (v == Codec.OPUS) copies else 0) }
+            set { copy(codec = v, frame = minOf(frame, v.longest), copies = if (v == Codec.OPUS) copies else 0) }
         }
         Show(t.codec == Codec.OPUS) { Knob("Bitrate", t.kbps.toFloat(), 32f..510f, { "${it.roundToInt()} kbit/s" }) { v -> set { copy(kbps = v.roundToInt()) } } }
         Flip("Stereo", "", t.stereo) { set { copy(stereo = it) } }
+        Show(!voice) {
+            Flip("The phone's own sound effects".mine, "Dolby and its equaliser, as in other apps. Adds about 0.1 s", !t.fastPath) { set { copy(fastPath = !it) } }
+        }
     } }
     Show(lv > Level.BASIC) { Pane("Delay", Icons.Rounded.Timer) {
         Flip("Follow the network", "Holds back just enough, all the time", t.autoBuffer) { set { copy(autoBuffer = it) } }
@@ -78,18 +82,24 @@ fun Quality() {
         Show(t.autoBuffer) { Knob("At most", t.maxMs.toFloat(), 20f..1500f, { "${it.roundToInt()} ms" }) { v -> set { copy(maxMs = maxOf(v.roundToInt(), bufferMs)) } } }
         Show(lv == Level.POWER) {
             Text("Packet", style = MaterialTheme.typography.bodyLarge)
-            Text("Short ones are quicker, long ones save power", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            val sizes = listOf(120 to "2.5 ms", 240 to "5 ms", 480 to "10 ms", 960 to "20 ms")
-            Choice(sizes.filter { t.codec == Codec.OPUS || it.first <= (if (t.codec == Codec.PCM24) 120 else 240) }, t.frame) { set { copy(frame = it) } }
+            val sizes = listOf(120 to "2.5 ms", 240 to "5 ms", 480 to "10 ms", 960 to "20 ms").filter { it.first <= t.codec.longest }
+            val why = when (t.codec) {
+                Codec.OPUS -> "Short ones are quicker, long ones save power"
+                Codec.PCM16 -> "Longer ones only fit with Opus"
+                Codec.PCM24 -> "2.5 ms. Longer ones only fit with Opus or PCM 16"
+            }
+            Text(why, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Show(sizes.size > 1) { Choice(sizes, t.frame) { set { copy(frame = it) } } }
             Knob("In time", t.onTime.toFloat(), 900f..999f, { "${it.roundToInt() / 10f} % of packets" }, "More means fewer dropouts and more delay") { v -> set { copy(onTime = v.roundToInt()) } }
             Flip("Catch up quickly", "Cuts tiny pieces after a hiccup. Off: only plays a little faster", t.quick) { set { copy(quick = it) } }
         }
     } }
     Show(lv == Level.POWER) {
         Pane("Bad networks", Icons.Rounded.Shield) {
-            Show(t.codec == Codec.OPUS) {
-                Text("Copies in every packet", style = MaterialTheme.typography.bodyLarge)
-                Text("Repair losses at once, for more traffic", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val opus = t.codec == Codec.OPUS
+            Text("Copies in every packet", style = MaterialTheme.typography.bodyLarge)
+            Text(if (opus) "Repairs losses at once, for more traffic" else "None. PCM is too large for that, choose Opus to use it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Show(opus) {
                 Choice(listOf(0 to "None", 1 to "One", 2 to "Two"), t.copies) { set { copy(copies = it) } }
             }
             Flip("Ask again", "Costs nothing until something is lost", t.resend) { set { copy(resend = it) } }
@@ -98,7 +108,6 @@ fun Quality() {
     }
     Show(lv == Level.POWER) {
         Pane("Devices", Icons.Rounded.Memory) {
-            Flip("Fast path", "Android's quickest way to the speaker", t.fastPath) { set { copy(fastPath = it) } }
             Knob("Keep the Wi-Fi awake", t.wakeMs.toFloat(), 0f..100f, { if (it < 5) "Never" else "Every ${it.roundToInt()} ms" }, "Phones doze between packets, which costs up to 100 ms") { v -> set { copy(wakeMs = if (v < 5) 0 else v.roundToInt()) } }
             Show(t.codec == Codec.OPUS) { Knob("Opus effort", t.effort.toFloat(), 0f..10f, { "${it.roundToInt()}" }) { v -> set { copy(effort = v.roundToInt()) } } }
         }
@@ -128,7 +137,8 @@ fun Quality() {
 private fun Expect(t: Tuning) {
     val c = MaterialTheme.colorScheme
     val signs = LocalSigns.current
-    val quick = 1 - sqrt((t.bufferMs + t.frame / 48f) / 200f)
+    // The slower way to the speaker takes about 80 ms.
+    val quick = 1 - sqrt((t.bufferMs + t.frame / 48f + if (t.fastPath) 0 else 80) / 250f)
     val nice = when (t.codec) {
         Codec.OPUS -> (t.kbps / 400f).pow(0.6f).coerceAtMost(0.92f)
         Codec.PCM16 -> 0.96f

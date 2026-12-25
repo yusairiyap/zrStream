@@ -14,6 +14,22 @@ use zrstream_core::wire::MediaKey;
 
 pub struct Computer;
 
+/// What all programs play, see apps.rs.
+#[cfg(windows)]
+struct Programs {
+    apps: crate::apps::Apps,
+    /// Another speaker is a reason to start again: it may have to be silenced.
+    speaker: String,
+}
+
+#[cfg(windows)]
+impl Running for Programs {
+    fn lost(&self) -> bool {
+        self.apps.lost.load(Relaxed)
+            || host().default_output_device().is_some_and(|d| name(&d) != self.speaker)
+    }
+}
+
 struct Open {
     _stream: Stream,
     /// Windows hands out nothing while nothing plays. Silence of our own keeps it going.
@@ -88,6 +104,19 @@ fn itself(h: &cpal::Host, speaker: bool, default: cpal::Device) -> cpal::Device 
     all.filter(|d| if speaker { d.supports_output() } else { d.supports_input() })
         .find(same)
         .unwrap_or(default)
+}
+
+/// Two channels out of as many as a speaker has. The voices of a film are in the third.
+fn two(ch: usize, at: impl Fn(usize) -> f32) -> [f32; 2] {
+    match ch {
+        1 => [at(0); 2],
+        4 => [at(0) + 0.5 * at(2), at(1) + 0.5 * at(3)],
+        6 | 8 => [0, 1].map(|c| {
+            let around: f32 = (4 + c..ch).step_by(2).map(&at).sum();
+            at(c) + 0.7 * at(2) + 0.5 * around
+        }),
+        _ => [at(0), at(1)],
+    }
 }
 
 /// What the computer plays, as something to listen to.
@@ -178,7 +207,7 @@ fn hear(
                 move |x, _| {
                     stereo.clear();
                     for f in x.chunks_exact(ch) {
-                        stereo.extend([$from(f[0]), $from(f[if ch > 1 { 1 } else { 0 }])]);
+                        stereo.extend(two(ch, |i| $from(f[i])));
                     }
                     to(&stereo);
                 },
@@ -261,6 +290,17 @@ impl Host for Computer {
         make: MakeListen,
     ) -> Result<Box<dyn Running>> {
         let system = ear == Ear::System;
+        #[cfg(windows)]
+        if system && device.is_none() {
+            match crate::apps::listen(&mut *make) {
+                Ok(apps) => {
+                    let speaker = host().default_output_device().map(|d| name(&d)).unwrap_or_default();
+                    return Ok(Box::new(Programs { apps, speaker }));
+                }
+                // An older Windows. What the speaker plays is nearly the same.
+                Err(e) => eprintln!("zrstream: {e:#}"),
+            }
+        }
         let (d, default) = if system { monitor(device)? } else { pick(false, device)? };
         let lost = Arc::new(AtomicBool::new(false));
         let loopback = system && cfg!(windows);
@@ -337,9 +377,28 @@ impl Host for Computer {
     }
 }
 
+/// Plays a tone for a while. What the programs play is heard without this one, so for trying that
+/// it takes a second one: `zrstream --hum`.
+pub fn hum(seconds: u64) -> Result<()> {
+    let s = Computer.speaker(None, true, &mut tone)?;
+    std::thread::sleep(std::time::Duration::from_secs(seconds));
+    drop(s);
+    Ok(())
+}
+
+fn tone(rate: u32) -> Result<zrstream_core::host::Render> {
+    let mut n = 0u32;
+    Ok(Box::new(move |out, _| {
+        for f in out.as_chunks_mut::<2>().0 {
+            *f = [(n as f32 * 440. * std::f32::consts::TAU / rate as f32).sin() * 0.3; 2];
+            n = (n + 1) % (rate * 10);
+        }
+    }))
+}
+
 /// Plays a tone on the speaker and listens to what the computer plays, again and again, as pausing
 /// and going on does. `zrstream --try-sound file` writes down how it went: for CI, and for anyone
-/// whose computer stays silent.
+/// whose computer stays silent. Something else has to play meanwhile, or `--hum`.
 pub fn try_out() -> (bool, String) {
     use std::sync::atomic::AtomicU32;
     use std::time::Duration;
@@ -353,15 +412,8 @@ pub fn try_out() -> (bool, String) {
         let cable = cable.clone().filter(|_| !quiet);
         let t = std::thread::spawn(move || -> Result<Vec<(String, f32)>> {
             Computer.mute(quiet)?;
-            let mut n = 0u32;
-            let speaker = Computer.speaker(None, true, &mut |rate| {
-                Ok(Box::new(move |out, _| {
-                    for f in out.as_chunks_mut::<2>().0 {
-                        *f = [(n as f32 * 440. * std::f32::consts::TAU / rate as f32).sin() * 0.3; 2];
-                        n = (n + 1) % (rate * 10);
-                    }
-                }))
-            })?;
+            let speaker = Computer.speaker(None, true, &mut tone)?;
+            let its_name = name(&pick(true, None)?.0);
             let hear = |ear: Ear, device: Option<&str>| -> Result<f32> {
                 let top = Arc::new(AtomicU32::new(0));
                 let t = top.clone();
@@ -376,7 +428,10 @@ pub fn try_out() -> (bool, String) {
                 drop(open);
                 Ok(top.load(Relaxed) as f32 / 1000.)
             };
-            let mut all = vec![("what the computer plays".to_owned(), hear(Ear::System, None)?)];
+            let mut all = vec![
+                ("what the programs play".to_owned(), hear(Ear::System, None)?),
+                ("what the speaker plays".to_owned(), hear(Ear::System, Some(&its_name))?),
+            ];
             if let Some(c) = cable {
                 all.push((c.clone(), hear(Ear::Mic, Some(&c))?));
             }

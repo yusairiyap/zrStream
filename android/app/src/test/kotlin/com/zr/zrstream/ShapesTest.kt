@@ -37,8 +37,8 @@ class ShapesTest {
     }
 
     @Test fun trafficIsTheSameAsInTheCore() {
-        // 5 ms packets of 192 kbit/s, and 78 bytes around each.
-        assertEquals(192 + 78 * 8 * 200 / 1000, Shapes.read<List<Preset>>("presets").first().tuning.traffic)
+        // 10 ms packets of 256 kbit/s, and 78 bytes around each.
+        assertEquals(256 + 78 * 8 * 100 / 1000, Shapes.read<List<Preset>>("presets").first().tuning.traffic)
     }
 
     @Test fun aKnobMakesAPresetOfOnesOwn() {
@@ -47,7 +47,8 @@ class ShapesTest {
         Hub.retune(false) { copy(kbps = 96) }
         Hub.retune(false) { copy(stereo = false) }
         val c = Hub.config
-        assertEquals("custom-1", c.music)
+        assertEquals(c.own.single().id, c.music)
+        assertTrue(c.music, c.music.matches(Regex("custom-[0-9a-f]{8}")))
         assertEquals("voice", c.voice)
         assertEquals("My auto", c.own.single().name)
         assertEquals(96 to false, c.own.single().tuning.let { it.kbps to it.stereo })

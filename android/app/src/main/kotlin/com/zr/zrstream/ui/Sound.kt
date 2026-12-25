@@ -40,6 +40,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.zr.zrstream.about
 import com.zr.zrstream.mine
 import com.zr.zrstream.Device
 import com.zr.zrstream.Hub
@@ -61,36 +62,39 @@ private val HERTZ = listOf("31", "62", "125", "250", "500", "1k", "2k", "4k", "8
 @Composable
 fun Sound() {
     val c = Hub.config
-    val s = c.sound
+    // Of the device that plays, or changing it would do nothing.
+    val s = Hub.sound
+    val there = Hub.soundThere
+    val whose = { what: String -> if (there) "$what on the PC".about(Hub.other) else what }
     val lv = c.level
     LaunchedEffect(Unit) { Hub.lookForDevices() }
     Pane("Equaliser", Icons.Rounded.Equalizer) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             for ((name, gains) in CURVES) {
                 val on = if (name == "Flat") !s.eqOn || s.eq.all { it == 0f } else s.eqOn && s.eq == gains
-                Pick(on, { Hub.edit { copy(sound = sound.copy(eq = gains, eqOn = name != "Flat")) } }, rest = 20.dp, chosen = 12.dp, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                Pick(on, { Hub.editSound { copy(eq = gains, eqOn = name != "Flat") } }, rest = 20.dp, chosen = 12.dp, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
                     Text(name, Modifier.padding(horizontal = 14.dp, vertical = 9.dp), style = MaterialTheme.typography.labelLarge)
                 }
             }
         }
         Show(lv >= Level.MORE) {
-            Curve(if (s.eqOn) s.eq else CURVES[0].second) { Hub.edit { copy(sound = sound.copy(eq = it, eqOn = true)) } }
-            Text("Draw your own with a finger. For sound that plays on this phone.".mine, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Curve(if (s.eqOn) s.eq else CURVES[0].second) { Hub.editSound { copy(eq = it, eqOn = true) } }
+            Text(if (there) "Draw your own with a finger. For the PC, as that is where it plays now.".about(Hub.other) else "Draw your own with a finger. For what plays on this phone.".mine, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
     Pane("Speaker", Icons.Rounded.Speaker) {
         Show(lv >= Level.MORE) {
             DevicePick("Plays on", Hub.devices.speakers, c.speaker) { id -> Hub.edit { copy(speaker = id) } }
-            Knob("Balance", s.balance, -1f..1f, { if (abs(it) < 0.05f) "Middle" else if (it < 0) "Left ${(-it * 100).roundToInt()} %" else "Right ${(it * 100).roundToInt()} %" }) { v ->
-                Hub.edit { copy(sound = sound.copy(balance = if (abs(v) < 0.05f) 0f else v)) }
+            Knob(whose("Balance"), s.balance, -1f..1f, { if (abs(it) < 0.05f) "Middle" else if (it < 0) "Left ${(-it * 100).roundToInt()} %" else "Right ${(it * 100).roundToInt()} %" }) { v ->
+                Hub.editSound { copy(balance = if (abs(v) < 0.05f) 0f else v) }
             }
-            Flip("One channel", "The same on both sides, for a single earbud", s.mono) { Hub.edit { copy(sound = sound.copy(mono = it)) } }
+            Flip(whose("One channel"), "The same on both sides, for a single earbud", s.mono) { Hub.editSound { copy(mono = it) } }
         }
         Flip("Give way to other apps", "Pause for a call, or when another app plays", Hub.look.giveWay) { Hub.editLook { copy(giveWay = it) } }
         Line("Test sound", "Two notes left, two right") {
             FilledTonalButton({ Hub.chime(null) }) { Text("Here") }
-            val there = Hub.link
-            Beside(there != null) { FilledTonalButton({ there?.let { Hub.chime(it.peer) } }) { Text("There") } }
+            val link = Hub.link
+            Beside(link != null) { FilledTonalButton({ link?.let { Hub.chime(it.peer) } }) { Text("There") } }
         }
     }
     Pane("Microphone", Icons.Rounded.Mic) {

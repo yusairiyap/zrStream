@@ -4,8 +4,8 @@ What makes sound over Wi-Fi stutter, and what zrStream does about each.
 
 | The problem | What happens here |
 | --- | --- |
-| **Packets arrive unevenly.** Mostly after 2 ms, sometimes after 40. | The buffer is as long as *your* network needs for nearly every packet (99.5 % with Auto), measured all the time. Calm network, short delay. |
-| **Two clocks never agree.** A PC and a phone drift apart by some milliseconds a minute, until a buffer runs dry or over. | The clocks are compared all the time, and sound plays up to 0.4 % faster or slower to stay in step. Nobody hears it. |
+| **Packets arrive unevenly.** Mostly after 2 ms, sometimes after 40. | The buffer is as long as *your* network needs for nearly every packet (99.8 % with Auto), measured all the time. Calm network, short delay. |
+| **Two clocks never agree.** A PC and a phone drift apart by some milliseconds a minute, until a buffer runs dry or over. | The clocks are compared all the time, and sound plays up to 0.2 % faster or slower to stay in step. Nobody hears it. |
 | **Packets get lost.** | There is often time to ask for it again. If not, Opus makes up what was likely there, and a longer gap fades instead of clicking. Rock solid also sends every packet twice. |
 | **After a hiccup the delay stays.** | It is worked off with tiny cuts, there where the wave fits itself. |
 | **The network is too busy.** | Quality gives way at once and comes back slowly. |
@@ -14,25 +14,33 @@ What makes sound over Wi-Fi stutter, and what zrStream does about each.
 | **Other traffic goes first.** | Packets are marked as voice, which has a fast lane on Wi-Fi. |
 | **The system's mixer adds delay.** | On Android sound takes AAudio's quick path, and grows its own buffer only if the phone cannot keep up. On Windows the sound thread is urgent. |
 
+| **Sound made for another speaker.** A laptop's THX or Dolby and the tuning of its small speakers come along when you listen at the speaker. | On Windows 11 it is taken from the programs, before all that. Older versions, and a speaker you pick under *Sound to send*, are listened to at the speaker. |
+
 UDP carries the sound, because TCP stops everything to wait for one lost packet. Where a network blocks UDP, or over a cable with USB debugging, the same packets travel over TCP.
 
 ## The delay you see
 
 The number on screen runs from the moment sound was captured to the moment it is handed to the speaker, both ends' buffers included as far as the system reports them. What comes after, such as Bluetooth headphones, is not in it.
 
-It is roughly: packet length (5 ms with Auto, 2.5 with Gaming) + the way there + what is held back + the speaker's own buffer. Between two programs on one Linux computer, with made-up speakers, that is about 20 to 30 ms. Real Wi-Fi adds what it needs. Run the test to know yours.
+It is roughly: packet length (10 ms with Auto, 2.5 with Gaming) + the way there + what is held back + the speaker's own buffer. Between two programs on one Linux computer, with made-up speakers, that is about 30 to 40 ms. Real Wi-Fi adds what it needs. Run the test to know yours.
 
 ## Presets
 
 | | Sound | Packets | Held back | |
 | --- | --- | --- | --- | --- |
-| Auto | Opus 192 | 5 ms | follows, from 6 ms | |
+| Auto | Opus 256 | 10 ms | follows, from 15 ms | |
 | Gaming | Opus 160 | 2.5 ms | follows, from 2 ms | accepts a rare hole |
-| Movies | Opus 224 | 10 ms | follows, from 25 ms | |
-| Hi-Fi | PCM 24 bit, 2.3 Mbit/s | 2.5 ms | follows, from 60 ms | nothing is left out |
+| Movies | Opus 256 | 10 ms | follows, from 30 ms | |
+| Hi-Fi | PCM 24 bit, 2.3 Mbit/s | 2.5 ms | follows, from 60 ms | nothing is left out, and the phone's own sound effects |
 | Voice | Opus 64, mono | 10 ms | follows, from 8 ms | |
-| Rock solid | Opus 128 | 20 ms | follows, from 180 ms | every packet twice |
-| Battery saver | Opus 96 | 20 ms | follows, from 140 ms | the Wi-Fi may nap |
+| Rock solid | Opus 128 | 20 ms | follows, from 180 ms | every packet twice, and the phone's own sound effects |
+| Battery saver | Opus 96 | 20 ms | follows, from 140 ms | the Wi-Fi may nap, and the phone's own sound effects |
+
+**The phone's own sound effects** are Dolby, its equaliser and whatever else it does for music. Android leaves them out on its quick path to the speaker, so there everything sounds thinner than in other apps. The usual path has them and takes about 0.1 s longer. It is a switch under Quality.
+
+What comes out is meant to be what went in: nothing is bent as long as nothing was made louder here, and the speed that keeps two clocks in step is changed so slowly, with so fine a filter, that a test tone stays clean up to 16 kHz (`true_tests.rs`).
+
+Both devices show the same preset. Whoever changes it changes it for the connection, and one you made yourself comes along with its name. The equaliser, balance and *One channel* belong to the device that plays, and can be set from either end.
 
 At level Power you can fix the buffer at any length, and set everything else.
 

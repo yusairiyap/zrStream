@@ -4,6 +4,7 @@
 //! each packet sealed on its own: `session (4) | number (8) | sealed`. When UDP does not get
 //! through, or over a cable with ADB, the same packets travel in the TCP connection.
 
+use crate::dsp::SoundConfig;
 use crate::model::{Codec, Flow, Kind, Source};
 use crate::playout::Packet;
 use serde::{Deserialize, Serialize};
@@ -105,6 +106,14 @@ pub enum Ctl {
     /// This is how loud it is here.
     VolumeIs {
         v: f32,
+    },
+    /// Set the equaliser, balance and all that for what your side plays.
+    Sound {
+        sound: SoundConfig,
+    },
+    /// This is how that is set here.
+    SoundIs {
+        sound: SoundConfig,
     },
     /// Press a key of the media keyboard.
     Key {

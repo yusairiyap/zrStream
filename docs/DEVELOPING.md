@@ -34,7 +34,7 @@ The first is the PC app playing a tune that does not exist. The second pretends 
 ## A PC that stays silent
 
 ```
-zrstream.exe --try-sound sound.txt
+zrstream.exe --try-sound sound.txt   # with something else playing, or: zrstream.exe --hum
 ```
 
 It plays a quiet tone six times, listens to what the PC plays, and writes down what it heard. CI runs it on Windows with a virtual cable.

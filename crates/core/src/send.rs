@@ -69,9 +69,15 @@ impl Tx {
     pub fn retune(&self, t: Tuning) -> Result<()> {
         let mut s = self.state.lock().unwrap();
         if s.tuning != t {
-            s.encoder = Encoder::new(&t)?;
-            s.pending.clear();
-            s.recent.clear();
+            // Starting Opus anew is heard, so only when it has to.
+            let opus = |t: &Tuning| (t.codec, t.stereo, t.effort, t.kbps > 64);
+            if opus(&s.tuning) != opus(&t) {
+                s.encoder = Encoder::new(&t)?;
+                s.recent.clear();
+            } else if s.tuning.frame != t.frame {
+                s.recent.clear();
+            }
+            s.encoder.bitrate(t.kbps);
             (s.copies, s.kbps, s.clean, s.tuning) = (t.copies, t.kbps, 0, t);
         }
         Ok(())

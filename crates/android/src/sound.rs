@@ -152,8 +152,12 @@ pub fn speaker(device: Option<&str>, fast: bool, make: MakeRender) -> Result<Box
         ],
         &lost,
     )?;
-    let burst = s.stream.frames_per_burst().max(48);
-    let _ = s.stream.set_buffer_size_in_frames(burst * if fast { 2 } else { 4 });
+    // At least 6 ms: every time that this is too little is heard. The way other apps play, with the
+    // phone's effects, comes with a size that suits it.
+    if fast {
+        let burst = s.stream.frames_per_burst().max(48);
+        let _ = s.stream.set_buffer_size_in_frames(burst * ((287 + burst) / burst).max(2));
+    }
     Ok(Box::new(s))
 }
 

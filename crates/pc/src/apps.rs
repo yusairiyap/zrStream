@@ -1,0 +1,188 @@
+//! What all programs play, taken before it gets to a speaker.
+//!
+//! Listening at the speaker itself brings along what is done for that speaker: THX, Dolby and the
+//! tuning of a laptop's small ones. On another device that sounds wrong. Here Windows mixes what the
+//! programs give it, without us, so that the sound of the other device does not go back to it.
+
+use anyhow::{Context, Result, anyhow, ensure};
+use std::mem::{ManuallyDrop, size_of};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::{Arc, mpsc};
+use std::thread::JoinHandle;
+use std::time::Duration;
+use windows::Win32::Media::Audio::*;
+use windows::Win32::System::Com::BLOB;
+use windows::Win32::System::Com::StructuredStorage::{
+    PROPVARIANT, PROPVARIANT_0, PROPVARIANT_0_0, PROPVARIANT_0_0_0,
+};
+use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
+use windows::Win32::System::Variant::VT_BLOB;
+use windows::core::{IUnknown, Interface, Owned, Ref, implement};
+use zrstream_core::host::{Listen, MakeListen};
+
+pub struct Apps {
+    stop: Arc<AtomicBool>,
+    pub lost: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Drop for Apps {
+    fn drop(&mut self) {
+        self.stop.store(true, Relaxed);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+const RATE: u32 = 48_000;
+
+/// Needs Windows 11, or a late Windows 10. Before that it says no.
+pub fn listen(make: MakeListen) -> Result<Apps> {
+    let (stop, lost) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+    let (tell, told) = mpsc::channel();
+    let (give, given) = mpsc::channel();
+    let thread = {
+        let (stop, lost) = (stop.clone(), lost.clone());
+        std::thread::Builder::new().name("programs".into()).spawn(move || {
+            let open = match Open::new() {
+                Ok(o) => {
+                    let _ = tell.send(Ok(()));
+                    o
+                }
+                Err(e) => return drop(tell.send(Err(e))),
+            };
+            let Ok(to) = given.recv() else { return };
+            zrstream_core::rt::urgent();
+            if open.run(to, &stop).is_err() {
+                lost.store(true, Relaxed);
+            }
+        })?
+    };
+    let apps = Apps { stop, lost, thread: Some(thread) };
+    // Only asked for once it is sure to work: there is one of it, and the other way needs it too.
+    told.recv_timeout(Duration::from_secs(4)).context("Windows does not answer")??;
+    let _ = give.send(make(RATE));
+    Ok(apps)
+}
+
+/// Told by Windows when it is ready.
+#[implement(IActivateAudioInterfaceCompletionHandler)]
+struct Ready(mpsc::Sender<()>);
+
+impl IActivateAudioInterfaceCompletionHandler_Impl for Ready_Impl {
+    fn ActivateCompleted(&self, _: Ref<IActivateAudioInterfaceAsyncOperation>) -> windows::core::Result<()> {
+        let _ = self.0.send(());
+        Ok(())
+    }
+}
+
+struct Open {
+    client: IAudioClient,
+    capture: IAudioCaptureClient,
+    event: Owned<windows::Win32::Foundation::HANDLE>,
+}
+
+impl Open {
+    fn new() -> Result<Self> {
+        crate::win::com();
+        let mut p = AUDIOCLIENT_ACTIVATION_PARAMS {
+            ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
+            Anonymous: AUDIOCLIENT_ACTIVATION_PARAMS_0 {
+                ProcessLoopbackParams: AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS {
+                    TargetProcessId: std::process::id(),
+                    ProcessLoopbackMode: PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE,
+                },
+            },
+        };
+        let blob = BLOB { cbSize: size_of_val(&p) as u32, pBlobData: (&raw mut p).cast() };
+        // Never dropped: that would free `p`, which is on the stack.
+        let v = ManuallyDrop::new(PROPVARIANT {
+            Anonymous: PROPVARIANT_0 {
+                Anonymous: ManuallyDrop::new(PROPVARIANT_0_0 {
+                    vt: VT_BLOB,
+                    Anonymous: PROPVARIANT_0_0_0 { blob },
+                    ..Default::default()
+                }),
+            },
+        });
+        let (tell, told) = mpsc::channel();
+        let ready: IActivateAudioInterfaceCompletionHandler = Ready(tell).into();
+        // SAFETY: `p` and `v` outlive the call, which copies them.
+        let doing = unsafe {
+            ActivateAudioInterfaceAsync(
+                VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
+                &IAudioClient::IID,
+                Some(&*v),
+                &ready,
+            )?
+        };
+        told.recv_timeout(Duration::from_secs(3)).map_err(|_| anyhow!("Windows does not answer"))?;
+        let (mut how, mut what) = (Default::default(), None::<IUnknown>);
+        let format = WAVEFORMATEX {
+            wFormatTag: 3, // Float.
+            nChannels: 2,
+            nSamplesPerSec: RATE,
+            nAvgBytesPerSec: RATE * 8,
+            nBlockAlign: 8,
+            wBitsPerSample: 32,
+            cbSize: 0,
+        };
+        const _: () = assert!(size_of::<[f32; 2]>() == 8);
+        // SAFETY: COM calls on objects that live as long as this function, and valid places to write.
+        unsafe {
+            doing.GetActivateResult(&mut how, &mut what)?;
+            how.ok()?;
+            let client: IAudioClient = what.context("nothing came")?.cast()?;
+            let flags = AUDCLNT_STREAMFLAGS_LOOPBACK
+                | AUDCLNT_STREAMFLAGS_EVENTCALLBACK
+                | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
+                | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+            // In units of 100 ns.
+            client.Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 200_000, 0, &format, None)?;
+            let event = Owned::new(CreateEventW(None, false, false, None)?);
+            client.SetEventHandle(*event)?;
+            let capture = client.GetService()?;
+            client.Start()?;
+            Ok(Self { client, capture, event })
+        }
+    }
+
+    fn run(&self, mut to: Listen, stop: &AtomicBool) -> Result<()> {
+        let silence = [0f32; 960];
+        while !stop.load(Relaxed) {
+            // SAFETY: the event lives as long as `self`.
+            unsafe { WaitForSingleObject(*self.event, 100) };
+            loop {
+                let (mut at, mut frames, mut flags) = (std::ptr::null_mut(), 0, 0);
+                // SAFETY: what it gives is read before it is given back.
+                unsafe {
+                    if self.capture.GetNextPacketSize()? == 0 {
+                        break;
+                    }
+                    self.capture.GetBuffer(&mut at, &mut frames, &mut flags, None, None)?;
+                    ensure!(!at.is_null() || frames == 0, "no sound in it");
+                    if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 {
+                        let mut left = frames as usize * 2;
+                        while left > 0 {
+                            let n = left.min(silence.len());
+                            to(&silence[..n]);
+                            left -= n;
+                        }
+                    } else if frames > 0 {
+                        to(std::slice::from_raw_parts(at.cast::<f32>(), frames as usize * 2));
+                    }
+                    self.capture.ReleaseBuffer(frames)?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        // SAFETY: a plain call.
+        let _ = unsafe { self.client.Stop() };
+    }
+}

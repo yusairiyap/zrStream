@@ -789,10 +789,16 @@ impl Shell {
                 .tip(tip)
         };
         let power = level(cx) == Level::Power;
-        let codec = lane.map(|l| match l.lane.tuning.codec {
-            Codec::Opus => format!("Opus {}", l.now.map_or(l.lane.tuning.kbps, |n| n.0)),
-            Codec::Pcm16 => "PCM 16".into(),
-            Codec::Pcm24 => "PCM 24".into(),
+        let codec = lane.map(|l| {
+            let t = l.lane.tuning;
+            let (kbps, copies) = l.now.unwrap_or((t.kbps, t.copies));
+            let name = match t.codec {
+                Codec::Opus if copies > 0 => format!("Opus {kbps} x{}", copies + 1),
+                Codec::Opus => format!("Opus {kbps}"),
+                Codec::Pcm16 => "PCM 16".into(),
+                Codec::Pcm24 => "PCM 24".into(),
+            };
+            format!("{name}, {} ms", t.frame_us() as f32 / 1000.)
         });
         h_flex()
             .w_full()
@@ -808,7 +814,11 @@ impl Shell {
             .child(cell("Traffic", format!("{rate:.0} kbit/s"), "With headers and encryption"))
             .when(power, |d| {
                 d.child(cell("Round trip", format!("{} ms", ms(l.rtt_ms)), "There and back again"))
-                    .child(cell("Codec", codec.unwrap_or_default(), "What it is now, which may adapt"))
+                    .child(cell(
+                        "Codec",
+                        codec.unwrap_or_default(),
+                        "How the sound travels now, and how much of it is in a packet",
+                    ))
                     .child(cell("Address", l.addr.clone(), "Where the other device is"))
             })
             .when(l.past.len() > 2, |d| {
@@ -851,13 +861,15 @@ impl Shell {
 
     fn sound(&self, cx: &mut Context<Self>) -> Div {
         let c = config(cx).clone();
+        // Of the device that plays, or changing it would do nothing.
+        let (heard, there) = (hub::sound(cx), hub::sound_there(cx));
         let k = skin(cx);
         let lv = level(cx);
         let knobs = self.knobs.read(cx);
         let d = self.hub.read(cx).devices.clone();
         let eq = |name: &'static str, g: [f32; 10]| {
-            let on = c.sound.eq_on && c.sound.eq == g;
-            let on = on || (name == "Flat" && !c.sound.eq_on);
+            let on = heard.eq_on && heard.eq == g;
+            let on = on || (name == "Flat" && !heard.eq_on);
             div()
                 .id(name)
                 .px_3()
@@ -869,11 +881,14 @@ impl Shell {
                 .text_color(if on { k.on_accent } else { k.text })
                 .child(name)
                 .on_click(move |_, _, cx| {
-                    edit(cx, |c| {
-                        c.sound.eq = g;
-                        c.sound.eq_on = g.iter().any(|g| *g != 0.);
+                    hub::edit_sound(cx, |s| {
+                        s.eq = g;
+                        s.eq_on = g.iter().any(|g| *g != 0.);
                     })
                 })
+        };
+        let whose = |what: &str| -> SharedString {
+            if there { their(&format!("{what} on the phone"), cx) } else { what.to_owned().into() }
         };
         v_flex()
             .gap_3()
@@ -901,10 +916,7 @@ impl Shell {
                                 .items_center()
                                 .gap_1()
                                 .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(k.muted)
-                                        .child(format!("{:+.0}", c.sound.eq[i])),
+                                    div().text_xs().text_color(k.muted).child(format!("{:+.0}", heard.eq[i])),
                                 )
                                 .child(div().flex_1().child(knobs.slider(ID[i]).vertical()))
                                 .child(div().text_xs().text_color(k.muted).child(if hz >= 1000. {
@@ -913,10 +925,13 @@ impl Shell {
                                     format!("{hz:.0}")
                                 }))
                         })))
-                        .child(div().text_xs().text_color(k.muted).child(their(
-                            "For sound that is played on this computer. The phone has its own.",
-                            cx,
-                        )))
+                        .child(div().text_xs().text_color(k.muted).child(
+                            if there {
+                                their("For the phone, as that is where it plays now", cx)
+                            } else {
+                                "For what plays on this computer".into()
+                            },
+                        ))
                     }),
             )
             .child(
@@ -942,7 +957,7 @@ impl Shell {
                     .when(lv >= Level::More, |s| {
                         s.child(device_row(
                             "Sound to send",
-                            their("What plays on this speaker goes to the phone", cx),
+                            "Automatic is all that programs play, without the effects of a speaker",
                             "capture",
                             &d.speakers,
                             &c.capture,
@@ -989,13 +1004,18 @@ impl Shell {
                         cx,
                     ))
                     .when(lv >= Level::More, |d| {
-                        d.child(row("Balance", "", div().w(rems(12.)).child(knobs.slider("balance")), cx))
-                            .child(row(
-                                "One channel",
-                                "The same on both sides",
-                                switch("mono", c.sound.mono, |v, _, cx| edit(cx, |c| c.sound.mono = v)),
-                                cx,
-                            ))
+                        d.child(row(
+                            whose("Balance"),
+                            "",
+                            div().w(rems(12.)).child(knobs.slider("balance")),
+                            cx,
+                        ))
+                        .child(row(
+                            whose("One channel"),
+                            "The same on both sides",
+                            switch("mono", heard.mono, |v, _, cx| hub::edit_sound(cx, |s| s.mono = v)),
+                            cx,
+                        ))
                     }),
             )
             .when(lv >= Level::More, |s| {
@@ -1079,8 +1099,9 @@ impl Shell {
                     .child(div().h_full().w(relative(v.clamp(0.03, 1.))).rounded_full().bg(color)),
             )
         };
-        // What this choice is about, in three bars.
-        let quick = 1. - ((t.buffer_ms as f32 + t.frame_us() as f32 / 1000.) / 200.).sqrt();
+        // What this choice is about, in three bars. The phone's slower way takes about 80 ms.
+        let slow = if t.fast_path { 0. } else { 80. };
+        let quick = 1. - ((t.buffer_ms as f32 + t.frame_us() as f32 / 1000. + slow) / 250.).sqrt();
         let nice = match t.codec {
             Codec::Opus => (t.kbps as f32 / 400.).powf(0.6).min(0.92),
             Codec::Pcm16 => 0.96,
@@ -1157,7 +1178,15 @@ impl Shell {
                         .when(t.codec == Codec::Opus, |d| {
                             d.child(row("Bitrate", format!("{} kbit/s", t.kbps), slide("kbps"), cx))
                         })
-                        .child(row("Stereo", "", switch("stereo", t.stereo, set(|t, v| t.stereo = v)), cx)),
+                        .child(row("Stereo", "", switch("stereo", t.stereo, set(|t, v| t.stereo = v)), cx))
+                        .when(!voice, |d| {
+                            d.child(row(
+                                their("The phone's own sound effects", cx),
+                                "Dolby and its equaliser, as in other apps. Adds about 0.1 s",
+                                switch("effects", !t.fast_path, set(|t, v| t.fast_path = !v)),
+                                cx,
+                            ))
+                        }),
                 )
                 .child(
                     card("Delay", IconName::Timer, cx)
@@ -1177,21 +1206,22 @@ impl Shell {
                             d.child(row("At most", format!("{} ms", t.max_ms), slide("max"), cx))
                         })
                         .when(lv == Level::Power, |d| {
+                            let sizes = [(120, "2.5 ms"), (240, "5 ms"), (480, "10 ms"), (960, "20 ms")];
+                            // What does not fit is not on offer, or a tap would do nothing.
+                            let fit = sizes.into_iter().filter(|s| s.0 <= t.codec.longest());
+                            let fit: Vec<_> = fit.map(|(n, name)| (n, SharedString::from(name))).collect();
                             d.child(row(
                                 "Packet",
-                                "Short ones are quicker, long ones save power",
-                                segmented(
-                                    "frame",
-                                    [
-                                        (120, "2.5 ms".into()),
-                                        (240, "5 ms".into()),
-                                        (480, "10 ms".into()),
-                                        (960, "20 ms".into()),
-                                    ],
-                                    t.frame,
-                                    cx,
-                                    move |v, _, cx| edit(cx, |c| retune(c, voice, |t| t.frame = v)),
-                                ),
+                                match t.codec {
+                                    Codec::Opus => "Short ones are quicker, long ones save power",
+                                    Codec::Pcm16 => "Longer ones only fit with Opus",
+                                    Codec::Pcm24 => "2.5 ms. Longer ones only fit with Opus or PCM 16",
+                                },
+                                div().when(fit.len() > 1, |d| {
+                                    d.child(segmented("frame", fit, t.frame, cx, move |v, _, cx| {
+                                        edit(cx, |c| retune(c, voice, |t| t.frame = v))
+                                    }))
+                                }),
                                 cx,
                             ))
                             .child(row(
@@ -1214,14 +1244,20 @@ impl Shell {
                     card("Bad networks", IconName::ShieldCheck, cx)
                         .child(row(
                             "Copies in every packet",
-                            "Repairs losses at once, for more traffic. Opus only",
-                            segmented(
-                                "copies",
-                                [(0, "None".into()), (1, "One".into()), (2, "Two".into())],
-                                t.copies,
-                                cx,
-                                move |v, _, cx| edit(cx, |c| retune(c, voice, |t| t.copies = v)),
-                            ),
+                            if t.codec == Codec::Opus {
+                                "Repairs losses at once, for more traffic"
+                            } else {
+                                "None. PCM is too large for that, choose Opus to use it"
+                            },
+                            div().when(t.codec == Codec::Opus, |d| {
+                                d.child(segmented(
+                                    "copies",
+                                    [(0, "None".into()), (1, "One".into()), (2, "Two".into())],
+                                    t.copies,
+                                    cx,
+                                    move |v, _, cx| edit(cx, |c| retune(c, voice, |t| t.copies = v)),
+                                ))
+                            }),
                             cx,
                         ))
                         .child(row(
@@ -1239,12 +1275,6 @@ impl Shell {
                 )
                 .child(
                     card("Devices", IconName::Cpu, cx)
-                        .child(row(
-                            "Fast path",
-                            "The system's quickest way to the speaker",
-                            switch("fast", t.fast_path, set(|t, v| t.fast_path = v)),
-                            cx,
-                        ))
                         .child(row(
                             their("Keep the phone's Wi-Fi awake", cx),
                             if t.wake_ms == 0 { "Never".into() } else { format!("Every {} ms", t.wake_ms) },

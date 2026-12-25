@@ -20,6 +20,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.put
+import kotlin.random.Random
 
 private val PHONE = Regex("\\b([Pp])hone(s?)\\b")
 
@@ -116,7 +117,7 @@ object Hub {
                 val was = snap
                 snap = new
                 // Connecting writes to the settings too.
-                if (was.links.size != new.links.size) reload()
+                if (was.links.size != new.links.size || was.revised != new.revised) reload()
                 follower?.invoke(new)
             }
             val calm = new == null && snap.links.isEmpty() && snap.calling == null
@@ -148,6 +149,18 @@ object Hub {
     fun edit(f: Config.() -> Config) {
         config = config.f()
         if (Core.there) Core.setConfig(json.encodeToString(Config.serializer(), config))
+    }
+
+    /** The equaliser, balance and all that where the sound is heard: here, or on the other device. */
+    val sound by derivedStateOf { link?.soundThere ?: config.sound }
+    val soundThere by derivedStateOf { link?.soundThere != null }
+
+    fun editSound(f: SoundConfig.() -> SoundConfig) {
+        val l = link?.takeIf { it.soundThere != null } ?: return edit { copy(sound = sound.f()) }
+        val s = sound.f()
+        // The next change may come before the next picture.
+        snap = snap.copy(links = snap.links.map { if (it.peer == l.peer) it.copy(theirSound = s) else it })
+        send("their_sound") { put("peer", l.peer); put("sound", json.encodeToJsonElement(s)) }
     }
 
     fun editLook(f: Look.() -> Look) {
@@ -212,7 +225,8 @@ object Hub {
         if (mine != null) {
             copy(own = own.map { if (it.id == id) it.copy(tuning = it.tuning.f()) else it })
         } else {
-            val new = generateSequence(own.size + 1) { it + 1 }.map { "custom-$it" }.first { n -> own.none { it.id == n } }
+            // No other device has the same one, as they give each other theirs.
+            val new = "custom-%08x".format(Random.nextInt())
             val made = Own(new, "My ${nameOf(id).lowercase()}", tuning(id).f())
             copy(own = own + made).let { if (voice) it.copy(voice = new) else it.copy(music = new) }
         }

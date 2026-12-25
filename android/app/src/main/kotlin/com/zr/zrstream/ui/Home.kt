@@ -292,12 +292,14 @@ private fun Numbers(l: LinkView) {
         add("Traffic" to rate(m.kbps))
         add("Round trip" to "${ms(l.rttMs)} ms")
         if (Hub.config.level == Level.POWER) {
-            val codec = when (m.lane.tuning.codec) {
-                com.zr.zrstream.Codec.OPUS -> "Opus ${m.now?.firstOrNull() ?: m.lane.tuning.kbps}"
+            val t = m.lane.tuning
+            val (kbps, copies) = m.now ?: listOf(t.kbps, t.copies)
+            val codec = when (t.codec) {
+                com.zr.zrstream.Codec.OPUS -> "Opus $kbps" + if (copies > 0) " x${copies + 1}" else ""
                 com.zr.zrstream.Codec.PCM16 -> "PCM 16"
                 com.zr.zrstream.Codec.PCM24 -> "PCM 24"
             }
-            add("Codec" to codec)
+            add("Codec" to "$codec, ${"%.1f".format(java.util.Locale.ROOT, t.frame / 48f).removeSuffix(".0")} ms")
             add("Address" to l.addr)
             add("Connected" to "${l.seconds / 60} min")
         }

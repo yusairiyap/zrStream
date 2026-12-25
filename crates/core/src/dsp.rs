@@ -90,7 +90,8 @@ impl Sound {
         self.eq_rev.fetch_add(1, Relaxed);
     }
 
-    /// Volume, balance, and nothing louder than full.
+    /// Volume, balance, and nothing louder than full. What was not made louder here is not bent
+    /// either: music is often as loud as can be, and comes out just as it went in.
     pub fn apply(&self, out: &mut [f32]) {
         // Loudness is felt in steps, not in numbers.
         let v = self.volume.get();
@@ -99,13 +100,15 @@ impl Sound {
         let to = [v * (1. - b.max(0.)), v * (1. + b.min(0.))];
         let mut now = [self.now[0].get(), self.now[1].get()];
         let mono = self.mono.load(Relaxed);
+        let bend = v > 1. || self.eq_on.load(Relaxed);
         for f in out.as_chunks_mut::<2>().0 {
             if mono {
                 *f = [(f[0] + f[1]) * 0.5; 2];
             }
             for c in 0..2 {
                 now[c] += (to[c] - now[c]) * 0.002;
-                f[c] = soft(f[c] * now[c]);
+                let x = f[c] * now[c];
+                f[c] = if bend { soft(x) } else { x.clamp(-1., 1.) };
             }
         }
         self.now[0].set(now[0]);

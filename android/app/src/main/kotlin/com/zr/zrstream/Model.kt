@@ -15,7 +15,10 @@ val json = Json {
     encodeDefaults = true
 }
 
-@Serializable enum class Codec { @SerialName("opus") OPUS, @SerialName("pcm16") PCM16, @SerialName("pcm24") PCM24 }
+@Serializable
+enum class Codec(/** The most samples of it that fit a packet. */ val longest: Int) {
+    @SerialName("opus") OPUS(960), @SerialName("pcm16") PCM16(240), @SerialName("pcm24") PCM24(120)
+}
 
 @Serializable enum class Source { @SerialName("system") SYSTEM, @SerialName("mic") MIC, @SerialName("both") BOTH }
 
@@ -30,9 +33,9 @@ enum class Road {
 
 @Serializable
 data class Tuning(
-    val codec: Codec = Codec.OPUS, val kbps: Int = 192, val stereo: Boolean = true, val frame: Int = 240,
-    val autoBuffer: Boolean = true, val bufferMs: Int = 6, val maxMs: Int = 250, val onTime: Int = 995,
-    val copies: Int = 0, val resend: Boolean = true, val adapt: Boolean = true, val quick: Boolean = true,
+    val codec: Codec = Codec.OPUS, val kbps: Int = 256, val stereo: Boolean = true, val frame: Int = 480,
+    val autoBuffer: Boolean = true, val bufferMs: Int = 15, val maxMs: Int = 250, val onTime: Int = 998,
+    val copies: Int = 0, val resend: Boolean = true, val adapt: Boolean = true, val quick: Boolean = false,
     val wakeMs: Int = 20, val fastPath: Boolean = true, val effort: Int = 6,
 ) {
     /** What it takes from the network, in kbit/s. */
@@ -54,7 +57,7 @@ data class Tuning(
 
 @Serializable data class Way(val give: Source? = null, val take: Source? = null)
 
-@Serializable data class Lane(val source: Source, val preset: String = "", val tuning: Tuning = Tuning(), val paused: Boolean = false)
+@Serializable data class Lane(val source: Source, val preset: String = "", val name: String = "", val tuning: Tuning = Tuning(), val paused: Boolean = false)
 
 @Serializable
 data class Friend(
@@ -110,12 +113,15 @@ data class LinkView(
     val peer: String, val name: String, val kind: Kind = Kind.PC, val os: String = "", val road: Road = Road.WIFI,
     val addr: String = "", val inline: Boolean = false, val seconds: Long = 0, val give: LaneView? = null,
     val take: LaneView? = null, val paused: Boolean = false, val rttMs: Float = 0f, val volume: Float = 1f,
-    val theirVolume: Float? = null, val trouble: String? = null, val past: List<Float> = emptyList(),
+    val theirVolume: Float? = null, val theirSound: SoundConfig? = null, val trouble: String? = null, val past: List<Float> = emptyList(),
     /** Seconds of it that are in a file by now, if it is recorded. */
     val recording: Int? = null, val recorded: Boolean = false,
 ) {
     /** Some microphone is on its way, this one or theirs. */
     val voice: Boolean get() = listOf(give, take).any { it != null && it.lane.source != Source.SYSTEM }
+
+    /** Their equaliser and so on, if what is heard is heard over there. Then changing ours would do nothing. */
+    val soundThere: SoundConfig? get() = theirSound.takeIf { give != null && (give.lane.source != Source.MIC || take == null) }
 
     /** The direction whose numbers are worth showing: what is heard here, or else over there. */
     val main: LaneView? get() = take?.takeIf { it.report.playing } ?: give ?: take
@@ -148,6 +154,8 @@ data class Snapshot(
     val me: Me = Me(), val nets: List<Net> = emptyList(), val devices: List<Found> = emptyList(),
     val links: List<LinkView> = emptyList(), val asks: List<Ask> = emptyList(), val notices: List<Notice> = emptyList(),
     val calling: Calling? = null, val test: TestView? = null, val update: String? = null,
+    /** Goes up when another device changed the settings here. */
+    val revised: Int = 0,
 )
 
 @Serializable data class Device(val id: String, val name: String, val default: Boolean = false, val cable: Boolean = false)

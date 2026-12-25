@@ -2,7 +2,7 @@
 
 use crate::clock::now_us;
 use crate::crypt::{Line, hex, id_of, random, unhex};
-use crate::dsp::{Meter, MicConfig};
+use crate::dsp::{Meter, MicConfig, SoundConfig};
 use crate::find::{Call, Net, Road, doors, nets, road_to, targets};
 use crate::host::{Devices, Host, NeedsYes, Running};
 use crate::link::{Link, Peer, Probe};
@@ -70,6 +70,11 @@ pub enum Command {
         peer: String,
         v: f32,
     },
+    /// The equaliser, balance and all that of the other device.
+    TheirSound {
+        peer: String,
+        sound: SoundConfig,
+    },
     Key {
         peer: String,
         key: MediaKey,
@@ -116,6 +121,8 @@ pub struct Snapshot {
     pub test: Option<TestView>,
     /// A newer version that can be had.
     pub update: Option<String>,
+    /// Goes up when another device changed the settings here, so they have to be read again.
+    pub revised: u32,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -161,6 +168,7 @@ pub struct LinkView {
     pub rtt_ms: f32,
     pub volume: f32,
     pub their_volume: Option<f32>,
+    pub their_sound: Option<SoundConfig>,
     pub trouble: Option<String>,
     /// Delay of the last minute.
     pub past: Vec<f32>,
@@ -168,6 +176,15 @@ pub struct LinkView {
     pub recording: Option<u32>,
     /// The other side writes what goes there to a file.
     pub recorded: bool,
+}
+
+impl LinkView {
+    /// Their equaliser and so on, if what is heard is heard over there. Then changing ours would
+    /// do nothing.
+    pub fn sound_there(&self) -> Option<&SoundConfig> {
+        let music = self.give.as_ref()?.lane.source.has_system();
+        self.their_sound.as_ref().filter(|_| music || self.take.is_none())
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -315,6 +332,7 @@ pub struct Engine {
     stop: AtomicBool,
     walled: AtomicBool,
     muted: AtomicBool,
+    revised: AtomicU32,
     busy: AtomicBool,
     #[cfg(windows)]
     calm: Mutex<Option<crate::rt::calm::CalmWifi>>,
@@ -386,6 +404,7 @@ impl Engine {
             stop: AtomicBool::new(false),
             walled: AtomicBool::new(false),
             muted: AtomicBool::new(false),
+            revised: AtomicU32::new(0),
             busy: AtomicBool::new(false),
             #[cfg(windows)]
             calm: Mutex::default(),
@@ -508,6 +527,9 @@ impl Engine {
         if old.sound != new.sound || old.mic.muted != new.mic.muted {
             for l in self.links() {
                 self.set_sound(&l, &new);
+                if old.sound != new.sound {
+                    let _ = l.say(&Ctl::SoundIs { sound: new.sound.clone() });
+                }
             }
         }
         let tuned = |c: &Config| (c.lane(Source::System), c.lane(Source::Mic));
@@ -672,6 +694,11 @@ impl Engine {
                 let l = need(&peer)?;
                 *l.their_volume.lock().unwrap() = Some(v);
                 l.say(&Ctl::Volume { v })?;
+            }
+            Command::TheirSound { peer, sound } => {
+                let l = need(&peer)?;
+                *l.their_sound.lock().unwrap() = Some(sound.clone());
+                l.say(&Ctl::Sound { sound })?;
             }
             Command::Key { peer, key } => need(&peer)?.say(&Ctl::Key { key })?,
             Command::Test { peer, seconds } => {
@@ -1124,6 +1151,7 @@ impl Engine {
         let c = self.config();
         self.set_sound(&link, &c);
         let _ = link.say(&Ctl::VolumeIs { v: self.volume_of(&link.peer.id, &c) });
+        let _ = link.say(&Ctl::SoundIs { sound: c.sound.clone() });
         // Who only calls back says nothing: the other side knows what should flow.
         if let Some(way) = way.filter(|w| *w != Way::default()) {
             self.go(&link, way);
@@ -1164,8 +1192,9 @@ impl Engine {
                         if give(&flow) != give(&now.1) {
                             l.allowed.lock().unwrap().clear();
                         }
-                        *now = (rev, flow);
+                        *now = (rev, flow.clone());
                         drop(now);
+                        self.adopt(&flow);
                         *l.trouble.lock().unwrap() = None;
                         let e = self.clone();
                         self.set_sound(l, &self.config());
@@ -1188,6 +1217,11 @@ impl Engine {
                 }
                 Ctl::Volume { v } => self.obey(Command::Volume { peer: l.peer.id.clone(), v })?,
                 Ctl::VolumeIs { v } => *l.their_volume.lock().unwrap() = Some(v),
+                Ctl::Sound { sound } => {
+                    self.edit(|c| c.sound = sound);
+                    self.revised.fetch_add(1, Relaxed);
+                }
+                Ctl::SoundIs { sound } => *l.their_sound.lock().unwrap() = Some(sound),
                 Ctl::Key { key } => self.host.key(key),
                 Ctl::Chime => drop(self.chime()),
                 Ctl::Recording { on } => {
@@ -1245,6 +1279,20 @@ impl Engine {
             }
         } else if !c.reconnect {
             self.notice(format!("The connection to {} broke", l.peer.name), true);
+        }
+    }
+
+    /// They chose other presets, so these are chosen here too. Their sound is changed already, and
+    /// that of other devices stays as it is.
+    fn adopt(&self, flow: &Flow) {
+        let mut c = self.config.lock().unwrap();
+        let old = c.clone();
+        [&flow.give, &flow.take].into_iter().flatten().for_each(|l| c.adopt(l));
+        if *c != old {
+            if let Err(e) = self.store.save(&c) {
+                self.log(&e);
+            }
+            self.revised.fetch_add(1, Relaxed);
         }
     }
 
@@ -2003,6 +2051,7 @@ impl Engine {
             }),
             test: self.test.lock().unwrap().clone(),
             update: self.update.lock().unwrap().clone().filter(|_| c.updates),
+            revised: self.revised.load(Relaxed),
             nets,
         }
     }
@@ -2049,6 +2098,7 @@ impl Engine {
             rtt_ms: l.rtt_us.load(Relaxed) as f32 / 1000.,
             volume: self.volume_of(&l.peer.id, c),
             their_volume: *l.their_volume.lock().unwrap(),
+            their_sound: l.their_sound.lock().unwrap().clone(),
             trouble: l.trouble.lock().unwrap().clone(),
             past: l.past.lock().unwrap().clone(),
             recording: self.recordings.lock().unwrap().get(&l.peer.id).map(|r| r.seconds.load(Relaxed)),

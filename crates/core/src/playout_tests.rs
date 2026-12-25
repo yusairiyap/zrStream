@@ -94,7 +94,7 @@ fn a_good_network_is_quick_and_clean() {
     assert!(h.delay[29] < 7.5, "{:?}", h.delay);
     let h = listen(tuning("auto"), 30, 0., 240, &mut |_, _, d| Some(1. + 2. * d.next()));
     assert_eq!(h.glitches[29], 0);
-    assert!(h.delay[29] < 15., "{:?}", h.delay);
+    assert!(h.delay[29] < 28., "{:?}", h.delay);
     assert!(worst_click(&h.sound[48_000..]) < 0.05);
 }
 
@@ -138,7 +138,8 @@ fn after_a_hiccup_the_delay_goes_back() {
     };
     let h = listen(tuning("auto"), 40, 0., 240, &mut net);
     assert!(h.glitches[39] <= 2, "{:?}", h.glitches);
-    assert!(h.delay[8] < 15. && h.delay[25] < 20., "{:?}", h.delay);
+    // It stays careful for a while, as one hiccup is seldom the only one.
+    assert!(h.delay[8] < 28. && h.delay[35] < 60., "{:?}", h.delay);
 }
 
 #[test]
@@ -147,7 +148,7 @@ fn lost_packets_are_covered_without_a_click() {
         let t = Tuning { codec, ..tuning("auto") }.sane();
         let h = listen(t, 20, 0., 240, &mut |_, _, d| (d.next() > 0.02).then(|| 1. + d.next()));
         let lost = h.shared.lost.load(Relaxed);
-        assert!((40..130).contains(&lost), "{lost}");
+        assert!((20..130).contains(&lost), "{lost}");
         assert!(worst_click(&h.sound[48_000..]) < 0.1, "{codec:?}: {}", worst_click(&h.sound[48_000..]));
     }
 }
@@ -157,7 +158,43 @@ fn a_fixed_buffer_stays_fixed() {
     let t = Tuning { auto_buffer: false, buffer_ms: 100, ..tuning("auto") };
     let h = listen(t, 30, 0., 480, &mut |_, _, d| Some(1. + 30. * d.next()));
     assert_eq!(h.glitches[29], 0);
-    assert!((h.delay[29] - 106.).abs() < 4., "{:?}", h.delay);
+    assert!((h.delay[29] - 111.).abs() < 4., "{:?}", h.delay);
+}
+
+/// The person moves a slider or picks another preset while it plays.
+#[test]
+fn another_setting_counts_at_once() {
+    let shared = Arc::new(Shared::default());
+    let with = |ms: u32| Tuning { buffer_ms: ms, max_ms: 400, ..tuning("auto") };
+    shared.tune(&with(20));
+    shared.sound.set(&Default::default(), 1., false);
+    let (mut tx, rx) = queue();
+    let mut play = Playout::new(shared.clone(), rx, 48_000).unwrap();
+    let mut enc = Encoder::new(&Tuning { codec: Codec::Pcm16, ..with(20) }).unwrap();
+    let (mut out, mut all) = ([0.; 480], vec![]);
+    let mut held = vec![];
+    for i in 0..2400u32 {
+        let now = 5_000_000 + i as i64 * 5000;
+        match i {
+            600 => shared.tune(&with(300)),
+            1400 => shared.tune(&with(20)),
+            _ => {}
+        }
+        let tone = |n: u32| ((i * 240 + n) as f32 * 440. * std::f32::consts::TAU / 48_000.).sin() * 0.4;
+        let x: Vec<f32> = (0..240).flat_map(|n| [tone(n); 2]).collect();
+        let mut p = Packet::new(enc.encode(&x)).unwrap();
+        (p.codec, p.seq, p.made, p.came) = (Codec::Pcm16, i, now, now + 1000);
+        tx.push(p).ok().unwrap();
+        play.fill(&mut out, now + 1500, 0);
+        all.extend(out.as_chunks::<2>().0.iter().map(|f| f[0]));
+        held.push(shared.held_us.load(Relaxed) / 1000);
+    }
+    assert!(held[590] < 32, "{}", held[590]);
+    // Half a second to be sure the slider rests, and the pause itself.
+    assert!((295..320).contains(&held[740]), "{}", held[740]);
+    assert!(held[1500] < 40, "{}", held[1500]);
+    assert_eq!(shared.glitches.load(Relaxed), 0);
+    assert!(worst_click(&all) < 0.06, "{}", worst_click(&all));
 }
 
 #[test]

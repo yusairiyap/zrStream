@@ -5,8 +5,10 @@
 //! run minutes of bad network in a moment.
 //!
 //! - **How much is held back** follows the network, see `aim.rs`.
-//! - **Two clocks never agree**, so sound plays up to 0.4 % faster or slower to stay at that aim.
+//! - **Two clocks never agree**, so sound plays up to 0.2 % faster or slower to stay at that aim,
+//!   which nobody hears.
 //! - **Too much held back**, after a hiccup, goes away in tiny cuts where the wave fits itself.
+//! - **Another setting** counts at once: it waits, or skips, one time, and does not creep there.
 //! - **A packet that is missing** is made up by Opus, and a longer gap fades to silence.
 
 use crate::aim::Aim;
@@ -141,12 +143,19 @@ pub struct Playout {
     decoded: i64,
     /// How far behind their clock we play, smoothed. Includes the difference between the clocks.
     behind: f64,
+    /// How much faster it plays, as a share. Changes slowly, as a wobble would be heard.
+    pace: f64,
     settled: bool,
     /// Samples made up because nothing was there.
     starved: usize,
     cut_at: i64,
+    /// The settings that say how much to hold back, and when to follow a change of them.
+    set: (bool, i64, i64),
+    follow_at: Option<i64>,
     gain: f32,
     gain_to: f32,
+    /// What the speaker got last, so that an end is never a click.
+    last: [f32; 2],
     /// What the last sample and the next differ by after a jump, fading away.
     bump: [f32; 2],
     /// The last sample that was decoded.
@@ -187,11 +196,15 @@ impl Playout {
             codec: Codec::Opus,
             decoded: 0,
             behind: 0.,
+            pace: 0.,
             settled: false,
             starved: 0,
             cut_at: 0,
+            set: (false, 0, 0),
+            follow_at: None,
             gain: 0.,
             gain_to: 1.,
+            last: [0.; 2],
             bump: [0.; 2],
             tail: [0.; 2],
             jumped: true,
@@ -211,6 +224,12 @@ impl Playout {
         while let Ok(p) = self.packets.pop() {
             self.take(p);
         }
+        let set = (s.auto.load(Relaxed), s.buffer_us.load(Relaxed), s.max_us.load(Relaxed));
+        if set != self.set {
+            self.set = set;
+            // Once the slider rests.
+            self.follow_at = Some(now + 300 * MS);
+        }
         let frames = out.as_chunks_mut::<2>().0;
         let block = (frames.len() as i64 * 1_000_000) * self.rate_step as i64 / RATE as i64;
         if self.state == State::Idle && self.has(self.next) {
@@ -222,17 +241,22 @@ impl Playout {
             if now - start + block >= self.target() {
                 self.state = State::Playing;
                 self.decoded = start;
-                (self.settled, self.starved, self.jumped) = (false, 0, true);
-                self.gain_to = 1.;
+                (self.settled, self.starved) = (false, 0);
                 self.drop_old(now);
+                // From silence, whatever came before.
+                (self.gain, self.gain_to) = (0., 1.);
+                (self.tail, self.bump, self.jumped, self.follow_at) = ([0.; 2], [0.; 2], false, None);
+                self.speed.clear();
             }
         }
         if self.state != State::Playing {
             for f in frames.iter_mut() {
-                *f = self.finish([0.; 2]);
+                self.last = self.last.map(|v| if v.abs() < 1e-6 { 0. } else { v * 0.985 });
+                *f = self.last;
             }
         } else {
-            let step = self.rate_step * (1. + self.ratio());
+            self.pace += (self.ratio() - self.pace) * 0.02;
+            let step = self.rate_step * (1. + self.pace);
             let mut rest = frames.iter_mut();
             let mut slot = rest.next();
             while let Some(f) = slot.take() {
@@ -247,6 +271,7 @@ impl Playout {
                     }
                 }
             }
+            self.last = frames.last().copied().unwrap_or_default();
             self.steer(now);
         }
         s.tap.feed(out, self.rate, s.sound.muted());
@@ -262,7 +287,7 @@ impl Playout {
             s.held_us.store(self.behind as i64 - self.aim.floor(), Relaxed);
             let real = self.behind as i64 + s.offset.load(Relaxed);
             s.delay_us.store(real, Relaxed);
-            s.speed_ppm.store((self.ratio() * 1e6) as i64, Relaxed);
+            s.speed_ppm.store((self.pace * 1e6) as i64, Relaxed);
         }
     }
 
@@ -420,8 +445,8 @@ impl Playout {
         if !self.settled {
             return 0.;
         }
-        // An error of 10 ms is gone in about 4 seconds.
-        ((self.behind - self.target() as f64) / 4e6).clamp(-0.004, 0.004)
+        // Small errors are gone in about 4 seconds. More than this would be heard as another pitch.
+        ((self.behind - self.target() as f64) / 4e6).clamp(-0.002, 0.002)
     }
 
     fn steer(&mut self, now: i64) {
@@ -434,17 +459,40 @@ impl Playout {
             self.settled = true;
         }
         let over = self.behind as i64 - self.target();
+        if self.state == State::Playing && self.follow_at.is_some_and(|at| now >= at) {
+            self.follow_at = None;
+            if over > 25 * MS {
+                return self.drop_old(now);
+            } else if over < -25 * MS {
+                return self.wait();
+            }
+        }
         let quick = self.shared.quick.load(Relaxed);
-        let limit = if quick { 6 * MS + self.frame_us() / 2 } else { 60 * MS };
+        // From where on it cuts, how often, and from where on that no longer matters.
+        let (limit, wait, far) = if quick {
+            (6 * MS + self.frame_us() / 2, 90 * MS, 50 * MS)
+        } else {
+            (30 * MS, 250 * MS, 200 * MS)
+        };
         if over > 400 * MS {
             self.drop_old(now);
         } else if over > limit {
             // A few a second go unnoticed. When far off, getting back matters more.
-            let wait = if over > 50 * MS { 15 * MS } else { 90 * MS };
-            if now - self.cut_at >= wait && self.cut() {
-                self.cut_at = now;
+            let far = over > far;
+            let wait = if far { 15 * MS } else { wait };
+            if now - self.cut_at >= wait {
+                // Nothing that fits: look again in a moment.
+                self.cut_at = if self.cut(if far { -1. } else { 0.9 }) { now } else { now - wait + 20 * MS };
             }
         }
+    }
+
+    /// Stop until enough is held back.
+    fn wait(&mut self) {
+        while self.next != self.newest && !self.has(self.next) {
+            self.next = self.next.wrapping_add(1);
+        }
+        self.state = if self.has(self.next) { State::Filling } else { State::Idle };
     }
 
     /// Far too late: go on with what is recent.
@@ -471,8 +519,9 @@ impl Playout {
         }
     }
 
-    /// Take 2 to 10 ms out, there where the sound before and after are most alike.
-    fn cut(&mut self) -> bool {
+    /// Take 2 to 10 ms out, there where the sound before and after are most alike, if they are at
+    /// least this much: 1 is the same.
+    fn cut(&mut self, alike: f32) -> bool {
         const BLEND: usize = 192;
         const LEAST: usize = 96;
         const MOST: usize = 480;
@@ -503,6 +552,9 @@ impl Playout {
             if like >= best.0 - 0.002 {
                 best = (like.max(best.0), lag);
             }
+        }
+        if best.0 < alike {
+            return false;
         }
         let lag = best.1;
         for i in 0..BLEND {

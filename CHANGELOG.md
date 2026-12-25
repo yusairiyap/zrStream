@@ -10,6 +10,8 @@ The first one. Sound between your PCs, phones and tablets, both ways and in any 
 - **Between phones and tablets too**, without a PC. Each shows a code the other can scan, and always asks before it lets others hear it.
 - **Little delay, few dropouts.** The buffer follows your network, clocks that differ are evened out, and what gets lost is asked for again or hidden.
 - **Seven presets**: Auto, Gaming, Movies, Hi-Fi (24 bit, uncompressed), Voice, Rock solid and Battery saver. Change anything and it becomes your own.
+- **Sounds as in other apps**: Hi-Fi goes through the phone's own sound effects, such as Dolby, and any preset can. From Windows 11 the sound is taken before the effects of the PC's speaker.
+- **Set it from either end**: a preset, the equaliser or balance changed on one device changes on the other.
 - **A connection test** that plays your network back against every preset, then says which one to use. Nothing needs to play for it.
 - **Connect any way**: same Wi-Fi, the phone's hotspot, a Wi-Fi the phone makes just for this, USB tethering, a USB cable with debugging, LAN or VPN. Devices find each other, or scan a code.
 - **Several devices at once**, each with its own volume.

@@ -1,13 +1,14 @@
 //! Sliders that show and change one setting each.
 
-use crate::hub::{config, edit, hub};
+use crate::hub::{config, edit, edit_sound, hub, sound};
 use crate::ui::*;
 use std::collections::HashMap;
+use zrstream_core::dsp::SoundConfig;
 use zrstream_core::model::Tuning;
 use zrstream_core::store::Config;
 
 type Get = Rc<dyn Fn(&Config) -> f32>;
-type Set = Rc<dyn Fn(&mut Config, f32)>;
+type Set = Rc<dyn Fn(f32, &mut App)>;
 
 pub struct Knob {
     pub state: Entity<SliderState>,
@@ -42,18 +43,18 @@ pub fn retune(c: &mut Config, voice: bool, f: impl FnOnce(&mut Tuning)) {
 impl Knobs {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut k = Self { all: HashMap::new(), voice: false };
-        k.add("balance", (-1., 1., 0.05), |c| c.sound.balance, |c, v| c.sound.balance = v, cx);
+        k.add_sound("balance", (-1., 1., 0.05), |s| s.balance, |s, v| s.balance = v, cx);
         k.add("mic_gain", (-10., 30., 1.), |c| c.mic.gain_db, |c, v| c.mic.gain_db = v, cx);
         k.add("gate", (-70., -20., 1.), |c| c.mic.gate_db, |c, v| c.mic.gate_db = v, cx);
         const EQ: [&str; 10] = ["eq0", "eq1", "eq2", "eq3", "eq4", "eq5", "eq6", "eq7", "eq8", "eq9"];
         for (i, id) in EQ.into_iter().enumerate() {
-            k.add(
+            k.add_sound(
                 id,
                 (-12., 12., 0.5),
-                move |c| c.sound.eq[i],
-                move |c, v| {
-                    c.sound.eq[i] = v;
-                    c.sound.eq_on = true;
+                move |s| s.eq[i],
+                move |s, v| {
+                    s.eq[i] = v;
+                    s.eq_on = true;
                 },
                 cx,
             );
@@ -81,7 +82,8 @@ impl Knobs {
         }
         // Another preset, or a change from the phone, moves the sliders.
         cx.observe_in(&hub(cx), window, |k, h, window, cx| {
-            let c = h.read(cx).config.clone();
+            // Where it is heard, which may be over there.
+            let c = Config { sound: sound(cx), ..h.read(cx).config.clone() };
             for k in k.all.values() {
                 let v = (k.get)(&c);
                 if (k.state.read(cx).value().start() - v).abs() > 1e-3 {
@@ -97,9 +99,33 @@ impl Knobs {
     fn add(
         &mut self,
         id: &'static str,
-        (min, max, step): (f32, f32, f32),
+        range: (f32, f32, f32),
         get: impl Fn(&Config) -> f32 + 'static,
         set: impl Fn(&mut Config, f32) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let set = Rc::new(set);
+        self.put(id, range, get, move |v, cx| edit(cx, |c| set(c, v)), cx);
+    }
+
+    /// Part of what is heard, here or over there.
+    fn add_sound(
+        &mut self,
+        id: &'static str,
+        range: (f32, f32, f32),
+        get: impl Fn(&SoundConfig) -> f32 + 'static,
+        set: impl Fn(&mut SoundConfig, f32) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.put(id, range, move |c| get(&c.sound), move |v, cx| edit_sound(cx, |s| set(s, v)), cx);
+    }
+
+    fn put(
+        &mut self,
+        id: &'static str,
+        (min, max, step): (f32, f32, f32),
+        get: impl Fn(&Config) -> f32 + 'static,
+        set: impl Fn(f32, &mut App) + 'static,
         cx: &mut Context<Self>,
     ) {
         let now = get(config(cx));
@@ -108,7 +134,7 @@ impl Knobs {
         cx.subscribe(&state, move |_, _, e: &SliderEvent, cx| {
             if let SliderEvent::Change(v) = e {
                 let (v, set) = (v.start(), set.clone());
-                cx.defer(move |cx| edit(cx, |c| set(c, v)));
+                cx.defer(move |cx| set(v, cx));
             }
         })
         .detach();

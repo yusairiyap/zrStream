@@ -103,6 +103,19 @@ class ScreensTest {
 
     @Test fun sound() = page(Page.SOUND, Level.POWER, "sound")
 
+    /** What plays on the PC is set for the PC. */
+    @Test fun soundOverThere() {
+        val s = Shapes.read<Snapshot>("connected")
+        val l = s.links.single()
+        val there = SoundConfig(balance = 0.5f, mono = true)
+        Hub.snap = s.copy(links = listOf(l.copy(give = l.take, take = null, theirSound = there)))
+        assertEquals(there, Hub.sound)
+        Hub.editSound { copy(balance = 0f) }
+        assertEquals(SoundConfig(mono = true) to SoundConfig(), Hub.sound to Hub.config.sound)
+        Hub.snap = s
+        assertEquals(Hub.config.sound, Hub.sound)
+    }
+
     @Test fun quality() = page(Page.QUALITY, Level.POWER, "quality")
 
     @Test fun test() = page(Page.TEST, Level.MORE, "test") { copy(mood = Mood.DARK) }

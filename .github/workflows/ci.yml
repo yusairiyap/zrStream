@@ -79,7 +79,10 @@ jobs:
       - name: Play and listen for real, over and over
         shell: pwsh
         run: |
+          # What programs play is heard without the one that listens, so another one has to play.
+          $hum = Start-Process target/release/zrstream.exe -ArgumentList '--hum' -PassThru
           $p = Start-Process target/release/zrstream.exe -ArgumentList '--try-sound','sound.txt' -PassThru -Wait
+          if (-not $hum.HasExited) { Stop-Process $hum }
           Get-Content sound.txt
           exit $p.ExitCode
 

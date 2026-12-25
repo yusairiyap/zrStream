@@ -16,6 +16,17 @@ pub enum Codec {
     Pcm24,
 }
 
+impl Codec {
+    /// The most samples of it that fit a packet.
+    pub fn longest(self) -> u32 {
+        match self {
+            Codec::Opus => 960,
+            Codec::Pcm16 => 240,
+            Codec::Pcm24 => 120,
+        }
+    }
+}
+
 /// How a stream is made and kept smooth. Both ends know the whole of it.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -45,7 +56,8 @@ pub struct Tuning {
     pub quick: bool,
     /// Send something this often so the phone's Wi-Fi does not doze off. 0 is never.
     pub wake_ms: u32,
-    /// Ask the system for its fast audio path, and the Wi-Fi for its fast lane.
+    /// Ask the system for its fast way to the speaker. On Android that one leaves out the phone's
+    /// own sound effects, such as Dolby and its equaliser, so it sounds unlike other apps.
     pub fast_path: bool,
     /// Opus' effort, 0 to 10.
     pub effort: u8,
@@ -65,11 +77,7 @@ impl Tuning {
             self.frame = 240;
         }
         // Larger ones would not fit a packet.
-        self.frame = self.frame.min(match self.codec {
-            Codec::Opus => 960,
-            Codec::Pcm16 => 240,
-            Codec::Pcm24 => 120,
-        });
+        self.frame = self.frame.min(self.codec.longest());
         self.buffer_ms = self.buffer_ms.min(1000);
         self.max_ms = self.max_ms.clamp(self.buffer_ms.max(10), 1500);
         self.on_time = self.on_time.clamp(900, 999);
@@ -109,17 +117,17 @@ pub struct Preset {
 
 const BASE: Tuning = Tuning {
     codec: Codec::Opus,
-    kbps: 192,
+    kbps: 256,
     stereo: true,
-    frame: 240,
+    frame: 480,
     auto_buffer: true,
-    buffer_ms: 6,
+    buffer_ms: 15,
     max_ms: 250,
-    on_time: 995,
+    on_time: 998,
     copies: 0,
     resend: true,
     adapt: true,
-    quick: true,
+    quick: false,
     wake_ms: 20,
     fast_path: true,
     effort: 6,
@@ -138,6 +146,7 @@ pub const PRESETS: [Preset; 7] = [
             buffer_ms: 2,
             max_ms: 80,
             on_time: 970,
+            quick: true,
             wake_ms: 10,
             effort: 4,
             ..BASE
@@ -147,7 +156,7 @@ pub const PRESETS: [Preset; 7] = [
         id: "movie",
         name: "Movies",
         line: "Smooth, lips in time",
-        tuning: Tuning { kbps: 224, frame: 480, buffer_ms: 25, max_ms: 200, on_time: 998, ..BASE },
+        tuning: Tuning { buffer_ms: 30, max_ms: 200, ..BASE },
     },
     Preset {
         id: "hifi",
@@ -160,7 +169,7 @@ pub const PRESETS: [Preset; 7] = [
             max_ms: 400,
             on_time: 999,
             adapt: false,
-            quick: false,
+            fast_path: false,
             ..BASE
         },
     },
@@ -168,7 +177,7 @@ pub const PRESETS: [Preset; 7] = [
         id: "voice",
         name: "Voice",
         line: "For the microphone",
-        tuning: Tuning { kbps: 64, stereo: false, frame: 480, buffer_ms: 8, on_time: 990, ..BASE },
+        tuning: Tuning { kbps: 64, stereo: false, buffer_ms: 8, on_time: 990, quick: true, ..BASE },
     },
     Preset {
         id: "solid",
@@ -181,7 +190,7 @@ pub const PRESETS: [Preset; 7] = [
             max_ms: 800,
             on_time: 999,
             copies: 1,
-            quick: false,
+            fast_path: false,
             ..BASE
         },
     },
@@ -198,7 +207,6 @@ pub const PRESETS: [Preset; 7] = [
             wake_ms: 0,
             fast_path: false,
             effort: 3,
-            quick: false,
             ..BASE
         },
     },
@@ -237,6 +245,9 @@ impl Source {
 pub struct Lane {
     pub source: Source,
     pub preset: String,
+    /// What the person calls it, if they made it. The other side then has it too.
+    #[serde(default)]
+    pub name: String,
     pub tuning: Tuning,
     #[serde(default)]
     pub paused: bool,

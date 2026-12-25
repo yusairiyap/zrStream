@@ -20,4 +20,6 @@ pub mod resample;
 pub mod rt;
 pub mod send;
 pub mod store;
+#[cfg(test)]
+mod true_tests;
 pub mod wire;

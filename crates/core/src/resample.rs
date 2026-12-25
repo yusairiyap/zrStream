@@ -1,8 +1,9 @@
-//! Changes the speed of sound a little, or its rate a lot. Sixteen neighbours for every sample.
+//! Changes the speed of sound a little, or its rate a lot. All sound goes through here, so it looks
+//! at 32 neighbours for every sample: with 16, the highs above 10 kHz were not what they had been.
 
 use std::sync::LazyLock;
 
-const TAPS: usize = 16;
+const TAPS: usize = 32;
 const PHASES: usize = 256;
 
 static SINC: LazyLock<Box<[[f32; TAPS]]>> = LazyLock::new(|| {
@@ -14,8 +15,9 @@ static SINC: LazyLock<Box<[[f32; TAPS]]>> = LazyLock::new(|| {
             for (i, t) in taps.iter_mut().enumerate() {
                 let x = i as f64 - (TAPS as f64 / 2. - 1.) - at;
                 let sinc = if x.abs() < 1e-9 { 1. } else { (PI * x).sin() / (PI * x) };
-                // Blackman-Harris would dull the highs with so few taps. Kaiser-like cosine it is.
-                let w = (PI * x / TAPS as f64).cos().max(0.).powf(1.5);
+                // Kaiser's window. This steep, what it adds stays 90 dB below, up to 19 kHz.
+                let r = x / (TAPS as f64 / 2.);
+                let w = if r.abs() < 1. { bessel(9. * (1. - r * r).sqrt()) / bessel(9.) } else { 0. };
                 *t = (sinc * w) as f32;
             }
             let sum: f32 = taps.iter().sum();
@@ -23,6 +25,16 @@ static SINC: LazyLock<Box<[[f32; TAPS]]>> = LazyLock::new(|| {
         })
         .collect()
 });
+
+/// Of the first kind and order zero.
+fn bessel(x: f64) -> f64 {
+    let (mut sum, mut part) = (1., 1.);
+    for k in 1..40 {
+        part *= (x / 2. / k as f64).powi(2);
+        sum += part;
+    }
+    sum
+}
 
 /// Stereo in, stereo out. Room is made once, so it may run where sound is played.
 pub struct Resampler {
@@ -121,7 +133,7 @@ mod tests {
 
     #[test]
     fn a_tone_stays_a_tone() {
-        for (hz, step, most) in [(1000., 1.003, 1e-3), (10_000., 0.997, 1e-2), (1000., 48. / 44.1, 1e-3)] {
+        for (hz, step, most) in [(1000., 1.003, 1e-4), (18_000., 0.997, 1e-4), (1000., 48. / 44.1, 1e-4)] {
             let mut r = Resampler::new(48_000);
             let x: Vec<[f32; 2]> =
                 (0..40_000).map(|i| [(i as f64 * hz * TAU / 48_000.).sin() as f32; 2]).collect();
