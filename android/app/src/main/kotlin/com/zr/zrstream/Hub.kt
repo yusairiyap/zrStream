@@ -56,6 +56,12 @@ object Hub {
     var picked by mutableStateOf<String?>(null)
     val link by derivedStateOf { snap.links.find { it.peer == picked } ?: snap.links.firstOrNull() }
 
+    /** Only whether, which changes far less often than [link]. */
+    val linked by derivedStateOf { link != null }
+
+    /** The question to answer now. On its own, or its window would be set up again for every number that changes. */
+    val ask: Ask? by derivedStateOf { snap.asks.firstOrNull() }
+
     /** What the other one is, once there is one. Before that it can be anything. */
     val other: Kind? by derivedStateOf {
         val calling = snap.calling?.id?.let { id -> snap.devices.find { it.id == id } }

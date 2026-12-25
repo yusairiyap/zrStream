@@ -78,13 +78,7 @@ enum class Page(val title: String, val icon: ImageVector) {
 fun App(gate: Gate, first: Page = Page.HOME) {
     var page by rememberSaveable { mutableStateOf(first) }
     ZrTheme(Hub.look) {
-        LaunchedEffect(Hub.look.screenOn, Hub.link != null) { gate.keepOn(Hub.look.screenOn && Hub.link != null) }
-        LaunchedEffect(Hub.snap.notices) {
-            for (n in Hub.snap.notices) {
-                Hub.send("seen") { put("notice", n.id) }
-                Talk.say(n.text)
-            }
-        }
+        Listen(gate)
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             if (!Hub.look.welcomed) {
                 Welcome(gate)
@@ -118,6 +112,18 @@ fun App(gate: Gate, first: Page = Page.HOME) {
                 SnackbarHost(Talk.host, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = if (wide) 8.dp else 72.dp))
             }
             Questions(gate)
+        }
+    }
+}
+
+/** What happens beside the pages. It reads what changes many times a second, and all around it would be drawn anew each time. */
+@Composable
+private fun Listen(gate: Gate) {
+    LaunchedEffect(Hub.look.screenOn, Hub.linked) { gate.keepOn(Hub.look.screenOn && Hub.linked) }
+    LaunchedEffect(Hub.snap.notices) {
+        for (n in Hub.snap.notices) {
+            Hub.send("seen") { put("notice", n.id) }
+            Talk.say(n.text)
         }
     }
 }

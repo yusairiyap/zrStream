@@ -425,7 +425,7 @@ private fun DirectWifi(gate: Gate) {
 
 @Composable
 fun Questions(gate: Gate) {
-    val a = Hub.snap.asks.firstOrNull() ?: return
+    val a = Hub.ask ?: return
     val source = a.source
     val title = when (source) {
         null -> "Let ${a.name} in?"

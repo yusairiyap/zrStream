@@ -61,7 +61,7 @@ fun Welcome(gate: Gate, first: Int = 0) {
     var step by rememberSaveable { mutableIntStateOf(first) }
     val done = { Hub.editLook { copy(welcomed = true) } }
     // Whoever connects from the other side has nothing left to do here.
-    LaunchedEffect(Hub.link != null) { if (Hub.link != null && step < 3) step = 3 }
+    LaunchedEffect(Hub.linked) { if (Hub.linked && step < 3) step = 3 }
     Column(Modifier.fillMaxSize().safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.fillMaxWidth().padding(20.dp, 20.dp, 20.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             Dots(step)

@@ -326,7 +326,9 @@ class ScreensTest {
         val ask = Shapes.read<Snapshot>("asks").asks.first().copy(source = Source.MIC, code = null)
         fun run(asks: List<Ask>): List<Int> = (0 until 60).map { i ->
             fun moved(l: LaneView?) = l?.copy(kbps = 100f + i, report = l.report.copy(delayMs = 60f + i * 7 % 30, jitterMs = i / 3f))
-            Hub.snap = full.copy(links = listOf(link.copy(seconds = link.seconds + i / 8, rttMs = 1f + i, give = moved(link.give), take = moved(link.take))), asks = asks)
+            val now = full.copy(links = listOf(link.copy(seconds = link.seconds + i / 8, rttMs = 1f + i, give = moved(link.give), take = moved(link.take))), asks = asks)
+            // All of it new, as it comes from the engine.
+            Hub.snap = json.decodeFromString(json.encodeToString(Snapshot.serializer(), now))
             val before = am.sentAccessibilityEvents.size
             rule.mainClock.advanceTimeBy(120)
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(120))
