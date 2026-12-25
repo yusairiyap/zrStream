@@ -84,6 +84,9 @@ jobs:
           $p = Start-Process target/release/zrstream.exe -ArgumentList '--try-sound','sound.txt' -PassThru -Wait
           if (-not $hum.HasExited) { Stop-Process $hum }
           Get-Content sound.txt
+          # Silence has to come in as well, or every pause in the music counts as a hole.
+          Start-Process target/release/zrstream.exe -ArgumentList '--try-sound','silence.txt' -Wait
+          "Nothing plays:"; Get-Content silence.txt
           exit $p.ExitCode
 
   android:

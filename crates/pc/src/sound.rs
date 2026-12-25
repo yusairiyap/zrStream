@@ -410,30 +410,31 @@ pub fn try_out() -> (bool, String) {
         // Every other time as with "Quiet here while sending": what is heard must stay.
         let quiet = round % 2 == 0;
         let cable = cable.clone().filter(|_| !quiet);
-        let t = std::thread::spawn(move || -> Result<Vec<(String, f32)>> {
+        let t = std::thread::spawn(move || -> Result<Vec<(String, f32, u32)>> {
             Computer.mute(quiet)?;
             let speaker = Computer.speaker(None, true, &mut tone)?;
             let its_name = name(&pick(true, None)?.0);
-            let hear = |ear: Ear, device: Option<&str>| -> Result<f32> {
-                let top = Arc::new(AtomicU32::new(0));
-                let t = top.clone();
-                let open = Computer.listen(ear, device, true, &mut |_| {
-                    let t = t.clone();
+            // How loud it was, and how many ms of it came in 900.
+            let hear = |name: &str, ear: Ear, device: Option<&str>| -> Result<(String, f32, u32)> {
+                let got = Arc::new((AtomicU32::new(0), AtomicU32::new(0)));
+                let open = Computer.listen(ear, device, true, &mut |rate| {
+                    let got = got.clone();
                     Box::new(move |x| {
                         let v = x.iter().fold(0f32, |a, v| a.max(v.abs()));
-                        t.fetch_max((v * 1000.) as u32, Relaxed);
+                        got.0.fetch_max((v * 1000.) as u32, Relaxed);
+                        got.1.fetch_add(x.len() as u32 * 500_000 / rate, Relaxed);
                     })
                 })?;
                 std::thread::sleep(Duration::from_millis(900));
                 drop(open);
-                Ok(top.load(Relaxed) as f32 / 1000.)
+                Ok((name.into(), got.0.load(Relaxed) as f32 / 1000., got.1.load(Relaxed) / 1000))
             };
             let mut all = vec![
-                ("what the programs play".to_owned(), hear(Ear::System, None)?),
-                ("what the speaker plays".to_owned(), hear(Ear::System, Some(&its_name))?),
+                hear("what the programs play", Ear::System, None)?,
+                hear("what the speaker plays", Ear::System, Some(&its_name))?,
             ];
             if let Some(c) = cable {
-                all.push((c.clone(), hear(Ear::Mic, Some(&c))?));
+                all.push(hear(&c, Ear::Mic, Some(&c))?);
             }
             drop(speaker);
             Ok(all)

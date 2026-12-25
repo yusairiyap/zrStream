@@ -957,7 +957,11 @@ impl Shell {
                     .when(lv >= Level::More, |s| {
                         s.child(device_row(
                             "Sound to send",
-                            "Automatic is all that programs play, without the effects of a speaker",
+                            if cfg!(windows) {
+                                "All programs, or what one speaker plays, with its effects".into()
+                            } else {
+                                their("What plays on this speaker goes to the phone", cx)
+                            },
                             "capture",
                             &d.speakers,
                             &c.capture,
@@ -2081,7 +2085,10 @@ fn device_row(
     use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
     let all = all.to_vec();
     let own = all.iter().find(|d| d.default).map(|d| d.name.clone());
-    let label = now.clone().unwrap_or_else(|| own.map_or("The system's".into(), |n| format!("{n} (system)")));
+    // Not a speaker at all, see apps.rs.
+    let programs = id == "capture" && cfg!(windows);
+    let own = if programs { Some("All programs".to_owned()) } else { own.map(|n| format!("{n} (system)")) };
+    let label = now.clone().unwrap_or_else(|| own.unwrap_or("The system's".into()));
     let now = now.clone();
     let button = Button::new(id).small().label(label).dropdown_menu(move |mut m, _, _| {
         let item = |label: String, v: Option<String>, on: bool| {
@@ -2090,7 +2097,11 @@ fn device_row(
                 edit(cx, |c| set(c, v))
             })
         };
-        m = m.item(item("What the system uses".into(), None, now.is_none()));
+        m = m.item(item(
+            if programs { "All programs" } else { "What the system uses" }.into(),
+            None,
+            now.is_none(),
+        ));
         for d in &all {
             let label = if d.cable { format!("{} · virtual cable", d.name) } else { d.name.clone() };
             m = m.item(item(label, Some(d.id.clone()), now.as_ref() == Some(&d.id)));
