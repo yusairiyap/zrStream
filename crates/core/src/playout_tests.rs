@@ -196,6 +196,19 @@ fn a_fixed_buffer_stays_fixed() {
     assert!((h.delay[29] - 111.).abs() < 4., "{:?}", h.delay);
 }
 
+/// The other side stops without a word, and goes on later. For a while there is nothing to skip
+/// to, and looking for it once took the sound thread many seconds.
+#[test]
+fn a_long_hole_ends_when_sound_comes_back() {
+    for id in ["auto", "hifi", "solid", "game"] {
+        let start = std::time::Instant::now();
+        let mut net = |_: usize, t: f64, d: &mut Dice| (!(10.0..13.).contains(&t)).then(|| 1. + d.next());
+        let h = listen(tuning(id), 20, 0., 240, &mut net);
+        assert!(h.sound[14 * 48_000..].iter().fold(0f32, |a, v| a.max(v.abs())) > 0.3, "{id}");
+        assert!(start.elapsed().as_secs() < 5, "{id} took {:?}", start.elapsed());
+    }
+}
+
 /// The person moves a slider or picks another preset while it plays.
 #[test]
 fn another_setting_counts_at_once() {

@@ -467,7 +467,7 @@ impl Playout {
             }
         } else {
             n = self.frame;
-            let passed = self.newest.wrapping_sub(self.next) as i32 > 0;
+            let passed = self.later();
             if self.starved == 0 {
                 self.had = self.hold();
                 self.shared.glitches.fetch_add(1, Relaxed);
@@ -585,16 +585,22 @@ impl Playout {
 
     /// Stop until enough is held back.
     fn wait(&mut self) {
-        while self.next != self.newest && !self.has(self.next) {
+        while self.later() && !self.has(self.next) {
             self.next = self.next.wrapping_add(1);
         }
         self.state = if self.has(self.next) { State::Filling } else { State::Idle };
     }
 
+    /// Whether there is anything after the next packet. When all was played, the next one is past
+    /// the newest.
+    fn later(&self) -> bool {
+        self.newest.wrapping_sub(self.next) as i32 > 0
+    }
+
     /// Far too late: go on with what is recent.
     fn drop_old(&mut self, now: i64) {
         let mut any = false;
-        while self.next != self.newest && now - self.slots_made(self.next) > self.target() - self.frame_us() {
+        while self.later() && now - self.slots_made(self.next) > self.target() - self.frame_us() {
             self.full[self.next as usize % SLOTS] = 0;
             self.next = self.next.wrapping_add(1);
             any = true;
@@ -611,7 +617,7 @@ impl Playout {
         if self.has(seq) {
             self.slots[seq as usize % SLOTS].made
         } else {
-            n.made - self.newest.wrapping_sub(seq) as i64 * self.frame_us()
+            n.made - self.newest.wrapping_sub(seq) as i32 as i64 * self.frame_us()
         }
     }
 
