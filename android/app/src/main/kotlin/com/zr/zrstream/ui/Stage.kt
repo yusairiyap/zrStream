@@ -147,7 +147,8 @@ fun Stage(modifier: Modifier = Modifier, high: Dp = 172.dp, show: Boolean = fals
     val lit by animateFloatAsState(if (live) 1f else 0f, m.slowEffectsSpec(), label = "lit")
     val inward by animateFloatAsState(if (into || !out) 1f else 0f, m.defaultEffectsSpec(), label = "in")
     val outward by animateFloatAsState(if (out) 1f else 0f, m.defaultEffectsSpec(), label = "out")
-    val tone by animateColorAsState(if (into) signs.incoming else c.primary, m.slowEffectsSpec(), label = "tone")
+    // The chosen colour. Only when sound runs both ways at once, the way in needs another one.
+    val inbound by animateColorAsState(if (into && out) signs.incoming else c.primary, m.slowEffectsSpec(), label = "inbound")
 
     // One kind of device grows into the other.
     val theirs = Shape.of(other)
@@ -164,7 +165,7 @@ fun Stage(modifier: Modifier = Modifier, high: Dp = 172.dp, show: Boolean = fals
             Canvas(Modifier.width(span).padding(top = 10.dp).height(high)) {
                 pulse.time // Draw again when it moves on.
                 val idle = c.onSurfaceVariant.copy(alpha = 0.4f)
-                val ink = lerp(idle, tone, lit)
+                val ink = lerp(idle, c.primary, lit)
                 val frame = c.outlineVariant
                 val left = device(left, 0f, frame, c.surfaceContainerLowest)
                 val right = device(mine, 1f, frame, c.surfaceContainerLowest)
@@ -176,7 +177,7 @@ fun Stage(modifier: Modifier = Modifier, high: Dp = 172.dp, show: Boolean = fals
                 val still = awake < 0.02f
                 val all = (inward + outward).coerceAtLeast(0.01f)
                 var top = between.top
-                for ((color, flow, share) in listOf(Triple(signs.incoming, 1f, inward), Triple(c.primary, -1f, outward))) {
+                for ((color, flow, share) in listOf(Triple(inbound, 1f, inward), Triple(c.primary, -1f, outward))) {
                     if (share < 0.01f) continue
                     val high = between.height * share / all
                     val line = lerp(frame, color, awake)

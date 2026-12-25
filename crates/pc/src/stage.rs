@@ -255,8 +255,7 @@ impl Render for Stage {
         let bands = if live { self.bands } else { [0.; BANDS] };
         let out = way.give.is_some();
         let into = way.take.is_some();
-        let color = if out { k.accent } else { k.incoming };
-        let color = if live { color } else { k.muted.opacity(0.45) };
+        let color = if live { k.accent } else { k.muted.opacity(0.45) };
         let v = l.visual;
 
         // ---- the computer
@@ -414,7 +413,8 @@ impl Render for Stage {
                     .max_h(big(6.4))
                     .px_3()
                     .when(out || !into, |d| d.child(strands(1., k.accent)))
-                    .when(into, |d| d.child(strands(-1., k.incoming))),
+                    // Only when sound runs both ways at once, the way in needs a colour of its own.
+                    .when(into, |d| d.child(strands(-1., if out { k.incoming } else { k.accent }))),
             )
             .when(!words.is_empty(), |d| {
                 let key = SharedString::from(format!("words-{words}"));

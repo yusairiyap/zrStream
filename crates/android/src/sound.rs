@@ -78,7 +78,8 @@ fn base(
     fast: bool,
     share: bool,
 ) -> Result<AudioStreamBuilder> {
-    let mode = if fast { AudioPerformanceMode::LowLatency } else { AudioPerformanceMode::PowerSaving };
+    // Not the one that saves power: it has the phone's effects as well, but holds back far more.
+    let mode = if fast { AudioPerformanceMode::LowLatency } else { AudioPerformanceMode::None };
     let b = AudioStreamBuilder::new()
         .context("AAudio")?
         .direction(direction)
