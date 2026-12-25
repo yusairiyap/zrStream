@@ -459,61 +459,46 @@ pub fn try_out() -> (bool, String) {
     (good, said + if good { "All good\n" } else { "Something is wrong\n" })
 }
 
-/// "Quiet here while sending", with someone who turns the volume all the time. Hears what still
-/// comes out of the speaker, if that is a virtual cable, and whether what is sent has holes.
+/// "Quiet here while sending", with someone who turns the volume all the time. How long the speaker
+/// can be heard then, and whether what is sent has holes.
 #[cfg(windows)]
 fn try_quiet() -> Result<(bool, String)> {
     use std::sync::atomic::AtomicU32;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
     let id = pick(true, None)?.0.id()?.id().to_owned();
-    let cable = Computer.devices().microphones.into_iter().find(|d| d.cable);
-    // The loudest piece that came in since the last look, and the least loud.
-    let marks = || Arc::new((AtomicU32::new(0), AtomicU32::new(u32::MAX)));
-    let (out, sent) = (marks(), marks());
-    let hear = |ear: Ear, device: Option<&str>, to: &Arc<(AtomicU32, AtomicU32)>| {
-        Computer.listen(ear, device, true, &mut |_| {
-            let to = to.clone();
-            Box::new(move |x| {
-                let v = (x.iter().fold(0f32, |a, v| a.max(v.abs())) * 10_000.) as u32;
-                to.0.fetch_max(v, Relaxed);
-                to.1.fetch_min(v, Relaxed);
-            })
+    // The least loud piece that is sent.
+    let sent = Arc::new(AtomicU32::new(u32::MAX));
+    let _open = Computer.listen(Ear::System, None, true, &mut |_| {
+        let sent = sent.clone();
+        Box::new(move |x| {
+            let v = x.iter().fold(0f32, |a, v| a.max(v.abs()));
+            sent.fetch_min((v * 1000.) as u32, Relaxed);
         })
-    };
-    let look = |m: &(AtomicU32, AtomicU32)| {
-        (m.0.swap(0, Relaxed) as f32 / 1e4, m.1.swap(u32::MAX, Relaxed) as f32 / 1e4)
-    };
-    let _out = cable.map(|c| hear(Ear::Mic, Some(&c.id), &out)).transpose()?;
-    let _sent = hear(Ear::System, None, &sent)?;
+    })?;
     let rest = |ms| std::thread::sleep(Duration::from_millis(ms));
-    rest(500);
-    let before = (crate::win::level(&id)?, look(&out));
+    let before = crate::win::level(&id)?;
     crate::win::mute(true, std::slice::from_ref(&id));
     rest(500);
-    look(&out);
-    look(&sent);
-    rest(300);
-    let silent = look(&out);
-    for _ in 0..40 {
-        crate::win::turn(&id, None)?;
-        rest(33);
+    sent.store(u32::MAX, Relaxed);
+    let (mut good, mut said) = (true, format!("Speaker before: {before:?}\n"));
+    for (how, to) in [("volume keys", None), ("slider", Some(0.5))] {
+        let mut waits = vec![];
+        for _ in 0..40 {
+            let start = Instant::now();
+            crate::win::turn(&id, to)?;
+            while crate::win::level(&id)? != (0., true) && start.elapsed() < Duration::from_secs(1) {}
+            waits.push(start.elapsed().as_micros() as f32 / 1000.);
+            rest(30);
+        }
+        waits.sort_by(f32::total_cmp);
+        good &= waits[39] < 500.;
+        said += &format!("Silent again after the {how}: {} ms, at most {}\n", waits[20], waits[39]);
     }
-    let keys = (look(&out), crate::win::level(&id)?);
-    for _ in 0..20 {
-        crate::win::turn(&id, Some(0.5))?;
-        rest(50);
-    }
-    let slider = (look(&out), crate::win::level(&id)?);
-    let went = look(&sent);
+    let least = sent.load(Relaxed) as f32 / 1000.;
     crate::win::mute(false, &[]);
     rest(300);
     let after = crate::win::level(&id)?;
-    let same = (after.0 - before.0.0).abs() < 0.01 && after.1 == before.0.1;
-    let kept = keys.1 == (0., true) && slider.1 == (0., true);
-    let fine = kept && same && keys.0.0 < 0.01 && went.1 > 0.1;
-    let how = format!(
-        "Speaker before: {before:?}\nQuiet: {silent:?}\nWith the volume keys: {keys:?}\n\
-         With the slider: {slider:?}\nAfterwards: {after:?}\nSent meanwhile: {went:?}\n"
-    );
-    Ok((fine, how))
+    good &= (after.0 - before.0).abs() < 0.01 && after.1 == before.1 && least > 0.1;
+    said += &format!("Afterwards: {after:?}\nSent meanwhile, at least: {least}\n");
+    Ok((good, said))
 }
