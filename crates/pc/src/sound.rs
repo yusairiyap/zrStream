@@ -298,9 +298,6 @@ impl Host for Computer {
         if system && device.is_none() {
             match crate::apps::listen(&mut *make) {
                 Ok(apps) => {
-                    // A program that is mute in Windows' mixer is not heard here either, so it has to
-                    // be the speaker that is.
-                    crate::quiet::taken(false);
                     let speaker = host().default_output_device().map(|d| name(&d)).unwrap_or_default();
                     return Ok(Box::new(Programs { apps, speaker }));
                 }
@@ -311,10 +308,6 @@ impl Host for Computer {
         let (d, default) = if system { monitor(device)? } else { pick(false, device)? };
         let lost = Arc::new(AtomicBool::new(false));
         let loopback = system && cfg!(windows);
-        #[cfg(windows)]
-        if system {
-            crate::quiet::taken(false);
-        }
         let silence = if loopback {
             play(&d, fast, &lost, &mut |_| Ok(Box::new(|out, _| out.fill(0.)))).ok()
         } else {
@@ -476,7 +469,7 @@ pub fn try_out() -> (bool, String) {
 /// sent has holes.
 #[cfg(windows)]
 fn try_quiet() -> Result<(bool, String)> {
-    use crate::quiet::{faint, level, mute, show, turn};
+    use crate::quiet::{level, mute, show, turn};
     use std::sync::atomic::AtomicU32;
     use std::time::{Duration, Instant};
     use zrstream_core::wire::MediaKey;
@@ -539,13 +532,5 @@ fn try_quiet() -> Result<(bool, String)> {
     let after = level(&id)?;
     good &= near(after.0, before.0) && after.1 == before.1 && went.1 > 100_000;
     said += &format!("Afterwards: {after:?}\nSent meanwhile: {went:?}\n");
-    // How much of a program is left when it is that faint in the mixer.
-    for v in [0.1, 0.01, 1e-3, 1e-4, 1e-5, 0., 1.] {
-        let set = faint(&id, v)?;
-        rest(150);
-        look();
-        rest(200);
-        said += &format!("At {v} ({set:?}): {:?}\n", look());
-    }
     Ok((good, said))
 }

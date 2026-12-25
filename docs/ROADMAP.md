@@ -21,6 +21,7 @@ Shown in both apps as switched off.
 - **The same sound in several rooms at the same moment.** One PC plays on many phones today, but each with its own delay.
 - **One program instead of all of the PC's sound**, which newer versions of Windows can do.
 - **A virtual microphone of our own**, so VB-CABLE is not needed. Windows wants such a driver signed.
+- **Not a sound from the PC while its volume slider is dragged**, as a switch of its own under *Quiet here*: turn each program down to almost nothing and what is sent up again. A program that is closed meanwhile would stay that quiet until zrStream runs again, which is why it is not simply done.
 - **A command line** for the PC.
 - **A Linux build** in the releases. The app runs there already, but does not record what the PC plays.
 

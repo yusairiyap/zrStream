@@ -1,17 +1,16 @@
 //! "Quiet here while sending": this computer's speakers are silent, and its volume is that of the
 //! device that plays instead.
 //!
-//! Muting the speaker is not enough. Windows ends that as soon as someone touches the volume, and
-//! a bit of sound slips out. So each program is muted at the speaker instead, as its own volume in
-//! Windows' mixer does, if what is sent can be taken before that. The speaker itself stays as it is, and
-//! its keys, slider and icon work as always, only that another device follows them.
+//! Windows ends that a speaker is mute as soon as someone touches its volume. The keys are taken
+//! before Windows sees them, so with those nothing is heard. Its slider cannot be: there the speaker
+//! is muted once more, a few thousandths of a second later.
 //!
-//! That way is not in use: a trial on Windows 11 showed that a muted program is gone from what is
-//! sent as well, as with an older Windows, which only lets us hear the speaker. So the speaker has to be muted after all, and once more after every touch.
+//! Muting each program in Windows' mixer instead does not work: a trial on Windows 11 showed that
+//! what is sent is taken after that, so it is silent as well.
 
 use crate::win::com;
 use serde_json::json;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::{Mutex, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -20,9 +19,9 @@ use windows::Win32::Media::Audio::Endpoints::{
     IAudioEndpointVolume, IAudioEndpointVolumeCallback, IAudioEndpointVolumeCallback_Impl,
 };
 use windows::Win32::Media::Audio::*;
-use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree};
+use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
 use windows::Win32::System::Threading::GetCurrentThreadId;
-use windows::core::{GUID, HSTRING, Interface, Ref, Result, implement};
+use windows::core::{GUID, HSTRING, Result, implement};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
@@ -32,132 +31,41 @@ const OURS: GUID = GUID::from_u128(0x7a72_5374_7265_616d_7175_6965_7400_0001);
 /// A speaker whose volume shows another device meanwhile: which, how loud it was, whether mute.
 type Was = (String, f32, bool);
 static SPEAKERS: Mutex<Vec<Was>> = Mutex::new(vec![]);
-/// The programs that were muted here and not by the person. Windows remembers that for each, also
-/// after they end, so they have to be freed one by one.
-static PROGRAMS: Mutex<Vec<Program>> = Mutex::new(vec![]);
 static KEEPER: Mutex<Option<Keeper>> = Mutex::new(None);
-/// Whether what is sent is taken from the programs, before their own volume.
-static BEFORE: AtomicBool = AtomicBool::new(false);
 
-struct Program {
-    /// Windows' name for it, which is the same the next time it runs.
-    id: String,
-    volume: Option<ISimpleAudioVolume>,
-}
-
-// SAFETY: these objects of Windows may be used from any thread of the apartment `com` puts it in.
-unsafe impl Send for Program {}
-
-const FILE_SPEAKERS: &str = "quiet.json";
-const FILE_PROGRAMS: &str = "quiet-programs.json";
-
-/// The same in files, as Windows remembers it for longer than we may run.
-fn write_down(file: &str, what: serde_json::Value) {
-    let file = crate::home().join(file);
-    let _ = if what.as_array().is_none_or(Vec::is_empty) {
+/// The same in a file, as Windows remembers it for longer than we may run.
+fn write_down(all: &[Was]) {
+    let file = file();
+    let _ = if all.is_empty() {
         std::fs::remove_file(file)
     } else {
-        std::fs::write(file, what.to_string())
+        std::fs::write(file, json!(all).to_string())
     };
 }
 
-fn write_programs(all: &[Program]) {
-    let mut ids: Vec<_> = all.iter().map(|p| &p.id).collect();
-    ids.sort();
-    ids.dedup();
-    write_down(FILE_PROGRAMS, json!(ids));
+fn file() -> std::path::PathBuf {
+    crate::home().join("quiet.json")
 }
 
 /// After a crash, or when Windows was shut down in between: as it was before.
 pub fn make_up() {
-    let read = |file| std::fs::read(crate::home().join(file)).unwrap_or_default();
-    let speakers: Vec<Was> = serde_json::from_slice(&read(FILE_SPEAKERS)).unwrap_or_default();
-    let programs: Vec<String> = serde_json::from_slice(&read(FILE_PROGRAMS)).unwrap_or_default();
-    if !speakers.is_empty() || !programs.is_empty() {
-        *SPEAKERS.lock().unwrap() = speakers;
-        PROGRAMS.lock().unwrap().extend(programs.into_iter().map(|id| Program { id, volume: None }));
+    let was: Vec<Was> =
+        serde_json::from_slice(&std::fs::read(file()).unwrap_or_default()).unwrap_or_default();
+    if !was.is_empty() {
+        *SPEAKERS.lock().unwrap() = was;
         mute(false, &[]);
     }
 }
 
-/// A program that ended while it was mute can only be freed once it runs again.
-fn wait_for_the_rest() {
-    static WAITS: AtomicBool = AtomicBool::new(false);
-    if PROGRAMS.lock().unwrap().is_empty() || WAITS.swap(true, Relaxed) {
-        return;
-    }
-    let wait = || {
-        com();
-        loop {
-            std::thread::sleep(Duration::from_secs(3));
-            let keeper = KEEPER.lock().unwrap();
-            // Quiet again. When that ends, all are freed anyway.
-            if keeper.is_none() {
-                give_back();
-                if !PROGRAMS.lock().unwrap().is_empty() {
-                    continue;
-                }
-            }
-            WAITS.store(false, Relaxed);
-            break;
-        }
-    };
-    let _ = std::thread::Builder::new().name("make-up".into()).spawn(wait);
-}
-
-fn all() -> Result<IMMDeviceEnumerator> {
-    // SAFETY: a plain call.
-    unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }
-}
-
-fn part<T: Interface>(speaker: &str) -> Result<T> {
-    // SAFETY: COM calls on objects that live as long as this function.
-    unsafe { all()?.GetDevice(&HSTRING::from(speaker))?.Activate(CLSCTX_ALL, None) }
-}
-
 fn volume(speaker: &str) -> Result<IAudioEndpointVolume> {
-    part(speaker)
-}
-
-/// Each program at this speaker, also one that is silent now.
-fn programs(m: &IAudioSessionManager2, mut f: impl FnMut(&IAudioSessionControl)) -> Result<()> {
     // SAFETY: COM calls on objects that live as long as this function.
     unsafe {
-        let list = m.GetSessionEnumerator()?;
-        for i in 0..list.GetCount()? {
-            f(&list.GetSession(i)?);
-        }
-    }
-    Ok(())
-}
-
-fn name_of(c: &IAudioSessionControl) -> Result<String> {
-    // SAFETY: the text is ours, and is given back after it was copied.
-    unsafe {
-        let text = c.cast::<IAudioSessionControl2>()?.GetSessionIdentifier()?;
-        let name = text.to_string();
-        CoTaskMemFree(Some(text.0.cast()));
-        Ok(name?)
+        let all: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+        all.GetDevice(&HSTRING::from(speaker))?.Activate(CLSCTX_ALL, None)
     }
 }
 
-/// Mute a program, unless the person did that already. Those stay so afterwards.
-fn hush(c: &IAudioSessionControl) -> Result<()> {
-    let v: ISimpleAudioVolume = c.cast()?;
-    // SAFETY: plain calls.
-    unsafe {
-        if v.GetMute()?.as_bool() {
-            return Ok(());
-        }
-        v.SetMute(true, &OURS)?;
-    }
-    let mut all = PROGRAMS.lock().unwrap();
-    all.push(Program { id: name_of(c)?, volume: Some(v) });
-    write_programs(&all);
-    Ok(())
-}
-
-/// All as it was: first how loud, and then the programs, or they are heard too loud for a moment.
+/// All as it was: how loud, and whether mute.
 fn give_back() {
     let mut speakers = SPEAKERS.lock().unwrap();
     // One that was unplugged meanwhile has its turn the next time.
@@ -169,51 +77,7 @@ fn give_back() {
         });
         back.is_err()
     });
-    write_down(FILE_SPEAKERS, json!(*speakers));
-    let mut gone = PROGRAMS.lock().unwrap();
-    if gone.is_empty() {
-        return;
-    }
-    let mut free = vec![];
-    // SAFETY: plain calls.
-    unsafe {
-        for p in gone.iter() {
-            if let Some(v) = &p.volume
-                && v.SetMute(false, &OURS).is_ok()
-            {
-                free.push(p.id.clone());
-            }
-        }
-        // Another one of the same name may have come and taken over that it is mute.
-        let list = all().and_then(|a| a.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE));
-        let count = list.as_ref().map_or(0, |l| l.GetCount().unwrap_or(0));
-        for i in 0..count {
-            let Ok(m) = list.as_ref().unwrap().Item(i).and_then(|d| d.Activate(CLSCTX_ALL, None)) else {
-                continue;
-            };
-            let _ = programs(&m, |c| {
-                if let Ok(id) = name_of(c)
-                    && gone.iter().any(|p| p.id == id)
-                    && c.cast::<ISimpleAudioVolume>().and_then(|v| v.SetMute(false, &OURS)).is_ok()
-                {
-                    free.push(id);
-                }
-            });
-        }
-    }
-    gone.retain(|p| !free.contains(&p.id));
-    write_programs(&gone);
-}
-
-/// How what is sent is taken now: from the programs, or from a speaker.
-pub fn taken(before: bool) {
-    if BEFORE.swap(before, Relaxed) != before {
-        let now = KEEPER.lock().unwrap().as_ref().map(|k| k.speakers.clone());
-        if let Some(speakers) = now {
-            mute(false, &[]);
-            mute(true, &speakers);
-        }
-    }
+    write_down(&speakers);
 }
 
 /// Silence these speakers and keep them so, or make all as it was before that. Gives the ones that
@@ -225,7 +89,6 @@ pub fn mute(on: bool, speakers: &[String]) -> Vec<String> {
     *keeper = None;
     if !on {
         give_back();
-        wait_for_the_rest();
         return vec![];
     }
     let (new, loud) = Keeper::new(speakers.to_vec());
@@ -288,12 +151,10 @@ fn turn_to(to: f32) {
 struct Keeper {
     thread: Option<JoinHandle<()>>,
     id: u32,
-    speakers: Vec<String>,
 }
 
 const SHOW: u32 = WM_APP;
-/// The volume of a speaker changed: how loud it is, and its place in the list with whether it is
-/// mute in the lowest bit.
+/// The volume of a speaker changed, and is now this.
 const TOUCHED: u32 = WM_APP + 1;
 const END: u32 = WM_APP + 2;
 /// What each key does: up, down, silent.
@@ -303,7 +164,7 @@ const STEP: f32 = 0.02;
 
 /// Says that a volume changed. What Windows calls must not take long, so all else is done elsewhere.
 #[implement(IAudioEndpointVolumeCallback)]
-struct Touched(u32, usize);
+struct Touched(u32);
 
 impl IAudioEndpointVolumeCallback_Impl for Touched_Impl {
     fn OnNotify(&self, what: *mut AUDIO_VOLUME_NOTIFICATION_DATA) -> Result<()> {
@@ -312,55 +173,36 @@ impl IAudioEndpointVolumeCallback_Impl for Touched_Impl {
             && w.guidEventContext != OURS
         {
             let level = w.fMasterVolume;
-            let which = self.1 << 1 | usize::from(w.bMuted.as_bool());
             // SAFETY: a plain call. If the thread is gone, nothing happens.
-            unsafe { PostThreadMessageW(self.0, TOUCHED, level.to_bits() as usize, which as isize) };
+            unsafe { PostThreadMessageW(self.0, TOUCHED, level.to_bits() as usize, 0) };
         }
         Ok(())
-    }
-}
-
-/// A program that has just come. It is muted here and now, before it plays.
-#[implement(IAudioSessionNotification)]
-struct Came;
-
-impl IAudioSessionNotification_Impl for Came_Impl {
-    fn OnSessionCreated(&self, c: Ref<IAudioSessionControl>) -> Result<()> {
-        c.as_ref().map_or(Ok(()), hush)
     }
 }
 
 struct Speaker {
     volume: IAudioEndpointVolume,
     touched: IAudioEndpointVolumeCallback,
-    /// Its programs, when it is them who are muted.
-    programs: Option<IAudioSessionManager2>,
 }
 
 impl Speaker {
     /// Shows how loud the other device is.
-    fn show(&self, mute: Option<bool>) {
+    fn show(&self) {
         // SAFETY: plain calls.
         unsafe {
-            if self.programs.is_none() && !self.volume.GetMute().is_ok_and(|m| m.as_bool()) {
+            if !self.silent() {
                 // First of all this one: until then it can be heard.
                 let _ = self.volume.SetMute(true, &OURS);
             }
-            if let (Some(mute), Some(_)) = (mute, &self.programs) {
-                let _ = self.volume.SetMute(mute, &OURS);
-            }
-            if mute != Some(true) && !near(self.volume.GetMasterVolumeLevelScalar().unwrap_or(-1.), there()) {
+            if !near(self.volume.GetMasterVolumeLevelScalar().unwrap_or(-1.), there()) {
                 let _ = self.volume.SetMasterVolumeLevelScalar(there(), &OURS);
             }
         }
     }
 
     fn silent(&self) -> bool {
-        match &self.programs {
-            Some(m) => programs(m, |c| drop(hush(c))).is_ok(),
-            // SAFETY: a plain call.
-            None => unsafe { self.volume.GetMute() }.is_ok_and(|m| m.as_bool()),
-        }
+        // SAFETY: a plain call.
+        unsafe { self.volume.GetMute() }.is_ok_and(|m| m.as_bool())
     }
 }
 
@@ -371,7 +213,7 @@ impl Keeper {
         let thread = std::thread::Builder::new().name("quiet".into()).spawn(move || Self::keep(&ids, &tx));
         // It says who it is once it can be spoken to.
         match (thread, rx.recv()) {
-            (Ok(t), Ok((id, loud))) => (Some(Self { thread: Some(t), id, speakers }), loud),
+            (Ok(t), Ok((id, loud))) => (Some(Self { thread: Some(t), id }), loud),
             _ => (None, speakers),
         }
     }
@@ -385,14 +227,12 @@ impl Keeper {
         com();
         zrstream_core::rt::urgent();
         let none = std::ptr::null_mut();
-        let before = BEFORE.load(Relaxed);
         // SAFETY: plain calls. What Windows calls lives until all speakers have let go of it.
         unsafe {
             let me = GetCurrentThreadId();
             let mut m: MSG = std::mem::zeroed();
             // Makes the place where messages for this thread land.
             PeekMessageW(&mut m, none, 0, 0, PM_NOREMOVE);
-            let came: IAudioSessionNotification = Came.into();
             let (mut all, mut loud) = (vec![], vec![]);
             for id in ids {
                 let Ok(volume) = volume(id) else {
@@ -404,34 +244,24 @@ impl Keeper {
                     if !was.iter().any(|w| w.0 == *id) {
                         let level = volume.GetMasterVolumeLevelScalar().unwrap_or(0.);
                         was.push((id.clone(), level, volume.GetMute().is_ok_and(|m| m.as_bool())));
-                        write_down(FILE_SPEAKERS, json!(*was));
+                        write_down(&was);
                     }
                 }
-                let programs = part::<IAudioSessionManager2>(id).ok().filter(|_| before);
-                if let Some(p) = &programs {
-                    // Windows only tells about new ones after the list was asked for.
-                    let _ = p.GetSessionEnumerator();
-                    let _ = p.RegisterSessionNotification(&came);
-                }
-                let s = Speaker { volume, touched: Touched(me, all.len()).into(), programs };
-                // Before it gets louder.
-                let silent = before && s.silent();
-                s.show(Some(false));
-                if !silent && !s.silent() {
+                let s = Speaker { volume, touched: Touched(me).into() };
+                s.show();
+                if !s.silent() {
                     loud.push(id.clone());
                 }
                 let _ = s.volume.RegisterControlChangeNotify(&s.touched);
                 all.push(s);
             }
-            if !before {
-                // Windows would let the speakers be heard with every press. If another program has
-                // a key already, that one works as the slider does.
-                for (i, k) in KEYS.iter().enumerate() {
-                    RegisterHotKey(none, i as i32, 0, u32::from(*k));
-                }
+            // Windows would let the speakers be heard with every press. If another program has a key
+            // already, that one works as the slider does.
+            for (i, k) in KEYS.iter().enumerate() {
+                RegisterHotKey(none, i as i32, 0, u32::from(*k));
             }
             let _ = started.send((me, loud));
-            // In case someone frees a program in the mixer, or one came unnoticed.
+            // In case a touch went unnoticed.
             let clock = SetTimer(none, 0, 1000, None);
             let mut last = 0.5;
             while GetMessageW(&mut m, none, 0, 0) > 0 && m.message != END {
@@ -447,23 +277,17 @@ impl Keeper {
                             }
                             _ => turn_to(last),
                         }
-                        all.iter().for_each(|s| s.show(None));
+                        all.iter().for_each(Speaker::show);
                     }
                     TOUCHED => {
-                        let mute = m.lParam & 1 == 1 && before;
-                        let to = if mute { 0. } else { f32::from_bits(m.wParam as u32) };
+                        let to = f32::from_bits(m.wParam as u32);
                         if !near(to, now) {
                             turn_to(to);
                         }
-                        // The one that was touched is as the person wants it already.
-                        for (i, s) in all.iter().enumerate() {
-                            if !before || i != m.lParam as usize >> 1 {
-                                s.show(Some(mute));
-                            }
-                        }
+                        all.iter().for_each(Speaker::show);
                     }
-                    SHOW => all.iter().for_each(|s| s.show(Some(false))),
-                    WM_TIMER => all.iter().filter(|s| !s.silent()).for_each(|s| s.show(None)),
+                    SHOW => all.iter().for_each(Speaker::show),
+                    WM_TIMER => all.iter().filter(|s| !s.silent()).for_each(Speaker::show),
                     _ => {}
                 }
             }
@@ -473,9 +297,6 @@ impl Keeper {
             }
             for s in &all {
                 let _ = s.volume.UnregisterControlChangeNotify(&s.touched);
-                if let Some(p) = &s.programs {
-                    let _ = p.UnregisterSessionNotification(&came);
-                }
             }
         }
     }
@@ -506,19 +327,4 @@ pub fn level(speaker: &str) -> Result<(f32, bool)> {
     let v = volume(speaker)?;
     // SAFETY: plain calls.
     unsafe { Ok((v.GetMasterVolumeLevelScalar()?, v.GetMute()?.as_bool())) }
-}
-
-/// How loud each program is in the mixer, after making it so. For `--try-sound`.
-pub fn faint(speaker: &str, to: f32) -> Result<Vec<f32>> {
-    com();
-    let mut found = vec![];
-    programs(&part(speaker)?, |c| {
-        // SAFETY: plain calls.
-        let set = c.cast::<ISimpleAudioVolume>().and_then(|v| unsafe {
-            v.SetMasterVolume(to, &OURS)?;
-            v.GetMasterVolume()
-        });
-        found.extend(set);
-    })?;
-    Ok(found)
 }
