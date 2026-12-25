@@ -105,6 +105,12 @@ jobs:
         with:
           # Otherwise only main keeps what it downloaded, and Maven Central turns away who asks too often.
           cache-read-only: false
+      # The Android that the screen tests run on, which they fetch from Maven Central by themselves.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('android/app/build.gradle.kts') }}
+          restore-keys: robolectric-
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-ndk
