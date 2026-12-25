@@ -259,6 +259,10 @@ impl Caster {
     pub fn lost(&self) -> bool {
         self.streams.iter().any(|s| s.lost())
     }
+
+    pub fn holes(&self) -> u64 {
+        self.streams.iter().map(|s| s.holes()).sum()
+    }
 }
 
 impl Drop for Caster {

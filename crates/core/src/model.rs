@@ -165,7 +165,7 @@ pub const PRESETS: [Preset; 7] = [
         tuning: Tuning {
             codec: Codec::Pcm24,
             frame: 120,
-            buffer_ms: 60,
+            buffer_ms: 100,
             max_ms: 400,
             on_time: 999,
             adapt: false,

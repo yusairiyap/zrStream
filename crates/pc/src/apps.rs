@@ -6,7 +6,7 @@
 
 use anyhow::{Context, Result, anyhow, ensure};
 use std::mem::{ManuallyDrop, size_of};
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, mpsc};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -23,6 +23,8 @@ use zrstream_core::host::{Listen, MakeListen};
 pub struct Apps {
     stop: Arc<AtomicBool>,
     pub lost: Arc<AtomicBool>,
+    /// How often Windows had sound for us that we did not fetch in time.
+    pub holes: Arc<AtomicU64>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -40,10 +42,11 @@ const RATE: u32 = 48_000;
 /// Needs Windows 11, or a late Windows 10. Before that it says no.
 pub fn listen(make: MakeListen) -> Result<Apps> {
     let (stop, lost) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+    let holes = Arc::new(AtomicU64::new(0));
     let (tell, told) = mpsc::channel();
     let (give, given) = mpsc::channel();
     let thread = {
-        let (stop, lost) = (stop.clone(), lost.clone());
+        let (stop, lost, missed) = (stop.clone(), lost.clone(), holes.clone());
         std::thread::Builder::new().name("programs".into()).spawn(move || {
             let open = match Open::new() {
                 Ok(o) => {
@@ -54,12 +57,12 @@ pub fn listen(make: MakeListen) -> Result<Apps> {
             };
             let Ok(to) = given.recv() else { return };
             zrstream_core::rt::urgent();
-            if open.run(to, &stop).is_err() {
+            if open.run(to, &stop, &missed).is_err() {
                 lost.store(true, Relaxed);
             }
         })?
     };
-    let apps = Apps { stop, lost, thread: Some(thread) };
+    let apps = Apps { stop, lost, holes, thread: Some(thread) };
     // Only asked for once it is sure to work: there is one of it, and the other way needs it too.
     told.recv_timeout(Duration::from_secs(4)).context("Windows does not answer")??;
     let _ = give.send(make(RATE));
@@ -138,8 +141,9 @@ impl Open {
                 | AUDCLNT_STREAMFLAGS_EVENTCALLBACK
                 | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
                 | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
-            // In units of 100 ns.
-            client.Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 200_000, 0, &format, None)?;
+            // In units of 100 ns: room for 200 ms, in case the computer is busy. It does not wait
+            // for that to be full.
+            client.Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 2_000_000, 0, &format, None)?;
             let event = Owned::new(CreateEventW(None, false, false, None)?);
             client.SetEventHandle(*event)?;
             let capture = client.GetService()?;
@@ -148,8 +152,10 @@ impl Open {
         }
     }
 
-    fn run(&self, mut to: Listen, stop: &AtomicBool) -> Result<()> {
+    fn run(&self, mut to: Listen, stop: &AtomicBool, holes: &AtomicU64) -> Result<()> {
         let silence = [0f32; 960];
+        // The first one always counts as one after a hole.
+        let mut first = true;
         while !stop.load(Relaxed) {
             // SAFETY: the event lives as long as `self`.
             unsafe { WaitForSingleObject(*self.event, 100) };
@@ -161,6 +167,10 @@ impl Open {
                         break;
                     }
                     self.capture.GetBuffer(&mut at, &mut frames, &mut flags, None, None)?;
+                    if flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY.0 as u32 != 0 && !first {
+                        holes.fetch_add(1, Relaxed);
+                    }
+                    first = false;
                     ensure!(!at.is_null() || frames == 0, "no sound in it");
                     if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 {
                         let mut left = frames as usize * 2;

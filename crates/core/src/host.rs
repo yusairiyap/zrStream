@@ -43,6 +43,11 @@ pub trait Running: Send {
     fn lost(&self) -> bool {
         false
     }
+
+    /// How often the system itself lost sound, as we were too slow for it.
+    fn holes(&self) -> u64 {
+        0
+    }
 }
 
 /// The person has to allow it first, on this device.

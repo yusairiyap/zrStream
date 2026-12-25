@@ -4,10 +4,11 @@ What makes sound over Wi-Fi stutter, and what zrStream does about each.
 
 | The problem | What happens here |
 | --- | --- |
-| **Packets arrive unevenly.** Mostly after 2 ms, sometimes after 40. | The buffer is as long as *your* network needs for nearly every packet (99.8 % with Auto), measured all the time. Calm network, short delay. |
+| **Packets arrive unevenly.** Mostly after 2 ms, sometimes after 40. | The buffer is as long as *your* network needs for nearly every packet (99.8 % with Auto), measured all the time. Calm network, short delay. After a hole it holds back more for a while, so the next one like it is not heard. |
 | **Two clocks never agree.** A PC and a phone drift apart by some milliseconds a minute, until a buffer runs dry or over. | The clocks are compared all the time, and sound plays up to 0.2 % faster or slower to stay in step. Nobody hears it. |
 | **Packets get lost.** | There is often time to ask for it again. If not, Opus makes up what was likely there, and a longer gap fades instead of clicking. Rock solid also sends every packet twice. |
-| **After a hiccup the delay stays.** | It is worked off with tiny cuts, there where the wave fits itself. |
+| **After a hiccup the delay stays.** | It is worked off by playing up to 0.4 % faster, which is not heard. Only Gaming and Voice, where delay matters most, also take out tiny pieces where the wave fits itself: quiet music would give those away. |
+| **Some speakers take a lot at once,** 20 or 40 ms, and then nothing for a while. | That is measured as well, and held back on top. |
 | **The network is too busy.** | Quality gives way at once and comes back slowly. |
 | **Phones let their Wi-Fi nap** between packets. | Tiny packets keep it awake, and Android is asked for its low-latency mode. Battery saver leaves both out. |
 | **Windows looks for other networks** about once a minute, which can stop everything for up to 150 ms. | It is asked not to while sound flows. Drivers may ignore that. |
@@ -31,7 +32,7 @@ It is roughly: packet length (10 ms with Auto, 2.5 with Gaming) + the way there 
 | Auto | Opus 256 | 10 ms | follows, from 15 ms | |
 | Gaming | Opus 160 | 2.5 ms | follows, from 2 ms | accepts a rare hole |
 | Movies | Opus 256 | 10 ms | follows, from 30 ms | |
-| Hi-Fi | PCM 24 bit, 2.3 Mbit/s | 2.5 ms | follows, from 60 ms | nothing is left out, and the phone's own sound effects |
+| Hi-Fi | PCM 24 bit, 2.3 Mbit/s | 2.5 ms | follows, from 100 ms | nothing is left out, and the phone's own sound effects |
 | Voice | Opus 64, mono | 10 ms | follows, from 8 ms | |
 | Rock solid | Opus 128 | 20 ms | follows, from 180 ms | every packet twice, and the phone's own sound effects |
 | Battery saver | Opus 96 | 20 ms | follows, from 140 ms | the Wi-Fi may nap, and the phone's own sound effects |

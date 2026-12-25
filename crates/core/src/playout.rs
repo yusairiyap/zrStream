@@ -97,6 +97,8 @@ pub struct Shared {
     pub saved: AtomicU64,
     /// Times the sound had a hole.
     pub glitches: AtomicU64,
+    /// Times a tiny piece was taken out, as too much was held back.
+    pub cuts: AtomicU64,
     /// Parts per million it now plays faster.
     pub speed_ppm: AtomicI64,
 }
@@ -146,6 +148,15 @@ pub struct Playout {
     /// How much faster it plays, as a share. Changes slowly, as a wobble would be heard.
     pace: f64,
     settled: bool,
+    /// How the speaker takes its sound.
+    gulps: Gulps,
+    /// What late packets taught, on top of what is usual: how much to hold back, and since when.
+    lesson: (i64, i64),
+    /// Samples that were made up as the next packet was late, not lost.
+    late: usize,
+    /// What was held back when it did not come.
+    had: i64,
+    learnt: bool,
     /// Samples made up because nothing was there.
     starved: usize,
     cut_at: i64,
@@ -164,6 +175,42 @@ pub struct Playout {
     scratch: Box<[f32; MAX_FRAME * 2]>,
     /// The same, equalised.
     heard: Box<[f32; MAX_FRAME * 2]>,
+}
+
+/// Some speakers take a lot at once, or a little several times in a row, and then nothing for a
+/// while. How far they are ahead then says nothing about the network, but has to be covered.
+#[derive(Default)]
+struct Gulps {
+    /// All they ever asked for, in microseconds.
+    asked: f64,
+    /// That minus the time: now, on average, and at most.
+    now: f64,
+    usual: f64,
+    most: f64,
+}
+
+impl Gulps {
+    fn take(&mut self, us: f64, now: i64) {
+        self.asked += us;
+        self.now = self.asked - now as f64;
+        // It is new, or was away.
+        if (self.now - self.usual).abs() > 200_000. {
+            (self.usual, self.most) = (self.now, self.now);
+        }
+        self.usual += (self.now - self.usual) * 0.05;
+        // Forgotten at 5 ms a second.
+        self.most = (self.most - us * 0.005).max(self.now);
+    }
+
+    /// How much more it takes at worst than on average. A little is no more than a late thread.
+    fn extra(&self) -> i64 {
+        ((self.most - self.usual) as i64 - 3 * MS).max(0)
+    }
+
+    /// How much more than on average it has taken now.
+    fn off(&self) -> i64 {
+        (self.now - self.usual) as i64
+    }
 }
 
 pub fn queue() -> (Producer<Packet>, Consumer<Packet>) {
@@ -198,6 +245,11 @@ impl Playout {
             behind: 0.,
             pace: 0.,
             settled: false,
+            gulps: Gulps::default(),
+            lesson: (0, 0),
+            late: 0,
+            had: 0,
+            learnt: false,
             starved: 0,
             cut_at: 0,
             set: (false, 0, 0),
@@ -231,17 +283,19 @@ impl Playout {
             self.follow_at = Some(now + 300 * MS);
         }
         let frames = out.as_chunks_mut::<2>().0;
-        let block = (frames.len() as i64 * 1_000_000) * self.rate_step as i64 / RATE as i64;
+        let block = frames.len() as i64 * 1_000_000 / self.rate as i64;
+        self.gulps.take(frames.len() as f64 * 1e6 / self.rate as f64, now);
+        self.forget(now);
         if self.state == State::Idle && self.has(self.next) {
             self.state = State::Filling;
         }
         if self.state == State::Filling {
             // It would be behind by this if it started now.
             let start = self.slots[self.next as usize % SLOTS].made - self.frame_us();
-            if now - start + block >= self.target() {
+            if now - start - block + self.gulps.off() >= self.target() {
                 self.state = State::Playing;
                 self.decoded = start;
-                (self.settled, self.starved) = (false, 0);
+                (self.settled, self.starved, self.late, self.learnt) = (false, 0, 0, false);
                 self.drop_old(now);
                 // From silence, whatever came before.
                 (self.gain, self.gain_to) = (0., 1.);
@@ -301,14 +355,45 @@ impl Playout {
 
     /// How far behind their clock to be, on the scale of `behind`.
     fn target(&self) -> i64 {
+        self.aim.floor() + self.frame_us() + self.hold() + self.gulps.extra()
+    }
+
+    /// How much of that is for the network.
+    fn hold(&self) -> i64 {
         let s = &self.shared;
         let least = s.buffer_us.load(Relaxed);
-        let hold = if s.auto.load(Relaxed) {
-            self.aim.need().max(least).min(s.max_us.load(Relaxed).max(least))
+        if s.auto.load(Relaxed) {
+            self.aim.need().max(self.lesson.0).max(least).min(s.max_us.load(Relaxed).max(least))
         } else {
             least
-        };
-        self.aim.floor() + self.frame_us() + hold
+        }
+    }
+
+    /// Whether every hole is one too many.
+    fn careful(&self) -> bool {
+        let s = &self.shared;
+        s.auto.load(Relaxed) && s.on_time.load(Relaxed) >= 995
+    }
+
+    /// A packet came, but too late. Hold back so much that the next time it would not be.
+    fn learn(&mut self, now: i64) {
+        let by = self.late as i64 * 1_000_000 / RATE as i64;
+        self.late = 0;
+        if by > 0 && self.careful() {
+            let most = self.shared.max_us.load(Relaxed);
+            self.lesson = ((self.had + by + 10 * MS).max(self.lesson.0).min(most), now);
+            self.learnt = true;
+        }
+    }
+
+    /// Lessons fade, slowly for those who want no holes at all.
+    fn forget(&mut self, now: i64) {
+        let (much, at) = self.lesson;
+        let passed = now - at;
+        if much > 0 && passed > 1000 * MS {
+            let fade = if self.shared.on_time.load(Relaxed) >= 999 { 90. } else { 20. };
+            self.lesson = ((much as f64 * (1. - passed as f64 / 1e6 / fade).max(0.)) as i64, now);
+        }
     }
 
     fn take(&mut self, p: Packet) {
@@ -384,6 +469,7 @@ impl Playout {
             n = self.frame;
             let passed = self.newest.wrapping_sub(self.next) as i32 > 0;
             if self.starved == 0 {
+                self.had = self.hold();
                 self.shared.glitches.fetch_add(1, Relaxed);
             }
             if self.codec == Codec::Opus {
@@ -396,9 +482,11 @@ impl Playout {
                 self.jumped = true;
             }
             self.starved += n;
+            self.late += n;
             if passed {
                 // Later ones are here, so this one is lost.
                 self.shared.lost.fetch_add(1, Relaxed);
+                self.late = 0;
                 self.decoded += self.frame_us();
                 self.next = self.next.wrapping_add(1);
             }
@@ -445,20 +533,30 @@ impl Playout {
         if !self.settled {
             return 0.;
         }
-        // Small errors are gone in about 4 seconds. More than this would be heard as another pitch.
-        ((self.behind - self.target() as f64) / 4e6).clamp(-0.002, 0.002)
+        // Small errors are gone in about 4 seconds. More than this would be heard as another pitch,
+        // and a little more only where the other way is to cut.
+        let over = self.behind - self.target() as f64;
+        (over / 4e6).clamp(-0.002, if over > 60_000. { 0.004 } else { 0.002 })
     }
 
     fn steer(&mut self, now: i64) {
         let heard = self.decoded - self.speed.held() as i64 * 1_000_000 / RATE as i64;
-        let behind = (now - heard) as f64;
+        // As if the speaker took its sound evenly.
+        let behind = (now - heard + self.gulps.off()) as f64;
         if self.settled && (behind - self.behind).abs() < 30_000. {
             self.behind += (behind - self.behind) * 0.05;
         } else {
             self.behind = behind;
             self.settled = true;
         }
+        if self.late > 0 && self.starved == 0 {
+            self.learn(now);
+        }
         let over = self.behind as i64 - self.target();
+        if std::mem::take(&mut self.learnt) && self.state == State::Playing && over < -8 * MS {
+            // One pause that is a little longer, or many more would follow.
+            return self.wait();
+        }
         if self.state == State::Playing && self.follow_at.is_some_and(|at| now >= at) {
             self.follow_at = None;
             if over > 25 * MS {
@@ -468,21 +566,19 @@ impl Playout {
             }
         }
         let quick = self.shared.quick.load(Relaxed);
-        // From where on it cuts, how often, and from where on that no longer matters.
-        let (limit, wait, far) = if quick {
-            (6 * MS + self.frame_us() / 2, 90 * MS, 50 * MS)
-        } else {
-            (30 * MS, 250 * MS, 200 * MS)
-        };
         if over > 400 * MS {
             self.drop_old(now);
-        } else if over > limit {
-            // A few a second go unnoticed. When far off, getting back matters more.
-            let far = over > far;
-            let wait = if far { 15 * MS } else { wait };
+        } else if quick && over > 6 * MS + self.frame_us() / 2 {
+            // A few a second go unnoticed, but not in quiet music. So this is for who wants little
+            // delay above all, and the others only play a little faster. When far off, getting back
+            // matters more.
+            let far = over > 50 * MS;
+            let wait = if far { 15 * MS } else { 90 * MS };
             if now - self.cut_at >= wait {
                 // Nothing that fits: look again in a moment.
-                self.cut_at = if self.cut(if far { -1. } else { 0.9 }) { now } else { now - wait + 20 * MS };
+                let done = self.cut(if far { -1. } else { 0.9 });
+                self.shared.cuts.fetch_add(done as u64, Relaxed);
+                self.cut_at = if done { now } else { now - wait + 20 * MS };
             }
         }
     }

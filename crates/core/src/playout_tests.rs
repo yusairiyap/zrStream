@@ -28,6 +28,11 @@ struct Heard {
 
 /// `drift` is how much faster their clock runs, in parts per million.
 fn listen(t: Tuning, seconds: usize, drift: f64, block: usize, net: Net) -> Heard {
+    listen_in_gulps(t, seconds, drift, (block, 1), net)
+}
+
+/// A speaker that asks for several blocks at once, and then for a while for none.
+fn listen_in_gulps(t: Tuning, seconds: usize, drift: f64, (block, gulp): (usize, usize), net: Net) -> Heard {
     let shared = Arc::new(Shared::default());
     shared.tune(&t);
     shared.sound.set(&Default::default(), 1., false);
@@ -42,7 +47,7 @@ fn listen(t: Tuning, seconds: usize, drift: f64, block: usize, net: Net) -> Hear
     let mut h = Heard { shared, sound: vec![], delay: vec![], glitches: vec![] };
     let blocks = seconds * 48_000 / block;
     for b in 0..blocks {
-        let now = (b * block) as f64 / 0.048;
+        let now = (b / gulp * gulp * block) as f64 / 0.048;
         // Everything made until now, on our clock.
         while (seq + 1) as f64 * n as f64 / 0.048 / (1. + drift / 1e6) <= now {
             let x: Vec<f32> = (0..n)
@@ -139,7 +144,37 @@ fn after_a_hiccup_the_delay_goes_back() {
     let h = listen(tuning("auto"), 40, 0., 240, &mut net);
     assert!(h.glitches[39] <= 2, "{:?}", h.glitches);
     // It stays careful for a while, as one hiccup is seldom the only one.
-    assert!(h.delay[8] < 28. && h.delay[35] < 60., "{:?}", h.delay);
+    // And it goes back without cutting anything out, which would be heard in quiet music.
+    assert!(h.delay[8] < 28. && h.delay[39] < 110., "{:?}", h.delay);
+    assert_eq!(h.shared.cuts.load(Relaxed), 0);
+}
+
+/// The phone's way with its own effects takes much at once: here 40 ms, in two or four pieces.
+#[test]
+fn a_speaker_that_gulps_gets_enough() {
+    for gulp in [(1920, 1), (960, 2), (480, 4)] {
+        let h = listen_in_gulps(tuning("hifi"), 30, 0., gulp, &mut |_, _, d| Some(1. + 30. * d.next()));
+        assert_eq!(h.glitches[29], 0, "{gulp:?} {:?}", h.glitches);
+        assert!(h.delay[29] < 175., "{gulp:?} {:?}", h.delay);
+        let cuts = h.shared.cuts.load(Relaxed);
+        assert!(cuts < 5, "{gulp:?} {cuts} cuts");
+    }
+}
+
+/// Now and then a few packets take 90 ms: too few to count as usual, but each time is heard.
+#[test]
+fn a_late_packet_is_a_lesson() {
+    for (id, most) in [("hifi", 2), ("auto", 6)] {
+        let mut last = 0f64;
+        let mut net = |_: usize, t: f64, d: &mut Dice| {
+            let ms = if t % 7. > 6.99 { 90. } else { 1. + 2. * d.next() };
+            last = (t * 1000. + ms).max(last);
+            Some(last - t * 1000.)
+        };
+        let t = Tuning { buffer_ms: 20, ..tuning(id) };
+        let h = listen(t, 120, 0., 240, &mut net);
+        assert!(h.glitches[119] <= most, "{id} {:?} {:?}", h.glitches, h.delay);
+    }
 }
 
 #[test]

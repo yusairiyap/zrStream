@@ -3,11 +3,11 @@
 //!
 //! Muting the speaker is not enough. Windows ends that as soon as someone touches the volume, and
 //! a bit of sound slips out. So each program is muted at the speaker instead, as its own volume in
-//! Windows' mixer does. What is sent is taken before that. The speaker itself stays as it is, and
+//! Windows' mixer does, if what is sent can be taken before that. The speaker itself stays as it is, and
 //! its keys, slider and icon work as always, only that another device follows them.
 //!
-//! An older Windows does not let us hear the programs, only the speaker, where a muted program is
-//! gone as well. There the speaker has to be muted after all, and once more after every touch.
+//! That way is not in use: a trial on Windows 11 showed that a muted program is gone from what is
+//! sent as well, as with an older Windows, which only lets us hear the speaker. So the speaker has to be muted after all, and once more after every touch.
 
 use crate::win::com;
 use serde_json::json;
@@ -508,16 +508,17 @@ pub fn level(speaker: &str) -> Result<(f32, bool)> {
     unsafe { Ok((v.GetMasterVolumeLevelScalar()?, v.GetMute()?.as_bool())) }
 }
 
-/// The programs at a speaker, and whether each is mute.
-pub fn muted(speaker: &str) -> Result<Vec<(String, bool)>> {
+/// How loud each program is in the mixer, after making it so. For `--try-sound`.
+pub fn faint(speaker: &str, to: f32) -> Result<Vec<f32>> {
     com();
     let mut found = vec![];
     programs(&part(speaker)?, |c| {
-        // SAFETY: a plain call.
-        let mute = c.cast::<ISimpleAudioVolume>().and_then(|v| unsafe { v.GetMute() });
-        let name = name_of(c).unwrap_or_default();
-        let name = name.rsplit('\\').next().unwrap_or_default().split('%').next().unwrap_or_default();
-        found.push((name.to_owned(), mute.is_ok_and(|m| m.as_bool())));
+        // SAFETY: plain calls.
+        let set = c.cast::<ISimpleAudioVolume>().and_then(|v| unsafe {
+            v.SetMasterVolume(to, &OURS)?;
+            v.GetMasterVolume()
+        });
+        found.extend(set);
     })?;
     Ok(found)
 }

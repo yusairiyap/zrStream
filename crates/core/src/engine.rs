@@ -1937,7 +1937,9 @@ impl Engine {
         let loss = 100. * (gaps - was.3.min(gaps)) as f32 / (expected - was.2.min(expected)).max(1) as f32;
         *was = (sent, got, expected, gaps);
         let ms = |a: &AtomicI64| a.load(Relaxed) as f32 / 1000.;
-        let taking = self.speakers.lock().unwrap().contains_key(&l.session);
+        // Holes made by the speaker's system are heard like those of the network.
+        let speaker = self.speakers.lock().unwrap().get(&l.session).map(|s| s.stream.holes());
+        let taking = speaker.is_some();
         let playing = taking && s.playing.load(Relaxed);
         let r = Report {
             playing,
@@ -1945,7 +1947,7 @@ impl Engine {
             held_ms: ms(&s.held_us).max(0.),
             jitter_ms: ms(&s.jitter_us),
             loss: loss.min(100.),
-            glitches: s.glitches.load(Relaxed),
+            glitches: s.glitches.load(Relaxed) + speaker.unwrap_or(0),
         };
         *l.mine.lock().unwrap() = r;
         let _ = l.say(&Ctl::Report(r));
@@ -2072,7 +2074,14 @@ impl Engine {
         let flow = l.flow.lock().unwrap().1.clone();
         let to = *l.to.lock().unwrap();
         let paused = |f: &Flow| [&f.give, &f.take].into_iter().flatten().any(|l| l.paused);
-        let tx = l.give.lock().unwrap().as_ref().map(|g| g.1.now());
+        let give = l.give.lock().unwrap().clone();
+        let tx = give.as_ref().map(|g| g.1.now());
+        // What was missing already when it was heard here.
+        let holes = give.map_or(0, |g| {
+            self.casters.lock().unwrap().iter().filter(|c| c.source == g.0).map(|c| c.holes()).sum()
+        });
+        let mut theirs = *l.theirs.lock().unwrap();
+        theirs.glitches += holes;
         LinkView {
             peer: l.peer.id.clone(),
             name: l.peer.name.clone(),
@@ -2085,7 +2094,7 @@ impl Engine {
             paused: paused(&flow),
             give: flow.give.map(|lane| LaneView {
                 lane,
-                report: *l.theirs.lock().unwrap(),
+                report: theirs,
                 kbps: l.rate.0.load(Relaxed) as f32,
                 now: tx,
             }),

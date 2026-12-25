@@ -23,6 +23,10 @@ impl Running for Open {
     fn lost(&self) -> bool {
         self.lost.load(Relaxed)
     }
+
+    fn holes(&self) -> u64 {
+        self.stream.x_run_count().max(0) as u64
+    }
 }
 
 impl Drop for Open {
@@ -113,10 +117,12 @@ impl Pace {
                 self.delay_us += (us - self.delay_us) / 4;
             }
         }
-        // It starts with very little, and takes one more burst each time that was not enough.
+        // It starts with very little. When that was not enough it takes a good deal more, as each
+        // time is heard, and quiet music does not hide it.
         let dry = s.x_run_count();
         if dry > self.dry {
-            let _ = s.set_buffer_size_in_frames(s.buffer_size_in_frames() + s.frames_per_burst());
+            let more = s.frames_per_burst().max(240);
+            let _ = s.set_buffer_size_in_frames((s.buffer_size_in_frames() + more).max(576));
             self.dry = dry;
         }
     }
