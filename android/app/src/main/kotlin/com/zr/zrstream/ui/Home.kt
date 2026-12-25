@@ -29,11 +29,13 @@ import androidx.compose.material.icons.rounded.BatterySaver
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.FiberManualRecord
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.HeadsetMic
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
@@ -47,6 +49,7 @@ import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.SportsEsports
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.TabletAndroid
 import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material.icons.rounded.Videocam
@@ -65,6 +68,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -230,9 +235,41 @@ private fun Controls(l: LinkView) {
             Beside(media) { FilledTonalIconButton({ tap(); Hub.key(l.peer, "next") }) { Icon(Icons.Rounded.SkipNext, "Next on ${l.name}") } }
             FilledTonalIconButton({ tap(); Hub.disconnect(l.peer) }) { Icon(Icons.Rounded.LinkOff, "Disconnect") }
         }
+        val more = Hub.config.level >= Level.MORE
+        Show(l.voice || more || l.recording != null) {
+            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
+                Beside(l.voice) {
+                    val muted = Hub.config.mic.muted
+                    Turn(muted, if (muted) Icons.Rounded.MicOff else Icons.Rounded.Mic, if (muted) "Muted" else "Mute mic") {
+                        Hub.edit { copy(mic = mic.copy(muted = !muted)) }
+                    }
+                }
+                Beside(more || l.recording != null) {
+                    val n = l.recording
+                    Turn(n != null, if (n == null) Icons.Rounded.FiberManualRecord else Icons.Rounded.Stop, if (n == null) "Record" else "%d:%02d".format(n / 60, n % 60)) {
+                        Hub.record(l.peer, n == null)
+                    }
+                }
+            }
+        }
+        Show(l.recorded) { Tag("${l.name} records this", MaterialTheme.colorScheme.error, Icons.Rounded.FiberManualRecord) }
         Show(hears) { Loudness(Icons.Rounded.VolumeUp, "Loudness here", l.volume, 1.5f) { Hub.volume(l.peer, it) } }
         Show(l.give != null) { Loudness(iconOf(l.kind), "Loudness over there", l.theirVolume ?: 1f, 1f) { Hub.theirVolume(l.peer, it) } }
     }
+}
+
+/** On or off, and worth noticing when it is on. */
+@Composable
+private fun Turn(on: Boolean, icon: ImageVector, text: String, onClick: () -> Unit) {
+    val tap = rememberTap()
+    val c = MaterialTheme.colorScheme
+    ToggleButton(
+        on, { tap(); onClick() },
+        colors = ToggleButtonDefaults.colors(
+            containerColor = c.secondaryContainer, contentColor = c.onSecondaryContainer,
+            checkedContainerColor = c.errorContainer, checkedContentColor = c.onErrorContainer,
+        ),
+    ) { ButtonFace(icon, text) }
 }
 
 @Composable

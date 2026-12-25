@@ -11,9 +11,11 @@ pub mod host;
 pub mod link;
 pub mod linktest;
 pub mod model;
+pub mod news;
 pub mod playout;
 #[cfg(test)]
 mod playout_tests;
+pub mod record;
 pub mod resample;
 pub mod rt;
 pub mod send;

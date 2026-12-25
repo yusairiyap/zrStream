@@ -8,7 +8,9 @@ use crate::host::{Devices, Host, NeedsYes, Running};
 use crate::link::{Link, Peer, Probe};
 use crate::linktest::{EVERY_US, Measured, SIZE, Trace, Verdict, all_of, best};
 use crate::model::{Flow, Kind, Lane, Source, Way};
+use crate::news;
 use crate::playout::{Playout, queue};
+use crate::record::{Track, plain};
 use crate::send::{Caster, Tx};
 use crate::store::{Config, Friend, Store, identity};
 use crate::wire::{Ctl, FIND_PORT, MediaKey, PROBE, Report, read_any};
@@ -18,9 +20,9 @@ use socket2::{Domain, Protocol, Socket, Type};
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, RwLock, mpsc};
-use std::thread;
+use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 /// What the person wants. The phone app sends these as JSON.
@@ -78,6 +80,11 @@ pub enum Command {
         seconds: u32,
     },
     TestDone,
+    /// Write what comes in and what goes out to files, or stop that.
+    Record {
+        peer: String,
+        on: bool,
+    },
     /// A sound to check the speakers: here, or over there.
     Chime {
         peer: Option<String>,
@@ -107,6 +114,8 @@ pub struct Snapshot {
     /// Who is being called, and how that goes.
     pub calling: Option<Calling>,
     pub test: Option<TestView>,
+    /// A newer version that can be had.
+    pub update: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -155,6 +164,10 @@ pub struct LinkView {
     pub trouble: Option<String>,
     /// Delay of the last minute.
     pub past: Vec<f32>,
+    /// How many seconds of it are in a file.
+    pub recording: Option<u32>,
+    /// The other side writes what goes there to a file.
+    pub recorded: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -256,6 +269,13 @@ struct Speaker {
     device: Option<String>,
 }
 
+/// A thread that writes to files.
+struct Recording {
+    stop: Arc<AtomicBool>,
+    seconds: Arc<AtomicU32>,
+    thread: JoinHandle<()>,
+}
+
 pub struct Engine {
     host: Arc<dyn Host>,
     store: Store,
@@ -285,6 +305,9 @@ pub struct Engine {
     /// Devices the person disconnected from, so they are not called again by themselves.
     left: Mutex<Vec<String>>,
     nets: Mutex<Vec<Net>>,
+    /// By the device whose sound it is.
+    recordings: Mutex<HashMap<String, Recording>>,
+    update: Mutex<Option<String>>,
     count: AtomicU64,
     watched: AtomicBool,
     stop: AtomicBool,
@@ -353,6 +376,8 @@ impl Engine {
             test: Mutex::default(),
             left: Mutex::default(),
             nets: Mutex::new(nets()),
+            recordings: Mutex::default(),
+            update: Mutex::default(),
             count: AtomicU64::new(1),
             watched: AtomicBool::new(true),
             stop: AtomicBool::new(false),
@@ -398,6 +423,11 @@ impl Engine {
     /// Say goodbye and let go of everything.
     pub fn shut(&self) {
         self.stop.store(true, Relaxed);
+        let recordings = std::mem::take(&mut *self.recordings.lock().unwrap());
+        for r in recordings.into_values() {
+            r.thread.thread().unpark();
+            let _ = r.thread.join();
+        }
         for l in self.links() {
             let _ = l.say(&Ctl::Bye);
             l.close();
@@ -472,7 +502,7 @@ impl Engine {
         if old.mic != new.mic {
             *self.mic.lock().unwrap() = new.mic.clone();
         }
-        if old.sound != new.sound {
+        if old.sound != new.sound || old.mic.muted != new.mic.muted {
             for l in self.links() {
                 self.set_sound(&l, &new);
             }
@@ -514,7 +544,8 @@ impl Engine {
         self.edit(move |old| {
             // Connections write here too, and the app's copy may be a moment old.
             let friends = std::mem::take(&mut old.friends);
-            *old = c;
+            let told = std::mem::take(&mut old.told);
+            *old = Config { told, ..c };
             for f in friends {
                 match old.friend_mut(&f.id) {
                     Some(o) => (o.way, o.addr, o.volume) = (f.way, f.addr, f.volume),
@@ -538,7 +569,7 @@ impl Engine {
         let mic = l.flow.lock().unwrap().1.take.as_ref().is_some_and(|t| t.source == Source::Mic);
         let mut s = c.sound.clone();
         s.eq_on &= !mic;
-        l.shared.sound.set(&s, self.volume_of(&l.peer.id, c));
+        l.shared.sound.set(&s, self.volume_of(&l.peer.id, c), mic && c.mic.muted);
     }
 
     // ---- Commands
@@ -645,6 +676,13 @@ impl Engine {
                 self.test(&l, seconds.clamp(2, 60))?;
             }
             Command::TestDone => *self.test.lock().unwrap() = None,
+            Command::Record { peer, on: true } => self.record(&need(&peer)?)?,
+            Command::Record { peer, on: false } => {
+                if let Some(r) = self.recordings.lock().unwrap().get(&peer) {
+                    r.stop.store(true, Relaxed);
+                    r.thread.thread().unpark();
+                }
+            }
             Command::Chime { peer: Some(p) } => need(&p)?.say(&Ctl::Chime)?,
             Command::Chime { peer: None } => self.chime()?,
             Command::Forget { id } => {
@@ -1149,6 +1187,11 @@ impl Engine {
                 Ctl::VolumeIs { v } => *l.their_volume.lock().unwrap() = Some(v),
                 Ctl::Key { key } => self.host.key(key),
                 Ctl::Chime => drop(self.chime()),
+                Ctl::Recording { on } => {
+                    if !l.recorded.swap(on, Relaxed) && on {
+                        self.notice(format!("{} records this", l.peer.name), false);
+                    }
+                }
                 Ctl::Probe { ms, every_us, size } => {
                     let ms = ms.min(60_000);
                     // Tests that nobody waits for would leave this open.
@@ -1333,6 +1376,7 @@ impl Engine {
             drop(old);
             return Ok(());
         };
+        self.set_sound(l, c);
         l.shared.tune(&lane.tuning);
         let device = if lane.source == Source::Mic { c.mic_speaker.as_ref() } else { None };
         let device = device.or(c.speaker.as_ref()).cloned();
@@ -1388,6 +1432,93 @@ impl Engine {
         if !busy && self.muted.swap(false, Relaxed) {
             self.host.mute(false);
         }
+    }
+
+    /// Write to files for as long as the person wants, also over a connection that breaks and comes
+    /// back. One for each direction, so that each can be used on its own.
+    fn record(self: &Arc<Self>, l: &Arc<Link>) -> Result<()> {
+        let (peer, name) = (l.peer.id.clone(), l.peer.name.clone());
+        let mut all = self.recordings.lock().unwrap();
+        if all.contains_key(&peer) {
+            return Ok(());
+        }
+        let (stop, seconds) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicU32::new(0)));
+        let thread = {
+            let (e, peer, stop, seconds) = (self.clone(), peer.clone(), stop.clone(), seconds.clone());
+            thread::Builder::new().name("record".into()).spawn(move || {
+                let r = e.write_down(&peer, &name, &stop, &seconds);
+                e.recordings.lock().unwrap().remove(&peer);
+                match r {
+                    Ok(files) if files.is_empty() => {
+                        e.notice("Nothing played, so nothing was recorded", false)
+                    }
+                    Ok(files) => e.notice(format!("Saved: {}", files.join(" and ")), false),
+                    Err(x) => e.notice(format!("Cannot record: {x:#}"), true),
+                }
+            })?
+        };
+        all.insert(peer, Recording { stop, seconds, thread });
+        Ok(())
+    }
+
+    /// Gives the places of the files.
+    fn write_down(
+        &self,
+        peer: &str,
+        name: &str,
+        stop: &AtomicBool,
+        seconds: &AtomicU32,
+    ) -> Result<Vec<String>> {
+        let what = [format!("from {}", plain(name)), format!("to {}", plain(name))];
+        let mut tracks = [Track::default(), Track::default()];
+        let mut link: Option<Arc<Link>> = None;
+        let (mut alone, mut last) = (0, false);
+        let done = loop {
+            // Once more after the end, for what is still on its way.
+            let r = link.iter().try_for_each(|l| {
+                let taps = [&l.shared.tap, &l.given];
+                tracks.iter_mut().zip(taps).zip(&what).try_for_each(|((t, tap), what)| {
+                    let before = t.files.len();
+                    t.take(tap, || self.host.record(what))?;
+                    // The one before is full.
+                    if before > 0 && t.files.len() > before {
+                        self.host.recorded(&t.files[before - 1]);
+                    }
+                    Ok(())
+                })
+            });
+            seconds.store(tracks.iter().map(Track::seconds).max().unwrap_or(0), Relaxed);
+            if r.is_err() || last {
+                break r;
+            }
+            last = stop.load(Relaxed) || self.stop.load(Relaxed);
+            let now = self.link(peer);
+            if now.as_ref().map(|l| l.session) != link.as_ref().map(|l| l.session) {
+                if let Some(l) = &now {
+                    l.shared.tap.open();
+                    l.given.open();
+                    let _ = l.say(&Ctl::Recording { on: true });
+                }
+                link = now;
+            }
+            // It may be back in a moment.
+            let hope = self.want.lock().unwrap().as_ref().is_some_and(|w| w.id.as_deref() == Some(peer));
+            alone = if link.is_some() || hope { 0 } else { alone + 1 };
+            last |= alone > 30;
+            if !last {
+                thread::park_timeout(Duration::from_millis(100));
+            }
+        };
+        if let Some(l) = &link {
+            l.shared.tap.close();
+            l.given.close();
+            let _ = l.say(&Ctl::Recording { on: false });
+        }
+        for t in &mut tracks {
+            t.finish();
+            t.files.last().iter().for_each(|f| self.host.recorded(f));
+        }
+        done.map(|()| tracks.into_iter().flat_map(|t| t.files).collect())
     }
 
     /// Two notes left, then two right.
@@ -1658,6 +1789,8 @@ impl Engine {
     fn tick(self: &Arc<Self>) {
         let mut round = 0u32;
         let mut before: HashMap<u32, (u64, u64, u64, u64)> = HashMap::new();
+        // Not at once: a network may just be on its way too.
+        let mut news_at = now_us() + 10_000_000;
         while !self.stop.load(Relaxed) {
             self.try_want();
             // Quick while someone looks for a device, seldom when all is well.
@@ -1684,9 +1817,26 @@ impl Engine {
                     self.look_after(&l, before.entry(l.session).or_default());
                 }
             }
+            if now_us() > news_at && self.config.lock().unwrap().updates {
+                news_at = now_us() + 24 * 3_600_000_000;
+                self.run("news", |e| e.look_for_news());
+            }
             round = round.wrapping_add(1);
             thread::sleep(Duration::from_millis(500));
         }
+    }
+
+    fn look_for_news(self: &Arc<Self>) {
+        let Some(new) = self.host.fetch(news::ASK).and_then(|a| news::newer(&a, env!("CARGO_PKG_VERSION")))
+        else {
+            return;
+        };
+        // Said once. After that it stands in the settings.
+        if self.config().told != new {
+            self.notice(format!("zrStream {new} is out. You find it in the settings"), false);
+            self.edit(|c| c.told.clone_from(&new));
+        }
+        *self.update.lock().unwrap() = Some(new);
     }
 
     /// Connect by itself to a friend that is here.
@@ -1829,6 +1979,7 @@ impl Engine {
                 code: w.code.clone(),
             }),
             test: self.test.lock().unwrap().clone(),
+            update: self.update.lock().unwrap().clone().filter(|_| c.updates),
             nets,
         }
     }
@@ -1877,6 +2028,8 @@ impl Engine {
             their_volume: *l.their_volume.lock().unwrap(),
             trouble: l.trouble.lock().unwrap().clone(),
             past: l.past.lock().unwrap().clone(),
+            recording: self.recordings.lock().unwrap().get(&l.peer.id).map(|r| r.seconds.load(Relaxed)),
+            recorded: l.recorded.load(Relaxed),
         }
     }
 

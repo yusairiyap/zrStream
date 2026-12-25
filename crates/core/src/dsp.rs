@@ -71,11 +71,18 @@ pub struct Sound {
     eq: [F; 10],
     /// Goes up with every change of the equaliser.
     eq_rev: AtomicU32,
+    /// It is a microphone, and the person does not want it to be heard.
+    muted: AtomicBool,
 }
 
 impl Sound {
-    pub fn set(&self, c: &SoundConfig, volume: f32) {
-        self.volume.set((c.volume * volume).clamp(0., 2.));
+    pub fn muted(&self) -> bool {
+        self.muted.load(Relaxed)
+    }
+
+    pub fn set(&self, c: &SoundConfig, volume: f32, muted: bool) {
+        self.muted.store(muted, Relaxed);
+        self.volume.set(if muted { 0. } else { (c.volume * volume).clamp(0., 2.) });
         self.balance.set(c.balance.clamp(-1., 1.));
         self.mono.store(c.mono, Relaxed);
         self.eq_on.store(c.eq_on && c.eq.iter().any(|g| *g != 0.), Relaxed);
@@ -323,7 +330,7 @@ mod tests {
         let s = Sound::default();
         let mut c = SoundConfig { eq_on: true, ..Default::default() };
         c.eq[5] = 12.;
-        s.set(&c, 1.);
+        s.set(&c, 1., false);
         for (hz, times) in [(1000., 3.98), (62., 1.)] {
             let mut x = tone(hz, 48_000);
             let before = loud(&x);

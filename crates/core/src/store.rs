@@ -64,6 +64,10 @@ pub struct Config {
     pub reconnect: bool,
     pub port: u16,
     pub friends: Vec<Friend>,
+    /// Ask once a day whether there is a newer version.
+    pub updates: bool,
+    /// The one the person was told about.
+    pub told: String,
     /// Belongs to the apps: colours, motion and so on.
     pub look: BTreeMap<String, serde_json::Value>,
 }
@@ -88,6 +92,8 @@ impl Default for Config {
             reconnect: true,
             port: crate::wire::PORT,
             friends: vec![],
+            updates: true,
+            told: String::new(),
             look: BTreeMap::new(),
         }
     }

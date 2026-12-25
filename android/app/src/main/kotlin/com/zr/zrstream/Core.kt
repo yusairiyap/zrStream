@@ -16,6 +16,15 @@ object Core {
         fun devices(): String
         fun busy(on: Boolean)
         fun mute(on: Boolean)
+
+        /** A new file for a recording: its descriptor, a space, and the place to show. Nothing if there is none. */
+        fun record(what: String): String
+
+        /** All of it is written. */
+        fun recorded(place: String)
+
+        /** What this address on the internet says, or nothing. */
+        fun fetch(url: String): String
     }
 
     /** False in tests and previews, where there is no library to load. */

@@ -60,6 +60,7 @@ object Hub {
     val me by derivedStateOf { snap.me }
     val calling by derivedStateOf { snap.calling }
     val notices by derivedStateOf { snap.notices }
+    val update by derivedStateOf { snap.update }
 
     /** Only whether, which changes far less often than [link]. */
     val linked by derivedStateOf { link != null }
@@ -169,6 +170,8 @@ object Hub {
     fun way(peer: String, mode: Mode) = send("way") { put("peer", peer); way(mode.way) }
 
     fun pause(peer: String, on: Boolean) = send("pause") { put("peer", peer); put("on", on) }
+
+    fun record(peer: String, on: Boolean) = send("record") { put("peer", peer); put("on", on) }
 
     fun disconnect(peer: String) = send("disconnect") { put("peer", peer) }
 

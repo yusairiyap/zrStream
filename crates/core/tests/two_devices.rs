@@ -19,6 +19,10 @@ struct Room {
     shy: AtomicBool,
     /// Neither speaker nor microphone opens.
     broken: AtomicBool,
+    /// Files that are done.
+    recorded: Mutex<Vec<String>>,
+    /// What GitHub would say.
+    news: Mutex<Option<String>>,
 }
 
 struct Thread(Arc<AtomicBool>, Option<std::thread::JoinHandle<()>>);
@@ -80,6 +84,17 @@ impl Host for Fake {
     }
     fn key(&self, k: MediaKey) {
         self.0.keys.lock().unwrap().push(k);
+    }
+    fn record(&self, what: &str) -> anyhow::Result<(std::fs::File, String)> {
+        let at = std::env::temp_dir().join(format!("zrstream-{}-{what}.wav", std::process::id()));
+        Ok((std::fs::File::create(&at)?, at.display().to_string()))
+    }
+    fn recorded(&self, place: &str) {
+        self.0.recorded.lock().unwrap().push(place.into());
+    }
+    fn fetch(&self, url: &str) -> Option<String> {
+        assert!(url.starts_with("https://api.github.com/"));
+        self.0.news.lock().unwrap().clone()
     }
 }
 
@@ -359,4 +374,63 @@ fn two_phones_hear_each_other() {
     wait("the phone's sound", &tablet, |s| {
         link(s).filter(|l| hears(l) && l.take.as_ref().is_some_and(|t| t.lane.source == Source::System))
     });
+}
+
+/// Seconds and the loudest sample of a finished file.
+fn wav(path: &str) -> (f32, f32) {
+    let b = std::fs::read(path).unwrap();
+    let _ = std::fs::remove_file(path);
+    assert_eq!(u32::from_le_bytes(b[40..44].try_into().unwrap()) as usize, b.len() - 44, "{path}");
+    let v = b[44..].as_chunks::<2>().0.iter().map(|v| i16::from_le_bytes(*v).unsigned_abs());
+    ((b.len() - 44) as f32 / 192_000., v.max().unwrap_or(0) as f32 / 32_768.)
+}
+
+#[test]
+fn both_directions_are_recorded_and_a_muted_microphone_is_not() {
+    let (pc, phone) = (device("desk", Kind::Pc, 41_815), device("mobile", Kind::Phone, 41_815));
+    let at = pc.e.snapshot().me.link.replace("?h=", "?h=127.0.0.1,");
+    let way = Way { give: Some(Source::Mic), take: Some(Source::System) };
+    phone.e.send(Command::Open { at, way });
+    wait("sound here", &phone, |s| link(s).filter(hears));
+    let peer = wait("sound there", &pc, |s| link(s).filter(hears)).peer;
+    // Before it starts, so nothing of it is in the file.
+    pc.e.edit(|c| c.mic.muted = true);
+    wait("quiet", &pc, |_| (pc.room.heard.load(Relaxed) == 0).then_some(()));
+    // How loud it plays here is no matter.
+    pc.e.edit(|c| c.sound.volume = 0.1);
+    pc.e.send(Command::Record { peer: peer.clone(), on: true });
+    wait("a sign there", &phone, |s| link(s).filter(|l| l.recorded));
+    wait("a while", &pc, |s| link(s)?.recording.filter(|n| *n >= 2));
+    pc.e.send(Command::Record { peer: peer.clone(), on: false });
+    let said = wait("where they are", &pc, |s| {
+        s.notices.iter().find(|n| n.text.starts_with("Saved")).map(|n| n.text.clone())
+    });
+    assert!(said.contains("from mobile") && said.contains("to mobile"), "{said}");
+    wait("no more sign", &phone, |s| link(s).filter(|l| !l.recorded));
+    let files = pc.room.recorded.lock().unwrap().clone();
+    let (from, to) = (wav(&files[0]), wav(&files[1]));
+    assert!(from.0 > 2. && from.0 < 4. && from.1 == 0., "{from:?}");
+    assert!(to.0 > 2. && to.0 < 4. && to.1 > 0.4, "{to:?}");
+    // What is running when the app closes is saved as well.
+    pc.e.send(Command::Record { peer, on: true });
+    wait("again", &pc, |s| link(s)?.recording.filter(|n| *n >= 1));
+    pc.e.shut();
+    let files = pc.room.recorded.lock().unwrap().clone();
+    assert_eq!(files.len(), 4);
+    files[2..].iter().for_each(|f| assert!(wav(f).0 >= 1.));
+}
+
+#[test]
+fn a_new_version_is_told_once() {
+    let pc = device("pc", Kind::Pc, 41_816);
+    *pc.room.news.lock().unwrap() = Some(r#"{"tag_name":"v99.1.0"}"#.into());
+    let v = wait("the news", &pc, |s| s.update.clone());
+    assert_eq!(v, "99.1.0");
+    assert_eq!(pc.e.snapshot().notices.len(), 1);
+    // The app's copy of the settings may be older than that.
+    let old = serde_json::to_string(&zrstream_core::store::Config::default()).unwrap();
+    pc.e.set_config(&old).unwrap();
+    assert_eq!(pc.e.config().told, "99.1.0");
+    pc.e.edit(|c| c.updates = false);
+    assert_eq!(pc.e.snapshot().update, None);
 }

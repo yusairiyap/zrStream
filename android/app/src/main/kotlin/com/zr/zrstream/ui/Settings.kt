@@ -17,6 +17,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -52,6 +53,12 @@ fun SettingsPage(gate: Gate) {
     val c = Hub.config
     val l = Hub.look
     val lv = c.level
+    Show(Hub.update) { v ->
+        Pane {
+            val web = LocalUriHandler.current
+            Line("Version $v is out", "Install it over the old one. All settings stay") { Button({ web.openUri("$PROJECT/releases/latest") }) { Text("Get it") } }
+        }
+    }
     Pane("Look", Icons.Rounded.Palette) {
         Choice(listOf(Mood.SYSTEM to "System", Mood.LIGHT to "Light", Mood.DARK to "Dark", Mood.BLACK to "Black"), l.mood) { Hub.editLook { copy(mood = it) } }
         Colours(l.accent)
@@ -93,7 +100,8 @@ fun SettingsPage(gate: Gate) {
     }
     Pane("About", Icons.Rounded.Info) {
         val web = LocalUriHandler.current
-        Line("zrStream ${BuildConfig.VERSION_NAME}", "Free, no account, no ads. Nothing leaves your network") { FilledTonalButton({ web.openUri(PROJECT) }) { Text("Project") } }
+        Line("zrStream ${BuildConfig.VERSION_NAME}", "Free, no account, no ads. Your sound never leaves your network") { FilledTonalButton({ web.openUri(PROJECT) }) { Text("Project") } }
+        Flip("Say when there is a new version", "Asks GitHub once a day, and tells it nothing about you", c.updates) { Hub.edit { copy(updates = it) } }
         Line("First steps", "The welcome from the start") { FilledTonalButton({ Hub.editLook { copy(welcomed = false) } }) { Text("Show") } }
         Flip("Video", "Not there yet, it is on the roadmap", on = false, enabled = false) {}
     }

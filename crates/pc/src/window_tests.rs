@@ -12,6 +12,10 @@ use zrstream_core::model::{Kind, Level};
 
 /// A window on its own data folder, on a computer that does not really make sound.
 pub fn open(name: &str, cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<Shell>) {
+    open_with(name, 840., cx)
+}
+
+fn open_with(name: &str, high: f32, cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<Shell>) {
     let dir = std::env::temp_dir().join(format!("zrstream-window-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let host = Demo { name: "Desk".into(), kind: Kind::Pc, os: "Test".into() };
@@ -22,7 +26,7 @@ pub fn open(name: &str, cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<She
         hub::edit_look(cx, |l| (l.animations, l.seen_welcome) = (false, true));
     });
     let mut shell = None;
-    let w = cx.open_window(size(px(1240.), px(840.)), |window, cx| {
+    let w = cx.open_window(size(px(1240.), px(high)), |window, cx| {
         let s = cx.new(|cx| Shell::new(window, cx));
         shell = Some(s.clone());
         Root::new(s, window, cx)
@@ -95,6 +99,46 @@ fn turning_a_knob_makes_a_preset_of_ones_own(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_shortcut_is_set_by_pressing_it(cx: &mut TestAppContext) {
+    // High enough to see all of the settings.
+    let (w, _) = open_with("keys", 2000., cx);
+    cx.update(|cx| hub::edit(cx, |c| c.level = Level::More));
+    click(w, "Settings", cx);
+    let set = |id: &'static str, keys: &'static str, cx: &mut TestAppContext| {
+        cx.update_window(w, |_, window, cx| {
+            window.render_frame(cx);
+            window.click(gpui_kit::SharedString::from(id), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.read(|cx| assert!(hub(cx).read(cx).pressing.is_some()));
+        cx.update_window(w, |_, window, cx| {
+            window.render_frame(cx);
+            window.press(keys, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+    let keys = |cx: &mut TestAppContext| {
+        cx.read(|cx| (look(cx).keys.clone().into_iter().collect::<Vec<_>>(), hub(cx).read(cx).pressing))
+    };
+    let pair = |a: &str, b: &str| (a.to_owned(), b.to_owned());
+    // A letter alone is not enough, so it goes on waiting.
+    set("keys-mic", "m", cx);
+    assert_eq!(keys(cx), (vec![], Some("mic")));
+    cx.update_window(w, |_, window, cx| window.press("ctrl-alt-m", cx)).unwrap();
+    cx.run_until_parked();
+    assert_eq!(keys(cx), (vec![pair("mic", "ctrl+alt+m")], None));
+    set("keys-pause", "escape", cx);
+    assert_eq!(keys(cx), (vec![pair("mic", "ctrl+alt+m")], None));
+    // The same keys do one thing only: the last one they were given.
+    set("keys-pause", "ctrl-alt-m", cx);
+    assert_eq!(keys(cx), (vec![pair("pause", "ctrl+alt+m")], None));
+    cx.update_window(w, |_, window, cx| crate::keys::run(crate::keys::Act::Mic, window, cx)).unwrap();
+    cx.read(|cx| assert!(config(cx).mic.muted));
+}
+
+#[gpui_kit::test]
 fn the_welcome_leads_to_the_app(cx: &mut TestAppContext) {
     let (w, shell) = open("welcome", cx);
     cx.update(|cx| hub::edit_look(cx, |l| l.seen_welcome = false));
@@ -132,6 +176,16 @@ fn a_connected_phone_shows_everywhere_and_can_be_let_go(cx: &mut TestAppContext)
         panic!("waited too long for {linked}");
     };
     let at = engine.snapshot().me.link.replace("?h=", "?h=127.0.0.1,");
+    // It writes to a file as long as the button is lit.
+    let recording = |on: bool| {
+        for _ in 0..200 {
+            if engine.snapshot().links.first().is_some_and(|l| l.recording.is_some() == on) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        panic!("waited too long for recording: {on}");
+    };
     for id in ["leave", "face"] {
         phone.send(Command::Open { at: at.clone(), way: Mode::Play.way().turned() });
         wait(true);
@@ -151,6 +205,11 @@ fn a_connected_phone_shows_everywhere_and_can_be_let_go(cx: &mut TestAppContext)
             }
         }
         cx.update(|cx| hub::edit_look(cx, |l| l.animations = false));
+        for on in [true, false] {
+            click(w, "record", cx);
+            recording(on);
+            cx.update(|cx| hub(cx).update(cx, |h, _| h.snap = engine.snapshot()));
+        }
         click(w, id, cx);
         wait(false);
     }

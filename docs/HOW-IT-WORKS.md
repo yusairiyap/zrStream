@@ -45,7 +45,11 @@ For 5, 10 or 45 seconds both sides send packets like those of real sound. Each s
 - Devices call on UDP 47800 on every network they are on, and also ask the router's address and where they last saw each other. The connection is TCP and UDP 47801.
 - If a PC's firewall keeps the phone out, the PC calls the phone instead.
 - Every device makes a key pair once. Connections use Noise (XX, X25519, ChaCha20-Poly1305), and each sound packet is sealed. The first time, both screens show a six-digit code made from that handshake. A scanned code has the PC's key in it, so it needs no question.
-- Nothing goes to the internet. There is no server.
+- No sound goes to the internet. There is no server. Once a day the app asks GitHub for the number of the newest version, unless that is switched off.
+
+## Recording
+
+The threads that carry the sound only copy it into memory that is set aside for this, and never wait. Another thread writes it down, as WAV: 16 bit, 48 kHz, about 11 MB a minute. It is taken before the loudness and the equaliser here, so a quiet evening is no quiet recording. The start of the file is kept right every second, so it plays even if the app was cut off. When a connection breaks and comes back, the same file goes on.
 
 ## Choices, and why
 

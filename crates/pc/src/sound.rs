@@ -3,7 +3,9 @@
 use anyhow::{Context, Result, anyhow};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{BufferSize, ErrorKind, SampleFormat, Stream, StreamConfig};
+use std::fs::File;
 use std::net::Ipv4Addr;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use zrstream_core::host::{Device, Devices, Ear, Host, MakeListen, MakeRender, Running};
@@ -194,6 +196,22 @@ fn hear(
     Ok(s)
 }
 
+/// What a small program says, where the system has no call for it.
+#[cfg(not(windows))]
+fn said(program: &str, args: &[&str]) -> Option<String> {
+    let out = std::process::Command::new(program).args(args).output().ok().filter(|o| o.status.success())?;
+    String::from_utf8(out.stdout).ok()
+}
+
+/// Where recordings go.
+pub fn recordings() -> Option<PathBuf> {
+    #[cfg(windows)]
+    let music = crate::win::music();
+    #[cfg(not(windows))]
+    let music = std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Music"));
+    Some(music?.join("zrStream"))
+}
+
 impl Host for Computer {
     fn about(&self) -> (String, Kind, String) {
         let name = std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).ok();
@@ -279,6 +297,26 @@ impl Host for Computer {
                 (to == "00000000" && via != 0).then(|| Ipv4Addr::from(via.to_le_bytes()))
             })
             .collect()
+    }
+
+    fn record(&self, what: &str) -> Result<(File, String)> {
+        #[cfg(windows)]
+        let now = crate::win::stamp();
+        #[cfg(not(windows))]
+        let now = said("date", &["+%Y-%m-%d %H.%M.%S"]).context("no date")?;
+        let dir = recordings().context("There is no music folder")?;
+        let name = format!("{} {what}.wav", now.trim());
+        std::fs::create_dir_all(&dir).and_then(|()| File::create_new(dir.join(&name))).map_or_else(
+            |e| Err(anyhow!("{} does not take a new file: {e}", dir.display())),
+            |f| Ok((f, format!("Music/zrStream/{name}"))),
+        )
+    }
+
+    fn fetch(&self, url: &str) -> Option<String> {
+        #[cfg(windows)]
+        return crate::win::fetch(url);
+        #[cfg(not(windows))]
+        said("curl", &["-fsSL", "-m", "20", "-A", "zrStream", url])
     }
 
     fn mute(&self, on: bool) {

@@ -5,6 +5,7 @@
 mod adb;
 mod frost;
 mod hub;
+mod keys;
 mod knobs;
 mod shell;
 #[cfg_attr(feature = "demo", allow(dead_code))]
@@ -37,6 +38,7 @@ icon_assets!(
         AudioLines,
         BatteryCharging,
         Cable,
+        CircleDot,
         ChartNoAxesColumn,
         Clapperboard,
         Cpu,
@@ -46,8 +48,10 @@ icon_assets!(
         Headphones,
         House,
         Info,
+        Keyboard,
         ListChecks,
         Mic,
+        MicOff,
         Monitor,
         Music,
         Palette,
@@ -120,7 +124,9 @@ fn home() -> PathBuf {
 
 fn main() {
     let mut args = std::env::args_os().skip(1);
-    if args.next().is_some_and(|a| a == "--try-sound") {
+    let first = args.next();
+    let hidden = first.as_ref().is_some_and(|a| a == tray::HIDDEN);
+    if first.is_some_and(|a| a == "--try-sound") {
         let (good, said) = sound::try_out();
         let _ = std::fs::write(args.next().unwrap_or("zrstream-sound.txt".into()), said);
         std::process::exit(!good as i32);
@@ -159,23 +165,30 @@ fn main() {
             }
         })
         .detach();
+        // Without an icon beside the clock nobody would find it again.
+        let hidden = hidden && tray::THERE && hub::look(cx).tray;
         let options = WindowOptions {
+            show: !hidden,
+            focus: !hidden,
             window_bounds: Some(WindowBounds::centered(None, size(px(1240.), px(840.)), cx)),
             window_min_size: Some(size(px(860.), px(560.))),
             app_id: Some("zrstream".into()),
             ..TitleBar::window_options()
         };
-        cx.open_window(options, |window, cx| {
+        cx.open_window(options, move |window, cx| {
             window.set_window_title("zrStream");
             frost::smooth(window);
             frost::backdrop(window, theme::skin(cx).bg, true);
             let shell = cx.new(|cx| shell::Shell::new(window, cx));
-            tray::install(window, cx, |_| {});
+            tray::install(window, cx, hidden, |_| {});
+            keys::install(window, cx);
             // The shell paints the backdrop itself. A second one under it would block the glass.
             cx.new(|cx| gpui_kit::base::Root::new(shell, window, cx).bg(transparent_black()))
         })
         .detach_and_log_err(cx);
-        cx.activate(true);
+        if !hidden {
+            cx.activate(true);
+        }
     });
 }
 

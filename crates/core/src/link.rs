@@ -4,6 +4,7 @@ use crate::clock::{ClockSync, now_us};
 use crate::crypt::{Line, TAG};
 use crate::model::{Flow, Kind, Source};
 use crate::playout::{Packet, Shared};
+use crate::record::Tap;
 use crate::send::Tx;
 use crate::wire::{self, AGAIN, AUDIO, Ctl, HEAD, MOST, PING, PONG, PROBE, Report, WAKE, write_media};
 use anyhow::Result;
@@ -109,6 +110,10 @@ pub struct Link {
     pub allowed: Mutex<HashSet<Source>>,
     pub give: Mutex<Option<(Source, Arc<Tx>)>>,
     pub shared: Arc<Shared>,
+    /// For recording what goes out.
+    pub given: Tap,
+    /// They record what goes out.
+    pub recorded: AtomicBool,
     pub rx: Mutex<Rx>,
     pub clock: Mutex<ClockSync>,
     pub rtt_us: AtomicI64,
@@ -160,6 +165,8 @@ impl Link {
             allowed: Mutex::default(),
             give: Mutex::default(),
             shared: Arc::default(),
+            given: Tap::default(),
+            recorded: AtomicBool::new(false),
             rx: Mutex::default(),
             clock: Mutex::default(),
             rtt_us: AtomicI64::new(5000),

@@ -14,6 +14,7 @@ use crate::clock::now_us;
 use crate::codec::Decoder;
 use crate::dsp::{Equalizer, Meter, Sound};
 use crate::model::{Codec, RATE, Tuning};
+use crate::record::Tap;
 use crate::resample::Resampler;
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::sync::Arc;
@@ -70,6 +71,8 @@ impl Packet {
 pub struct Shared {
     pub sound: Sound,
     pub meter: Meter,
+    /// For recording what comes in, whatever its loudness here.
+    pub tap: Tap,
     // Settings.
     auto: AtomicBool,
     quick: AtomicBool,
@@ -125,6 +128,7 @@ pub struct Playout {
     decoder: Decoder,
     eq: Equalizer,
     speed: Resampler,
+    rate: u32,
     rate_step: f64,
     state: State,
     epoch: u8,
@@ -172,6 +176,7 @@ impl Playout {
             decoder: Decoder::new()?,
             eq: Equalizer::default(),
             speed: Resampler::new(48_000),
+            rate,
             rate_step: RATE as f64 / rate as f64,
             state: State::Idle,
             epoch: 0,
@@ -244,6 +249,7 @@ impl Playout {
             }
             self.steer(now);
         }
+        s.tap.feed(out, self.rate, s.sound.muted());
         s.sound.apply(out);
         s.meter.feed(out);
 

@@ -4,6 +4,7 @@ use crate::hub::{
     self, Hub, MODES, Mode, Mood, VISUALS, Visual, config, edit, edit_look, hub, kind_icon, level, look,
     send, their,
 };
+use crate::keys;
 use crate::knobs::{Knobs, retune, tuned};
 use crate::stage::{Stage, road};
 use crate::theme::{ACCENTS, BASES, UI_FONT};
@@ -11,7 +12,7 @@ use crate::ui::*;
 use gpui_kit::component::TitleBar;
 use gpui_kit::component::progress::Progress;
 use zrstream_core::dsp::BANDS;
-use zrstream_core::engine::{Ask, Command, Found, LinkView, TestResult};
+use zrstream_core::engine::{Ask, Command, Found, LaneView, LinkView, TestResult};
 use zrstream_core::host::Device;
 use zrstream_core::model::{CUSTOM, Codec, Level, PRESETS, Tuning};
 use zrstream_core::wire::MediaKey;
@@ -49,6 +50,8 @@ pub struct Shell {
     pub step: usize,
     noticed: u32,
     seconds: u32,
+    /// Has the keyboard while a new shortcut is pressed.
+    press: FocusHandle,
     _subs: Vec<Subscription>,
 }
 
@@ -96,7 +99,10 @@ impl Shell {
                 }
             })
         };
+        let press = cx.focus_handle();
         let _subs = vec![
+            // Clicked elsewhere instead.
+            cx.on_blur(&press, window, |_, _, cx| press_keys(None, cx)),
             volume(&here, true, cx),
             volume(&there, false, cx),
             cx.subscribe(&scale, |_, _, e: &SliderEvent, cx| {
@@ -152,6 +158,7 @@ impl Shell {
             step: 0,
             noticed: 0,
             seconds: 10,
+            press,
             hub,
             _subs,
         }
@@ -581,12 +588,18 @@ impl Shell {
             let peer = l.peer.clone();
             tool(id, i, tip, cx).on_click(move |_, _, cx| send(cx, Command::Key { peer: peer.clone(), key }))
         };
-        let (pause, stop) = (l.peer.clone(), l.peer.clone());
+        let (pause, stop, record) = (l.peer.clone(), l.peer.clone(), l.peer.clone());
+        let recording = l.recording;
+        // Which microphone, if one is on its way.
+        let mic = |lane: &Option<LaneView>| lane.as_ref().is_some_and(|l| l.lane.source.has_mic());
+        let mic = mic(&l.give) || mic(&l.take);
+        let muted = config(cx).mic.muted;
+        let lit = |d: Stateful<Div>, on: bool| d.when(on, |d| d.bg(k.bad.opacity(0.18)).text_color(k.bad));
         let hears = l.take.is_some();
         let volume = |s: &Entity<SliderState>, i: IconName, name: &'static str, v: f32| {
             h_flex()
                 .flex_1()
-                .min_w(rems(12.))
+                .min_w(rems(9.))
                 .gap_3()
                 .child(icon(i).size(rems(1.1)).text_color(k.muted))
                 .child(
@@ -603,6 +616,7 @@ impl Shell {
             .w_full()
             .p_3()
             .gap_4()
+            .flex_wrap()
             .rounded(px(22.))
             .bg(k.surface)
             .child(
@@ -634,6 +648,39 @@ impl Shell {
                         .child(key("next", IconName::SkipForward, MediaKey::Next, "The other device: next")),
                 )
             })
+            .when(mic, |d| {
+                let (i, tip) = if muted {
+                    (IconName::MicOff, "The microphone is muted. Let it be heard")
+                } else {
+                    (IconName::Mic, "Mute the microphone")
+                };
+                d.child(
+                    lit(tool("mute-mic", i, tip, cx), muted)
+                        .on_click(|_, _, cx| edit(cx, |c| c.mic.muted = !c.mic.muted))
+                        .test_support(),
+                )
+            })
+            .when(level(cx) >= Level::More || recording.is_some(), |d| {
+                let tip = match recording {
+                    Some(_) => "Stop, and save it in your music folder",
+                    None => "Record to a file",
+                };
+                let button = tool("record", IconName::CircleDot, tip, cx);
+                d.child(
+                    lit(button, recording.is_some())
+                        // As wide as the time that then stands beside it.
+                        .when_some(recording, |d, n| {
+                            d.w_auto()
+                                .px_3()
+                                .gap_1p5()
+                                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(clock(n)))
+                        })
+                        .on_click(move |_, _, cx| {
+                            send(cx, Command::Record { peer: record.clone(), on: recording.is_none() });
+                        })
+                        .test_support(),
+                )
+            })
             .when(hears, |d| d.child(volume(&self.here, IconName::Volume2, "Loudness here", l.volume)))
             .when(l.give.is_some(), |d| {
                 let v = l.their_volume.unwrap_or(1.);
@@ -642,6 +689,10 @@ impl Shell {
             .child(tool("stop", IconName::Unplug, "Disconnect", cx).on_click(move |_, _, cx| {
                 send(cx, Command::Disconnect { peer: stop.clone() });
             }))
+            .when(l.recorded, |d| {
+                let text = format!("{} records this", l.name);
+                d.child(h_flex().w_full().child(chip(Some(IconName::CircleDot), text, k.bad)))
+            })
     }
 
     /// The virtual cable that other apps take the phone's voice from.
@@ -947,6 +998,20 @@ impl Shell {
                             ))
                     }),
             )
+            .when(lv >= Level::More, |s| {
+                s.child(card("Recordings", IconName::CircleDot, cx).child(row(
+                    "In your music folder, under zrStream",
+                    "What comes in and what goes out, each in a file of its own. The button is on Home",
+                    Button::new("recordings").small().label("Open folder").on_click(|_, _, cx| {
+                        if let Some(dir) = crate::sound::recordings()
+                            && std::fs::create_dir_all(&dir).is_ok()
+                        {
+                            cx.open_with_system(&dir);
+                        }
+                    }),
+                    cx,
+                )))
+            })
             .when(lv == Level::Power, |s| {
                 s.child(
                     card("This computer's microphone", IconName::Mic, cx)
@@ -1451,6 +1516,19 @@ impl Shell {
         let tone = |a: &(&'static str, u32, u32)| (a.0, rgb(if k.dark { a.1 } else { a.2 }).into());
         v_flex()
             .gap_3()
+            .when_some(self.hub.read(cx).snap.update.clone(), |d, v| {
+                let new = row(
+                    format!("Version {v} is out"),
+                    "Save it over the old one. All settings stay",
+                    Button::new("update")
+                        .small()
+                        .primary()
+                        .label("Get it")
+                        .on_click(|_, _, cx| cx.open_url(zrstream_core::news::GET)),
+                    cx,
+                );
+                d.child(div().px_4().py_2().rounded(px(20.)).bg(k.surface).child(new))
+            })
             .child(
                 card("Look", IconName::Palette, cx)
                     .child(row(
@@ -1559,8 +1637,19 @@ impl Shell {
                             switch("tray", l.tray, |v, _, cx| edit_look(cx, |l| l.tray = v)),
                             cx,
                         ))
+                        .child(row(
+                            "Start with Windows",
+                            "Out of sight, as the icon beside the clock",
+                            // Without the icon it would come up with its window every time.
+                            switch("start", l.tray && crate::tray::starts(), |v, _, cx| {
+                                crate::tray::start(v);
+                                edit_look(cx, |l| l.tray |= v);
+                            }),
+                            cx,
+                        ))
                     }),
             )
+            .when(lv >= Level::More && keys::THERE, |d| d.child(self.shortcuts(cx)))
             .when(!c.friends.is_empty(), |d| {
                 d.child(card("Known devices", IconName::ShieldCheck, cx).children(c.friends.iter().map(
                     |f| {
@@ -1601,13 +1690,19 @@ impl Shell {
                     .child(row(
                         "zrStream",
                         format!(
-                            "Version {}. Free, no account, no ads, nothing leaves your network",
+                            "Version {}. Free, no account, no ads, your sound never leaves your network",
                             env!("CARGO_PKG_VERSION")
                         ),
                         Button::new("page")
                             .small()
                             .label("Project page")
                             .on_click(|_, _, cx| cx.open_url(env!("CARGO_PKG_REPOSITORY"))),
+                        cx,
+                    ))
+                    .child(row(
+                        "Say when there is a new version",
+                        "Asks GitHub once a day, and tells it nothing about you",
+                        switch("updates", c.updates, |v, _, cx| edit(cx, |c| c.updates = v)),
                         cx,
                     ))
                     .child(row(
@@ -1626,6 +1721,88 @@ impl Shell {
                         cx,
                     )),
             )
+    }
+
+    /// Keys that work while another program is in front.
+    fn shortcuts(&self, cx: &mut Context<Self>) -> Div {
+        let k = skin(cx);
+        let h = self.hub.read(cx);
+        let (pressing, refused) = (h.pressing, h.refused.clone());
+        let set = look(cx).keys.clone();
+        let rows: Vec<Div> = keys::ACTS
+            .into_iter()
+            .map(|(_, id, name, help)| {
+                let now = set.get(id).cloned();
+                let help = match &now {
+                    _ if pressing == Some(id) => "Esc leaves it as it is",
+                    Some(_) if refused.iter().any(|r| r == id) => {
+                        "Another program has these keys. Choose others"
+                    }
+                    _ => help,
+                };
+                let choose = SharedString::from(format!("keys-{id}"));
+                let control = if pressing == Some(id) {
+                    div()
+                        .id(choose)
+                        .track_focus(&self.press)
+                        .on_key_down(cx.listener(move |_, e: &KeyDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            let k = &e.keystroke;
+                            if k.key == "escape" {
+                                return press_keys(None, cx);
+                            }
+                            if let Some(new) = keys::of(k) {
+                                cx.defer(move |cx| {
+                                    edit_look(cx, |l| {
+                                        // The same keys cannot do two things.
+                                        l.keys.retain(|_, v| *v != new);
+                                        l.keys.insert(id.into(), new);
+                                    });
+                                    press_keys(None, cx);
+                                });
+                            }
+                        }))
+                        .px_3()
+                        .py_1()
+                        .rounded_full()
+                        .border_1()
+                        .border_color(k.accent)
+                        .text_sm()
+                        .text_color(k.accent)
+                        .child("Ctrl, Alt or Win and a key")
+                        .into_any_element()
+                } else {
+                    let label = now.as_deref().map_or("Choose".to_owned(), keys::words);
+                    let focus = self.press.clone();
+                    h_flex()
+                        .gap_1()
+                        .child(Button::new(choose).small().label(label).on_click(move |_, window, cx| {
+                            press_keys(Some(id), cx);
+                            focus.focus(window, cx);
+                        }))
+                        .when(now.is_some(), |d| {
+                            let clear = SharedString::from(format!("no-keys-{id}"));
+                            d.child(Button::new(clear).small().ghost().icon(icon(IconName::X)).on_click(
+                                move |_, _, cx| {
+                                    edit_look(cx, |l| {
+                                        l.keys.remove(id);
+                                    })
+                                },
+                            ))
+                        })
+                        .into_any_element()
+                };
+                row(name, help, control, cx)
+            })
+            .collect();
+        card("Shortcuts", IconName::Keyboard, cx)
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(k.muted)
+                    .child("They work in every program, also in a game, while zrStream runs."),
+            )
+            .children(rows)
     }
 
     // ---- Questions
@@ -1699,6 +1876,21 @@ impl Shell {
             .child(reveal(SharedString::from(format!("ask-{id}")), div().child(card), cx))
             .into_any_element()
     }
+}
+
+/// Wait for the keys of this shortcut, or for none.
+fn press_keys(id: Option<&'static str>, cx: &mut App) {
+    hub(cx).update(cx, |h, cx| {
+        if h.pressing != id {
+            h.pressing = id;
+            cx.notify();
+        }
+    });
+}
+
+/// Minutes and seconds.
+fn clock(n: u32) -> String {
+    format!("{}:{:02}", n / 60, n % 60)
 }
 
 /// The mark of the app: two waves, one each way.

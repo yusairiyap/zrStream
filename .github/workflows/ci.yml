@@ -49,6 +49,30 @@ jobs:
           name: zrStream-windows
           path: target/release/zrstream.exe
           if-no-files-found: error
+      - name: Start out of sight, and come up when started again
+        shell: pwsh
+        run: |
+          $env:ZRSTREAM_HOME = "$env:RUNNER_TEMP\hidden"
+          mkdir $env:ZRSTREAM_HOME | Out-Null
+          '{"look":{"pc":{"tray":true,"seen_welcome":true}}}' | Set-Content "$env:ZRSTREAM_HOME\zrstream.json"
+          $exe = 'target/release/zrstream.exe'
+          $p = Start-Process $exe -ArgumentList '--hidden' -PassThru
+          Start-Sleep 6
+          $p.Refresh()
+          "running: $(-not $p.HasExited), window: $($p.MainWindowHandle)"
+          if ($p.HasExited -or $p.MainWindowHandle -ne 0) { exit 1 }
+          Start-Process $exe -Wait
+          Start-Sleep 3
+          $p.Refresh()
+          Add-Type 'using System; using System.Runtime.InteropServices; public struct R { public int L, T, R2, B; } public class W { [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r); }'
+          $r = New-Object R
+          [W]::GetWindowRect($p.MainWindowHandle, [ref]$r) | Out-Null
+          "running: $(-not $p.HasExited), window: $($p.MainWindowHandle), $($r.R2 - $r.L) x $($r.B - $r.T)"
+          $good = -not $p.HasExited -and $p.MainWindowHandle -ne 0 -and ($r.R2 - $r.L) -gt 800
+          if (-not $p.HasExited) { Stop-Process $p }
+          exit [int](-not $good)
+      # What only Windows has, and the window without showing it.
+      - run: cargo test -p zrstream
       # The runner has no sound of its own. This gives it a virtual cable: what is played into one
       # end comes out of the other. After the upload, so that nothing of it gets near the exe.
       - uses: LABSN/sound-ci-helpers@v1

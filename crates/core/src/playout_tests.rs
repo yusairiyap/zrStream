@@ -30,7 +30,7 @@ struct Heard {
 fn listen(t: Tuning, seconds: usize, drift: f64, block: usize, net: Net) -> Heard {
     let shared = Arc::new(Shared::default());
     shared.tune(&t);
-    shared.sound.set(&Default::default(), 1.);
+    shared.sound.set(&Default::default(), 1., false);
     let (mut tx, rx) = queue();
     let mut play = Playout::new(shared.clone(), rx, 48_000).unwrap();
     let mut enc = Encoder::new(&t).unwrap();

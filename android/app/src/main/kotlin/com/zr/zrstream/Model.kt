@@ -81,6 +81,7 @@ data class Config(
     val speaker: String? = null, val microphone: String? = null, val capture: String? = null,
     val micSpeaker: String? = null, val muteHere: Boolean = false, val visible: Boolean = true,
     val reconnect: Boolean = true, val port: Int = 47801, val friends: List<Friend> = emptyList(),
+    val updates: Boolean = true, val told: String = "",
     val look: Map<String, JsonElement> = emptyMap(),
 )
 
@@ -110,7 +111,12 @@ data class LinkView(
     val addr: String = "", val inline: Boolean = false, val seconds: Long = 0, val give: LaneView? = null,
     val take: LaneView? = null, val paused: Boolean = false, val rttMs: Float = 0f, val volume: Float = 1f,
     val theirVolume: Float? = null, val trouble: String? = null, val past: List<Float> = emptyList(),
+    /** Seconds of it that are in a file by now, if it is recorded. */
+    val recording: Int? = null, val recorded: Boolean = false,
 ) {
+    /** Some microphone is on its way, this one or theirs. */
+    val voice: Boolean get() = listOf(give, take).any { it != null && it.lane.source != Source.SYSTEM }
+
     /** The direction whose numbers are worth showing: what is heard here, or else over there. */
     val main: LaneView? get() = take?.takeIf { it.report.playing } ?: give ?: take
 }
@@ -141,7 +147,7 @@ data class TestResult(
 data class Snapshot(
     val me: Me = Me(), val nets: List<Net> = emptyList(), val devices: List<Found> = emptyList(),
     val links: List<LinkView> = emptyList(), val asks: List<Ask> = emptyList(), val notices: List<Notice> = emptyList(),
-    val calling: Calling? = null, val test: TestView? = null,
+    val calling: Calling? = null, val test: TestView? = null, val update: String? = null,
 )
 
 @Serializable data class Device(val id: String, val name: String, val default: Boolean = false, val cable: Boolean = false)

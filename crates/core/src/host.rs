@@ -4,6 +4,7 @@ use crate::model::Kind;
 use crate::wire::MediaKey;
 use anyhow::Result;
 use serde::Serialize;
+use std::fs::File;
 use std::net::Ipv4Addr;
 
 /// Fills stereo samples, given how many microseconds until they are heard.
@@ -79,4 +80,15 @@ pub trait Host: Send + Sync + 'static {
     fn busy(&self, _: bool) {}
     /// Silence the device's own speakers.
     fn mute(&self, _: bool) {}
+    /// A new file for a recording, among the person's music, and what to call that place. Its
+    /// name has the date and what it is, such as "from Pixel 9".
+    fn record(&self, _what: &str) -> Result<(File, String)> {
+        anyhow::bail!("This device has no place for recordings")
+    }
+    /// All of it is written.
+    fn recorded(&self, _place: &str) {}
+    /// What this address on the internet says.
+    fn fetch(&self, _url: &str) -> Option<String> {
+        None
+    }
 }

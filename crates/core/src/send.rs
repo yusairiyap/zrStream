@@ -125,6 +125,7 @@ impl Tx {
 
     fn feed(&self, samples: &[[f32; 2]], now: i64) {
         let Some(link) = self.link.upgrade() else { return };
+        link.given.feed(samples.as_flattened(), RATE, false);
         let mut guard = self.state.lock().unwrap();
         let s = &mut *guard;
         s.pending.extend_from_slice(samples.as_flattened());

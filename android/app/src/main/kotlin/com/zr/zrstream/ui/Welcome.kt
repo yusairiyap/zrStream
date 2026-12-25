@@ -69,7 +69,7 @@ fun Welcome(gate: Gate, first: Int = 0) {
         }
         Steps(step, { step-- }, Modifier.weight(1f)) { s ->
             Box(Modifier.fillMaxSize().padding(20.dp, 0.dp, 20.dp, 20.dp), Alignment.TopCenter) { Box(Modifier.widthIn(max = 560.dp)) { when (s) {
-                0 -> Step("Your devices, one sound", "Hear another device on this phone, or be its microphone.".mine + " Any mix of PCs, phones and tablets. Free, without ads, and nothing leaves your network.", "Let's go", { step = 1 }) {
+                0 -> Step("Your devices, one sound", "Hear another device on this phone, or be its microphone.".mine + " Any mix of PCs, phones and tablets. Free, without ads, and your sound never leaves your network.", "Let's go", { step = 1 }) {
                     Pane { Stage(high = 210.dp, show = true) }
                 }
                 1 -> Step("What first?", "You can switch at any time.", "Next", { step = 2 }) {

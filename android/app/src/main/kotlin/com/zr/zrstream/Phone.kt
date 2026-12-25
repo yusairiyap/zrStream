@@ -2,6 +2,7 @@ package com.zr.zrstream
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.ContentValues
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
@@ -13,12 +14,21 @@ import android.media.AudioRecord
 import android.media.projection.MediaProjection
 import android.net.ConnectivityManager
 import android.net.wifi.WifiManager
+import android.os.Environment
+import android.os.ParcelFileDescriptor
 import android.os.PowerManager
 import android.os.Process
+import android.provider.MediaStore
 import android.view.KeyEvent
+import java.io.IOException
+import java.net.HttpURLConnection
 import java.net.Inet4Address
+import java.net.URL
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 
 /** What the core needs from Android. */
@@ -97,6 +107,44 @@ class Phone(private val app: Context) : Core.Host {
         } else {
             locks.forEach { if (it.isHeld) it.release() }
             if (awake.isHeld) awake.release()
+        }
+    }
+
+    /** Files that are being written to. */
+    private val files = ConcurrentHashMap<String, ParcelFileDescriptor>()
+
+    override fun record(what: String): String {
+        val now = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH.mm.ss"))
+        val place = "${Environment.DIRECTORY_MUSIC}/zrStream/$now $what.wav"
+        val about = ContentValues().apply {
+            put(MediaStore.Audio.Media.DISPLAY_NAME, place.substringAfterLast('/'))
+            put(MediaStore.Audio.Media.MIME_TYPE, "audio/x-wav")
+            put(MediaStore.Audio.Media.RELATIVE_PATH, place.substringBeforeLast('/'))
+        }
+        val to = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val at = app.contentResolver.insert(to, about) ?: return ""
+        // To read as well, so that it is the file itself, in which one can go back to the start.
+        val file = app.contentResolver.openFileDescriptor(at, "rw") ?: return ""
+        files[place] = file
+        return "${file.dup().detachFd()} $place"
+    }
+
+    /** Closing this one is what makes Android look at how long it is. */
+    override fun recorded(place: String) {
+        files.remove(place)?.close()
+    }
+
+    override fun fetch(url: String): String {
+        val c = URL(url).openConnection() as HttpURLConnection
+        return try {
+            c.connectTimeout = 10_000
+            c.readTimeout = 10_000
+            c.setRequestProperty("User-Agent", "zrStream")
+            if (c.responseCode == 200) c.inputStream.bufferedReader().readText() else ""
+        } catch (_: IOException) {
+            ""
+        } finally {
+            c.disconnect()
         }
     }
 

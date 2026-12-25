@@ -30,6 +30,8 @@ After that they find each other by themselves.
 - 🎤 **A microphone people can stand.** Noise removal by a small neural network, a gate, and gain.
 - 🎼 **Ten-band equaliser**, balance, mono, and a limiter so that loud does not mean broken.
 - ⏯️ **Controls where you look.** Notification, lock screen, headphone buttons and a quick settings tile. The phone's keys play and skip on the PC.
+- ⏺️ **Record it.** One button writes what comes in and what goes out to your music folder, each to a file of its own.
+- ⌨️ **Shortcuts on the PC** that work in any program, also in a game: pause, mute the microphone, record, open the window. It can start with Windows, out of sight.
 - 🎨 **Yours to look at.** Light, dark or black, seven accents or your wallpaper's colours, and sound drawn as waves, bars, dots or not at all.
 - 🔒 **Yours alone.** Always encrypted, straight from device to device. A new one shows the same code on both screens before it gets in.
 
@@ -55,6 +57,7 @@ Wi-Fi delivers packets unevenly, and no two devices count seconds alike. zrStrea
 - **The phone as a microphone in Discord, Teams or OBS** needs a virtual cable on Windows, such as the free [VB-CABLE](https://vb-audio.com/Cable/). zrStream finds it and says what to choose.
 - **Bluetooth headphones on the phone add their own delay**, often 100 to 200 ms. For games use wired ones or the phone's speaker.
 - **Playing the phone on the PC** needs Android's yes each time, and some apps, such as Spotify and those with protected video, do not allow it. The app says so when that happens. For Spotify, play it on the PC and use the phone as the remote.
+- **Your sound never leaves your network.** The one thing that asks the internet is the notice about new versions: once a day, GitHub, and nothing about you. It can be switched off.
 - **The exe is not signed yet**, so Windows may ask whether you trust it: *More info*, then *Run anyway*. Windows' firewall may ask too: allow private networks.
 - **This is the first version.** The engine is tested by machine on made-up networks and on an emulated phone, and has not met many real ones. If yours misbehaves, [say so](https://github.com/yusairiyap/zrStream/issues) and add the result of the test.
 

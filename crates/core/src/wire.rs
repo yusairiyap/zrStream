@@ -127,6 +127,10 @@ pub enum Ctl {
     },
     /// Play the test sound.
     Chime,
+    /// What you send is being recorded here, or no longer.
+    Recording {
+        on: bool,
+    },
     Bye,
 }
 

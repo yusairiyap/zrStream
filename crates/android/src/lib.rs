@@ -4,10 +4,13 @@
 
 mod sound;
 
+use anyhow::Context;
 use jni::objects::{GlobalRef, JByteBuffer, JClass, JFloatArray, JObject, JString, JValue};
 use jni::sys::{jboolean, jint, jstring};
 use jni::{JNIEnv, JavaVM};
+use std::fs::File;
 use std::net::Ipv4Addr;
+use std::os::fd::FromRawFd;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -48,6 +51,24 @@ impl Phone {
 
     fn tell(&self, method: &str, on: bool) {
         self.call(|e, h| e.call_method(h, method, "(Z)V", &[JValue::Bool(on as jboolean)])?.v());
+    }
+
+    /// Hand over a text and get one back.
+    fn trade(&self, method: &str, what: &str) -> String {
+        let text = self.call(|e, h| {
+            let what = e.new_string(what)?;
+            let sig = "(Ljava/lang/String;)Ljava/lang/String;";
+            let s: JString = e.call_method(h, method, sig, &[JValue::Object(&what)])?.l()?.into();
+            Ok(e.get_string(&s)?.into())
+        });
+        text.unwrap_or_default()
+    }
+
+    fn say(&self, method: &str, what: &str) {
+        self.call(|e, h| {
+            let s = e.new_string(what)?;
+            e.call_method(h, method, "(Ljava/lang/String;)V", &[JValue::Object(&s)])?.v()
+        });
     }
 
     fn ask(&self, method: &str) -> String {
@@ -117,11 +138,7 @@ impl Host for Android {
     }
 
     fn key(&self, key: MediaKey) {
-        let name = format!("{key:?}");
-        self.0.call(|e, h| {
-            let s = e.new_string(name)?;
-            e.call_method(h, "key", "(Ljava/lang/String;)V", &[JValue::Object(&s)])?.v()
-        });
+        self.0.say("key", &format!("{key:?}"));
     }
 
     fn gateways(&self) -> Vec<Ipv4Addr> {
@@ -134,6 +151,21 @@ impl Host for Android {
 
     fn mute(&self, on: bool) {
         self.0.tell("mute", on);
+    }
+
+    fn record(&self, what: &str) -> anyhow::Result<(File, String)> {
+        let made = self.0.trade("record", what);
+        let (fd, place) = made.split_once(' ').context("Android does not give it a file")?;
+        // SAFETY: Kotlin made this one for us and does not use it itself.
+        Ok((unsafe { File::from_raw_fd(fd.parse()?) }, place.to_owned()))
+    }
+
+    fn recorded(&self, place: &str) {
+        self.0.say("recorded", place);
+    }
+
+    fn fetch(&self, url: &str) -> Option<String> {
+        Some(self.0.trade("fetch", url)).filter(|s| !s.is_empty())
     }
 }
 

@@ -2,6 +2,7 @@
 
 use crate::ui::*;
 use serde_json::json;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use zrstream_core::engine::{Command, Engine, LinkView, Snapshot};
 use zrstream_core::host::Devices;
@@ -119,6 +120,8 @@ pub struct Look {
     pub visual: Visual,
     pub mode: Mode,
     pub seen_welcome: bool,
+    /// Shortcuts that work everywhere, by what they do. See keys.rs.
+    pub keys: BTreeMap<String, String>,
 }
 
 impl Default for Look {
@@ -134,6 +137,7 @@ impl Default for Look {
             visual: Visual::Waves,
             mode: Mode::Play,
             seen_welcome: false,
+            keys: BTreeMap::new(),
         }
     }
 }
@@ -150,7 +154,7 @@ impl Look {
             "animations": self.animations, "scale": self.scale, "tray": self.tray,
             "visual": at(VISUALS.iter().position(|m| *m == self.visual)),
             "mode": at(MODES.iter().position(|m| *m == self.mode)),
-            "seen_welcome": self.seen_welcome,
+            "seen_welcome": self.seen_welcome, "keys": self.keys,
         })
     }
 
@@ -166,6 +170,7 @@ impl Look {
         flag("animations", &mut l.animations);
         flag("tray", &mut l.tray);
         flag("seen_welcome", &mut l.seen_welcome);
+        l.keys = serde_json::from_value(v["keys"].clone()).unwrap_or_default();
         l.scale = v["scale"].as_f64().map_or(1., |s| (s as f32).clamp(0.8, 1.6));
         l.mood = MOODS.get(index("mood")).copied().unwrap_or_default();
         l.visual = VISUALS.get(index("visual")).copied().unwrap_or_default();
@@ -263,6 +268,10 @@ pub struct Hub {
     pub picked: Option<String>,
     /// Looking for a phone on the cable, and what came of it.
     pub cable: Option<Result<(), String>>,
+    /// The shortcut whose new keys are to be pressed now.
+    pub pressing: Option<&'static str>,
+    /// Shortcuts that another program has already.
+    pub refused: Vec<String>,
 }
 
 impl Hub {
@@ -297,6 +306,8 @@ pub fn init(engine: Arc<Engine>, cx: &mut App) {
         look,
         picked: None,
         cable: None,
+        pressing: None,
+        refused: vec![],
     });
     cx.set_global(Handle(h));
 }

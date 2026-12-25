@@ -20,12 +20,20 @@ pub const THERE: bool = cfg!(windows);
 
 /// Give this window its icon while the setting is on, and hide it instead of closing it.
 /// `keep` saves everything, as nothing else does before the computer is switched off.
-pub fn install(window: &mut Window, cx: &mut App, keep: impl Fn(&mut App) + 'static) {
+/// `hidden` says that the window was never shown.
+pub fn install(window: &mut Window, cx: &mut App, hidden: bool, keep: impl Fn(&mut App) + 'static) {
     if !THERE {
         return;
     }
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     sys::listen(window, tx);
+    if hidden {
+        sys::unseen(window);
+    }
+    // The file may be somewhere else now than when this was switched on.
+    if starts() {
+        start(true);
+    }
     window
         .spawn(cx, async move |cx| {
             while let Some(ask) = rx.recv().await {
@@ -62,6 +70,42 @@ pub fn install(window: &mut Window, cx: &mut App, keep: impl Fn(&mut App) + 'sta
         false
     });
 }
+
+/// Show the window, or put it away when it is in front.
+pub fn toggle(window: &mut Window, cx: &mut App) {
+    if !sys::in_front(window) {
+        sys::show(window);
+    } else if look(cx).tray {
+        sys::hide(window);
+    } else {
+        window.minimize_window();
+    }
+}
+
+/// Whether it starts together with Windows.
+pub fn starts() -> bool {
+    #[cfg(windows)]
+    return crate::win::started().is_some();
+    #[cfg(not(windows))]
+    false
+}
+
+/// Start together with Windows, out of sight, or no longer.
+pub fn start(on: bool) {
+    #[cfg(windows)]
+    {
+        let me = std::env::current_exe().ok().filter(|_| on);
+        let command = me.map(|p| format!("\"{}\" {HIDDEN}", p.display()));
+        if crate::win::started() != command {
+            crate::win::start(command.as_deref());
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = on;
+}
+
+/// Said to the program when nobody asked for its window.
+pub const HIDDEN: &str = "--hidden";
 
 /// Started again while it waits beside the clock: that one shows itself, and `true` says there
 /// is nothing left to do here. One of another build is asked to end first.
@@ -195,14 +239,6 @@ impl Render for TrayMenu {
     }
 }
 
-/// Give a window that was never shown the size it should have.
-#[cfg(all(test, windows))]
-pub fn fit(window: &Window, size: Size<Pixels>) {
-    if let Some(h) = crate::frost::handle(window) {
-        sys::resize(h, size);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::{Ask, ITEMS, TrayMenu};
@@ -275,6 +311,7 @@ mod sys {
     pub fn listen(_: &Window, _: tokio::sync::mpsc::UnboundedSender<Ask>) {}
     pub fn icon(_: &Window, _: bool) {}
     pub fn show(_: &Window) {}
+    pub fn unseen(_: &Window) {}
     pub fn hide(_: &Window) {}
     pub fn gone() {}
     pub fn beside_pointer(_: &Window, _: Size<Pixels>) {}
@@ -321,6 +358,8 @@ mod sys {
     static SHOWN: AtomicIsize = AtomicIsize::new(0);
     /// It has said where it went.
     static TOLD: AtomicBool = AtomicBool::new(false);
+    /// The window was never shown.
+    static UNSEEN: AtomicBool = AtomicBool::new(false);
     static MARKS: OnceLock<(isize, isize)> = OnceLock::new();
 
     fn mark(v: impl Hash) -> isize {
@@ -381,8 +420,24 @@ mod sys {
         }
     }
 
+    /// It starts beside the clock, as if it had been closed before.
+    pub fn unseen(window: &Window) {
+        UNSEEN.store(true, Relaxed);
+        TOLD.store(true, Relaxed);
+        hide(window);
+    }
+
     pub fn show(window: &Window) {
         let Some(h) = handle(window) else { return };
+        if UNSEEN.swap(false, Relaxed) {
+            // The first time, which also gives it its size and place.
+            // SAFETY: a live window of this thread.
+            unsafe {
+                RemovePropW(h, HOME);
+                RemovePropW(h, BUILD);
+            }
+            return window.activate_window();
+        }
         // SAFETY: a live window of this thread.
         unsafe {
             RemovePropW(h, HOME);

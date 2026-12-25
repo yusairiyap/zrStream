@@ -93,6 +93,27 @@ tap Yes 30 question || fail "no question about the microphone"
 until_says "^hears .*: playing" 40
 echo "ok: the computer hears the phone's microphone"
 
+tap More 20 level || fail "no levels"
+sleep 1
+tap Record 10 record || { adb shell input swipe 300 1200 300 600 300; tap Record 20 record; } || fail "no button to record"
+sleep 4
+tap "[0-9]:[0-9]+" 20 recording || fail "it does not record"
+sleep 3
+picture saved
+wav="$OUT/recorded.wav"
+adb exec-out "cat /sdcard/Music/zrStream/*to*Studio*PC.wav" > "$wav"
+size=$(stat -c %s "$wav") said=$(od -An -tu4 -j40 -N4 "$wav" | tr -d ' ')
+adb shell ls -l /sdcard/Music/zrStream
+[ "$size" -gt 100000 ] && [ "$said" = $((size - 44)) ] || fail "the recording is not whole: $size bytes, it says $said"
+# Android knows how long it is, so players do too.
+for _ in $(seq 10); do
+    list=$(adb shell content query --uri content://media/external/audio/media --projection _display_name:duration)
+    echo "$list" | grep -qE "Studio PC.*duration=[1-9]" && break
+    sleep 1
+done
+echo "$list" | grep -qE "Studio PC.*duration=[1-9]" || fail "Android does not know the recording: $list"
+echo "ok: it records to a file"
+
 adb shell input keyevent KEYCODE_HOME
 sleep 5
 adb shell dumpsys activity services com.zr.zrstream | grep -q "isForeground=true" || fail "it does not go on in the background"

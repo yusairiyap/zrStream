@@ -92,4 +92,9 @@ impl Host for Demo {
             to(&b);
         }))
     }
+
+    fn record(&self, what: &str) -> Result<(std::fs::File, String)> {
+        let at = std::env::temp_dir().join(format!("zrstream demo {what}.wav"));
+        Ok((std::fs::File::create(&at)?, at.display().to_string()))
+    }
 }

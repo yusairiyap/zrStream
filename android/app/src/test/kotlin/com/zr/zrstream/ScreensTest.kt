@@ -82,6 +82,25 @@ class ScreensTest {
 
     @Test fun homeDark() = page(Page.HOME, Level.MORE, "home-dark") { copy(mood = Mood.DARK) }
 
+    /** Room for all buttons, also while a recording runs and the microphone is muted. */
+    @Test fun recording() {
+        Hub.snap = Hub.snap.copy(links = Hub.snap.links.map { it.copy(recording = 754, recorded = true) }, update = "0.2.0")
+        look(Level.MORE) { copy(welcomed = true, motion = false) }
+        Hub.edit { copy(mic = mic.copy(muted = true)) }
+        rule.setContent { App(Gate.Open, Page.HOME) }
+        shot("recording")
+        for (words in listOf("12:34", "Muted", "Studio PC records this")) rule.onNodeWithText(words).assertExists()
+        rule.onNodeWithText("Muted").performClick()
+        rule.onNodeWithText("Mute mic").assertExists()
+        assertFalse(Hub.config.mic.muted)
+    }
+
+    @Test fun aNewVersion() {
+        Hub.snap = Hub.snap.copy(update = "0.2.0")
+        page(Page.SETTINGS, Level.BASIC, "update")
+        rule.onNodeWithText("Version 0.2.0 is out").assertExists()
+    }
+
     @Test fun sound() = page(Page.SOUND, Level.POWER, "sound")
 
     @Test fun quality() = page(Page.QUALITY, Level.POWER, "quality")

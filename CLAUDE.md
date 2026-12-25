@@ -13,6 +13,8 @@ crates/core     the engine, no UI and no real devices. Both apps are thin around
   send.rs         a microphone or the system's sound -> packets for each listener, bitrate that gives way
   playout.rs      packets in, smooth sound out. How the app sounds is decided here. aim.rs: how much to hold back
   resample.rs codec.rs dsp.rs   speed and rate; Opus and PCM; equaliser, limiter, noise removal, gate
+  record.rs       what flows into files: Tap (from the sound threads, without waiting) and WAV
+  news.rs         whether there is a newer version
   linktest.rs     the connection test: replays what arrived against every preset
   model.rs        Tuning, the seven PRESETS, Way (what flows where), Road (Wi-Fi, USB, ...), Kind
   wire.rs crypt.rs clock.rs find.rs   packet formats; Noise and codes; the other clock; finding devices
@@ -23,7 +25,8 @@ crates/core     the engine, no UI and no real devices. Both apps are thin around
 crates/pc       the Windows app
   hub.rs          Hub: engine + Snapshot + Look. Views read it and call `send`, `edit`, `edit_look`. Mode = the big choices.
   shell.rs        the window and all pages; stage.rs the picture; welcome.rs the first start; knobs.rs sliders
-  sound.rs win.rs adb.rs tray.rs   cpal and loopback; Windows only parts; USB debugging; the icon by the clock
+  sound.rs win.rs adb.rs tray.rs   cpal and loopback; Windows only parts; USB debugging; the icon by the clock, starting with Windows
+  keys.rs         shortcuts that work in any program
   theme.rs ui.rs frost.rs   Skin has all colours; small helpers
 crates/android  the same engine for the phone: lib.rs is JNI (JSON in and out), sound.rs is AAudio
 android         the Kotlin app

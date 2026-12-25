@@ -18,6 +18,11 @@ The first one. Sound between your PCs, phones and tablets, both ways and in any 
 - **Basic, More or Power**: from one button to every knob there is.
 - **Controls in the notifications**, on the lock screen, on headphones and in the quick settings.
 - **Phones and tablets**, light, dark or black, in seven colours or those of your wallpaper.
+- **Records to a file**: what comes in and what goes out, in your music folder. The other side sees that it is recorded.
+- **Shortcuts on the PC** that work in any program: pause, mute the microphone, record, open or hide the window. You choose the keys.
+- **Starts with Windows** if you like, as an icon beside the clock.
+- **Mute the microphone** from Home, whether it is yours or the one you hear.
+- **Says when there is a new version.** It asks GitHub once a day, and can be switched off.
 - **It says why there is no sound**, on both screens: an app that does not let itself be heard (Spotify, most video services), a speaker that does not open, a question that waits for a yes. And it tries again by itself.
 - **Everything moves** instead of jumping: numbers run, lines wake up, cards slide to their new place. Light fades into dark. One switch turns that off.
 - Video is not there yet. It is on the roadmap.
