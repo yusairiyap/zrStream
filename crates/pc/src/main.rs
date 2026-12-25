@@ -140,6 +140,8 @@ fn main() {
     if tray::wake(&dir) {
         return;
     }
+    #[cfg(windows)]
+    win::make_up();
     #[cfg(not(feature = "demo"))]
     let host = Arc::new(sound::Computer);
     #[cfg(feature = "demo")]

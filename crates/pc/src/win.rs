@@ -4,13 +4,15 @@ use std::ffi::c_void;
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
-use std::sync::Mutex;
-use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
-use windows::Win32::Media::Audio::{IMMDeviceEnumerator, MMDeviceEnumerator};
+use std::sync::{Mutex, mpsc};
+use windows::Win32::Media::Audio::Endpoints::{
+    IAudioEndpointVolume, IAudioEndpointVolumeCallback, IAudioEndpointVolumeCallback_Impl,
+};
+use windows::Win32::Media::Audio::{AUDIO_VOLUME_NOTIFICATION_DATA, IMMDeviceEnumerator, MMDeviceEnumerator};
 use windows::Win32::System::Com::{
     CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoIncrementMTAUsage, CoInitializeEx,
 };
-use windows::core::HSTRING;
+use windows::core::{HSTRING, implement};
 use windows_sys::Win32::NetworkManagement::IpHelper::{
     GAA_FLAG_INCLUDE_GATEWAYS, GetAdaptersAddresses, IP_ADAPTER_ADDRESSES_LH,
 };
@@ -56,44 +58,156 @@ pub fn com() {
     }
 }
 
-/// Speakers that were silenced here, and not by the person.
-static MUTED: Mutex<Vec<String>> = Mutex::new(vec![]);
+/// Speakers that are silent because of us: which, how loud they were, and whether they were mute.
+static SILENT: Mutex<Vec<(String, f32, bool)>> = Mutex::new(vec![]);
+static KEEPER: Mutex<Option<Keeper>> = Mutex::new(None);
 
-/// Silence these speakers, or let those be heard again that were silenced here. What is sent is
+/// The same in a file, as Windows remembers a volume for longer than we may run.
+fn write_down(all: &[(String, f32, bool)]) {
+    let file = crate::home().join("quiet.json");
+    let _ = if all.is_empty() {
+        std::fs::remove_file(file)
+    } else {
+        std::fs::write(file, serde_json::to_vec(all).unwrap_or_default())
+    };
+}
+
+/// After a crash, or when Windows was shut down in between: as it was before.
+pub fn make_up() {
+    let file = std::fs::read(crate::home().join("quiet.json"));
+    if let Some(was) = file.ok().and_then(|b| serde_json::from_slice(&b).ok()) {
+        *SILENT.lock().unwrap() = was;
+        mute(false, &[]);
+    }
+}
+
+fn volume(id: &str) -> windows::core::Result<IAudioEndpointVolume> {
+    // SAFETY: COM calls on objects that live as long as this function.
+    unsafe {
+        let all: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+        all.GetDevice(&HSTRING::from(id))?.Activate(CLSCTX_ALL, None)
+    }
+}
+
+/// Mute, and turned all the way down as well: the volume keys end the first, and then only the
+/// smallest step is left of the second for the moment until this is called again.
+fn silence(id: &str, v: &IAudioEndpointVolume) -> bool {
+    // SAFETY: plain calls.
+    unsafe {
+        let is_mute = || v.GetMute().is_ok_and(|m| m.as_bool());
+        let level = || v.GetMasterVolumeLevelScalar().unwrap_or(0.);
+        let mut all = SILENT.lock().unwrap();
+        if !all.iter().any(|o| o.0 == id) {
+            all.push((id.into(), level(), is_mute()));
+            write_down(&all);
+        }
+        if !is_mute() {
+            let _ = v.SetMute(true, null());
+        }
+        if level() > 0. {
+            let _ = v.SetMasterVolumeLevelScalar(0., null());
+        }
+        is_mute() || level() == 0.
+    }
+}
+
+/// Silence these speakers and keep them so, or make all as it was before that. What is sent is
 /// taken before this. Gives the ones that go on.
 pub fn mute(on: bool, speakers: &[String]) -> Vec<String> {
     com();
-    let volume = |id: &str| -> windows::core::Result<IAudioEndpointVolume> {
-        // SAFETY: COM calls on objects that live as long as this closure.
-        unsafe {
-            let all: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
-            all.GetDevice(&HSTRING::from(id))?.Activate(CLSCTX_ALL, None)
-        }
-    };
-    // SAFETY: as above.
-    let set = |v: &IAudioEndpointVolume, on: bool| unsafe { v.SetMute(on, null()) };
-    let is = |v: &IAudioEndpointVolume| unsafe { v.GetMute() }.is_ok_and(|m| m.as_bool());
-    let mut ours = MUTED.lock().unwrap();
-    if !on {
-        for id in ours.drain(..) {
-            let _ = volume(&id).and_then(|v| set(&v, false));
-        }
-        return vec![];
+    let mut keeper = KEEPER.lock().unwrap();
+    // Waits for it, or it would silence them once more.
+    *keeper = None;
+    if on {
+        let loud = speakers.iter().filter(|id| !volume(id).is_ok_and(|v| silence(id, &v)));
+        let loud = loud.cloned().collect();
+        *keeper = Keeper::new(speakers.to_vec());
+        return loud;
     }
-    let mut silenced = |id: &String| {
-        let Ok(v) = volume(id) else { return false };
-        // One that the person silenced stays so afterwards.
-        if is(&v) {
-            return true;
+    let mut all = SILENT.lock().unwrap();
+    // One that was unplugged meanwhile has its turn the next time.
+    all.retain(|(id, level, mute)| {
+        // SAFETY: plain calls.
+        let back = volume(id).and_then(|v| unsafe {
+            v.SetMasterVolumeLevelScalar(*level, null())?;
+            v.SetMute(*mute, null())
+        });
+        back.is_err()
+    });
+    write_down(&all);
+    vec![]
+}
+
+/// Windows lets a speaker be heard again as soon as someone touches its volume. This one is told,
+/// and silences it at once.
+struct Keeper(mpsc::Sender<bool>, Option<std::thread::JoinHandle<()>>);
+
+/// Says that a volume changed. What Windows calls must not take long, so all else is done elsewhere.
+#[implement(IAudioEndpointVolumeCallback)]
+struct Touched(mpsc::Sender<bool>);
+
+impl IAudioEndpointVolumeCallback_Impl for Touched_Impl {
+    fn OnNotify(&self, _: *mut AUDIO_VOLUME_NOTIFICATION_DATA) -> windows::core::Result<()> {
+        let _ = self.0.send(true);
+        Ok(())
+    }
+}
+
+impl Keeper {
+    fn new(speakers: Vec<String>) -> Option<Self> {
+        let (tell, told) = mpsc::channel();
+        let (touched, started) = (tell.clone(), tell.clone());
+        let keep = move || {
+            com();
+            let all: Vec<_> = speakers.iter().filter_map(|id| Some((id, volume(id).ok()?))).collect();
+            let by: IAudioEndpointVolumeCallback = Touched(touched).into();
+            for (_, v) in &all {
+                // SAFETY: `by` lives until all of them have let go of it, below.
+                let _ = unsafe { v.RegisterControlChangeNotify(&by) };
+            }
+            zrstream_core::rt::urgent();
+            let _ = started.send(true);
+            while let Ok(true) = told.recv() {
+                for (id, v) in &all {
+                    silence(id, v);
+                }
+            }
+            for (_, v) in &all {
+                // SAFETY: as above.
+                let _ = unsafe { v.UnregisterControlChangeNotify(&by) };
+            }
+        };
+        let thread = std::thread::Builder::new().name("quiet".into()).spawn(keep).ok()?;
+        Some(Self(tell, Some(thread)))
+    }
+}
+
+impl Drop for Keeper {
+    fn drop(&mut self) {
+        let _ = self.0.send(false);
+        if let Some(t) = self.1.take() {
+            let _ = t.join();
         }
-        let _ = set(&v, true);
-        let done = is(&v);
-        if done {
-            ours.push(id.clone());
-        }
-        done
-    };
-    speakers.iter().filter(|id| !silenced(id)).cloned().collect()
+    }
+}
+
+/// Turns its volume as a person does: with the keys, or to `level` at once. For `--try-sound`.
+pub fn turn(id: &str, level: Option<f32>) -> windows::core::Result<()> {
+    com();
+    let v = volume(id)?;
+    // SAFETY: plain calls.
+    unsafe {
+        let next = (v.GetMasterVolumeLevelScalar()? + 0.02).min(1.);
+        v.SetMute(false, null())?;
+        v.SetMasterVolumeLevelScalar(level.unwrap_or(next), null())
+    }
+}
+
+pub fn level(id: &str) -> windows::core::Result<(f32, bool)> {
+    com();
+    let v = volume(id)?;
+    // SAFETY: plain calls.
+    unsafe { Ok((v.GetMasterVolumeLevelScalar()?, v.GetMute()?.as_bool())) }
 }
 
 /// The way out of each network. On a phone's hotspot or cable that is the phone.

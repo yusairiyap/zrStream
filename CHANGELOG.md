@@ -24,6 +24,7 @@ The first one. Sound between your PCs, phones and tablets, both ways and in any 
 - **Shortcuts on the PC** that work in any program: pause, mute the microphone, record, open or hide the window. You choose the keys.
 - **Starts with Windows** if you like, as an icon beside the clock.
 - **Mute the microphone** from Home, whether it is yours or the one you hear.
+- **Quiet here while sending**: the PC's speakers stay mute, also when you turn its volume, and the phone plays on.
 - **Says when there is a new version.** It asks GitHub once a day, and can be switched off.
 - **It says why there is no sound**, on both screens: an app that does not let itself be heard (Spotify, most video services), a speaker that does not open, a question that waits for a yes. And it tries again by itself.
 - **Everything moves** instead of jumping: numbers run, lines wake up, cards slide to their new place. Light fades into dark. One switch turns that off.
