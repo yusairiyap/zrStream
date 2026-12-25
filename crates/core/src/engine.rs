@@ -20,7 +20,7 @@ use socket2::{Domain, Protocol, Socket, Type};
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, RwLock, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -308,6 +308,8 @@ pub struct Engine {
     /// By the device whose sound it is.
     recordings: Mutex<HashMap<String, Recording>>,
     update: Mutex<Option<String>>,
+    /// When to ask for it.
+    news_at: AtomicI64,
     count: AtomicU64,
     watched: AtomicBool,
     stop: AtomicBool,
@@ -378,6 +380,7 @@ impl Engine {
             nets: Mutex::new(nets()),
             recordings: Mutex::default(),
             update: Mutex::default(),
+            news_at: AtomicI64::new(i64::MAX),
             count: AtomicU64::new(1),
             watched: AtomicBool::new(true),
             stop: AtomicBool::new(false),
@@ -1790,7 +1793,7 @@ impl Engine {
         let mut round = 0u32;
         let mut before: HashMap<u32, (u64, u64, u64, u64)> = HashMap::new();
         // Not at once: a network may just be on its way too.
-        let mut news_at = now_us() + 10_000_000;
+        self.news_at.store(now_us() + 10_000_000, Relaxed);
         while !self.stop.load(Relaxed) {
             self.try_want();
             // Quick while someone looks for a device, seldom when all is well.
@@ -1817,8 +1820,8 @@ impl Engine {
                     self.look_after(&l, before.entry(l.session).or_default());
                 }
             }
-            if now_us() > news_at && self.config.lock().unwrap().updates {
-                news_at = now_us() + 24 * 3_600_000_000;
+            if now_us() > self.news_at.load(Relaxed) && self.config.lock().unwrap().updates {
+                self.news_at.store(now_us() + 24 * 3_600_000_000, Relaxed);
                 self.run("news", |e| e.look_for_news());
             }
             round = round.wrapping_add(1);
@@ -1827,10 +1830,11 @@ impl Engine {
     }
 
     fn look_for_news(self: &Arc<Self>) {
-        let Some(new) = self.host.fetch(news::ASK).and_then(|a| news::newer(&a, env!("CARGO_PKG_VERSION")))
-        else {
-            return;
+        let Some(answer) = self.host.fetch(news::ASK) else {
+            // No internet now, as just after the computer started.
+            return self.news_at.store(now_us() + 3_600_000_000, Relaxed);
         };
+        let Some(new) = news::newer(&answer, env!("CARGO_PKG_VERSION")) else { return };
         // Said once. After that it stands in the settings.
         if self.config().told != new {
             self.notice(format!("zrStream {new} is out. You find it in the settings"), false);
@@ -1869,7 +1873,7 @@ impl Engine {
         l.rate.1.store(((got - was.1) * 8 / 1000) as u32, Relaxed);
         let loss = 100. * (gaps - was.3.min(gaps)) as f32 / (expected - was.2.min(expected)).max(1) as f32;
         *was = (sent, got, expected, gaps);
-        let ms = |a: &std::sync::atomic::AtomicI64| a.load(Relaxed) as f32 / 1000.;
+        let ms = |a: &AtomicI64| a.load(Relaxed) as f32 / 1000.;
         let taking = self.speakers.lock().unwrap().contains_key(&l.session);
         let playing = taking && s.playing.load(Relaxed);
         let r = Report {
