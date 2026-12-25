@@ -4,7 +4,11 @@ use std::ffi::c_void;
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::{Mutex, mpsc};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+use tokio::sync::mpsc::UnboundedSender;
 use windows::Win32::Media::Audio::Endpoints::{
     IAudioEndpointVolume, IAudioEndpointVolumeCallback, IAudioEndpointVolumeCallback_Impl,
 };
@@ -12,7 +16,8 @@ use windows::Win32::Media::Audio::{AUDIO_VOLUME_NOTIFICATION_DATA, IMMDeviceEnum
 use windows::Win32::System::Com::{
     CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoIncrementMTAUsage, CoInitializeEx,
 };
-use windows::core::{HSTRING, implement};
+use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::core::{GUID, HSTRING, implement};
 use windows_sys::Win32::NetworkManagement::IpHelper::{
     GAA_FLAG_INCLUDE_GATEWAYS, GetAdaptersAddresses, IP_ADAPTER_ADDRESSES_LH,
 };
@@ -25,6 +30,9 @@ use windows_sys::Win32::System::Registry::{
 use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::Shell::{FOLDERID_Music, SHGetKnownFolderPath};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    GetMessageW, MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW, WM_APP, WM_HOTKEY,
+};
 use windows_sys::w;
 use zrstream_core::wire::MediaKey;
 
@@ -89,25 +97,29 @@ fn volume(id: &str) -> windows::core::Result<IAudioEndpointVolume> {
     }
 }
 
-/// Mute, and turned all the way down as well: the volume keys end the first, and then only the
-/// smallest step is left of the second for the moment until this is called again.
+/// Marks what we do to a volume ourselves.
+const OURS: GUID = GUID::from_u128(0x7a72_5374_7265_616d_7175_6965_7400_0001);
+
+/// Mute, with the volume at how loud the other device is: that is what it sets meanwhile.
 fn silence(id: &str, v: &IAudioEndpointVolume) -> bool {
     // SAFETY: plain calls.
     unsafe {
         let is_mute = || v.GetMute().is_ok_and(|m| m.as_bool());
-        let level = || v.GetMasterVolumeLevelScalar().unwrap_or(0.);
+        let level = v.GetMasterVolumeLevelScalar().unwrap_or(0.);
         let mut all = SILENT.lock().unwrap();
         if !all.iter().any(|o| o.0 == id) {
-            all.push((id.into(), level(), is_mute()));
+            all.push((id.into(), level, is_mute()));
             write_down(&all);
         }
+        // First of all this one: until then it can be heard.
         if !is_mute() {
-            let _ = v.SetMute(true, null());
+            let _ = v.SetMute(true, &OURS);
         }
-        if level() > 0. {
-            let _ = v.SetMasterVolumeLevelScalar(0., null());
+        let there = there();
+        if is_mute() && (level - there).abs() > 0.004 {
+            let _ = v.SetMasterVolumeLevelScalar(there, &OURS);
         }
-        is_mute() || level() == 0.
+        is_mute()
     }
 }
 
@@ -138,68 +150,178 @@ pub fn mute(on: bool, speakers: &[String]) -> Vec<String> {
     vec![]
 }
 
-/// Windows lets a speaker be heard again as soon as someone touches its volume. This one is told,
-/// and silences it at once.
-struct Keeper(mpsc::Sender<bool>, Option<std::thread::JoinHandle<()>>);
+/// Someone turned the volume of this computer while it is silent, which is meant for the other
+/// device: how loud that should be now, and how much that is more or less than before.
+#[derive(Clone, Copy, Debug)]
+pub struct Turn {
+    pub to: f32,
+    pub by: f32,
+}
+
+static TURNED: Mutex<Option<UnboundedSender<Turn>>> = Mutex::new(None);
+/// How loud the other device is, as the bits of a float.
+static THERE: AtomicU32 = AtomicU32::new(0x3F80_0000);
+static LATELY: Mutex<Option<Instant>> = Mutex::new(None);
+
+fn there() -> f32 {
+    f32::from_bits(THERE.load(Relaxed))
+}
+
+pub fn on_turn(to: UnboundedSender<Turn>) {
+    *TURNED.lock().unwrap() = Some(to);
+}
+
+/// So loud is the other device, whoever changed that.
+pub fn show(v: f32) {
+    let v = v.clamp(0., 1.);
+    if (v - there()).abs() < 0.004 {
+        return;
+    }
+    // While someone turns it, what comes back from there is older than what is on its way.
+    if LATELY.lock().unwrap().is_some_and(|t| t.elapsed() < Duration::from_millis(800)) {
+        return;
+    }
+    THERE.store(v.to_bits(), Relaxed);
+    if let Ok(k) = KEEPER.try_lock()
+        && let Some(k) = &*k
+    {
+        k.say(SHOW, 0);
+    }
+}
+
+fn turn_to(to: f32) {
+    let to = to.clamp(0., 1.);
+    let by = to - there();
+    *LATELY.lock().unwrap() = Some(Instant::now());
+    THERE.store(to.to_bits(), Relaxed);
+    if let Some(t) = &*TURNED.lock().unwrap() {
+        let _ = t.send(Turn { to, by });
+    }
+}
+
+/// Keeps the speakers silent, and passes on what is done to their volume. The volume keys come
+/// here instead of to Windows, which would let the speakers be heard with every press. With its
+/// slider that cannot be prevented, so they are silenced again at once.
+struct Keeper(u32, Option<JoinHandle<()>>);
+
+const SHOW: u32 = WM_APP;
+const TOUCHED: u32 = WM_APP + 1;
+const END: u32 = WM_APP + 2;
+/// What each key does: up, down, silent.
+const KEYS: [VIRTUAL_KEY; 3] = [VK_VOLUME_UP, VK_VOLUME_DOWN, VK_VOLUME_MUTE];
+/// As far as Windows goes with one press.
+const STEP: f32 = 0.02;
 
 /// Says that a volume changed. What Windows calls must not take long, so all else is done elsewhere.
 #[implement(IAudioEndpointVolumeCallback)]
-struct Touched(mpsc::Sender<bool>);
+struct Touched(u32);
 
 impl IAudioEndpointVolumeCallback_Impl for Touched_Impl {
-    fn OnNotify(&self, _: *mut AUDIO_VOLUME_NOTIFICATION_DATA) -> windows::core::Result<()> {
-        let _ = self.0.send(true);
+    fn OnNotify(&self, what: *mut AUDIO_VOLUME_NOTIFICATION_DATA) -> windows::core::Result<()> {
+        // SAFETY: Windows hands over one that lives as long as this call.
+        if let Some(w) = unsafe { what.as_ref() }
+            && w.guidEventContext != OURS
+        {
+            let level = w.fMasterVolume;
+            // SAFETY: a plain call. If the thread is gone, nothing happens.
+            unsafe { PostThreadMessageW(self.0, TOUCHED, level.to_bits() as usize, 0) };
+        }
         Ok(())
     }
 }
 
 impl Keeper {
     fn new(speakers: Vec<String>) -> Option<Self> {
-        let (tell, told) = mpsc::channel();
-        let (touched, started) = (tell.clone(), tell.clone());
-        let keep = move || {
-            com();
+        let (tx, rx) = mpsc::channel();
+        let thread = std::thread::Builder::new().name("quiet".into());
+        let thread = thread.spawn(move || Self::keep(&speakers, &tx)).ok()?;
+        // It says who it is once it can be spoken to.
+        Some(Self(rx.recv().ok()?, Some(thread)))
+    }
+
+    fn say(&self, what: u32, w: usize) {
+        // SAFETY: a plain call.
+        unsafe { PostThreadMessageW(self.0, what, w, 0) };
+    }
+
+    fn keep(speakers: &[String], started: &mpsc::Sender<u32>) {
+        com();
+        zrstream_core::rt::urgent();
+        // SAFETY: plain calls. `by` lives until all speakers have let go of it.
+        unsafe {
+            let me = GetCurrentThreadId();
+            let mut m: MSG = std::mem::zeroed();
+            // Makes the place where messages for this thread land.
+            PeekMessageW(&mut m, null_mut(), 0, 0, PM_NOREMOVE);
             let all: Vec<_> = speakers.iter().filter_map(|id| Some((id, volume(id).ok()?))).collect();
-            let by: IAudioEndpointVolumeCallback = Touched(touched).into();
+            let by: IAudioEndpointVolumeCallback = Touched(me).into();
             for (_, v) in &all {
-                // SAFETY: `by` lives until all of them have let go of it, below.
-                let _ = unsafe { v.RegisterControlChangeNotify(&by) };
+                let _ = v.RegisterControlChangeNotify(&by);
             }
-            zrstream_core::rt::urgent();
-            let _ = started.send(true);
-            while let Ok(true) = told.recv() {
+            // If another program has one already, that key works as the slider does.
+            for (i, k) in KEYS.iter().enumerate() {
+                RegisterHotKey(null_mut(), i as i32, 0, u32::from(*k));
+            }
+            let _ = started.send(me);
+            let silent = || {
                 for (id, v) in &all {
                     silence(id, v);
                 }
+            };
+            // Something may have happened before this was told.
+            silent();
+            let mut before = 0.5;
+            while GetMessageW(&mut m, null_mut(), 0, 0) > 0 && m.message != END {
+                match m.message {
+                    WM_HOTKEY => {
+                        let now = there();
+                        match m.wParam {
+                            0 => turn_to(now + STEP),
+                            1 => turn_to(now - STEP),
+                            _ if now > 0. => {
+                                before = now;
+                                turn_to(0.);
+                            }
+                            _ => turn_to(before),
+                        }
+                    }
+                    TOUCHED => {
+                        let to = f32::from_bits(m.wParam as u32);
+                        if (to - there()).abs() > 0.004 {
+                            turn_to(to);
+                        }
+                    }
+                    _ => {}
+                }
+                silent();
+            }
+            for i in 0..KEYS.len() {
+                UnregisterHotKey(null_mut(), i as i32);
             }
             for (_, v) in &all {
-                // SAFETY: as above.
-                let _ = unsafe { v.UnregisterControlChangeNotify(&by) };
+                let _ = v.UnregisterControlChangeNotify(&by);
             }
-        };
-        let thread = std::thread::Builder::new().name("quiet".into()).spawn(keep).ok()?;
-        Some(Self(tell, Some(thread)))
+        }
     }
 }
 
 impl Drop for Keeper {
     fn drop(&mut self) {
-        let _ = self.0.send(false);
+        self.say(END, 0);
         if let Some(t) = self.1.take() {
             let _ = t.join();
         }
     }
 }
 
-/// Turns its volume as a person does: with the keys, or to `level` at once. For `--try-sound`.
-pub fn turn(id: &str, level: Option<f32>) -> windows::core::Result<()> {
+/// Turns its volume as someone does with the slider of Windows. For `--try-sound`.
+pub fn turn(id: &str, to: f32) -> windows::core::Result<()> {
     com();
     let v = volume(id)?;
     // SAFETY: plain calls.
     unsafe {
-        let next = (v.GetMasterVolumeLevelScalar()? + 0.02).min(1.);
-        v.SetMute(false, null())?;
-        v.SetMasterVolumeLevelScalar(level.unwrap_or(next), null())
+        v.SetMasterVolumeLevelScalar(to, null())?;
+        v.SetMute(false, null())
     }
 }
 

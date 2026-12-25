@@ -981,7 +981,7 @@ impl Shell {
                     .child(row(
                         "Quiet here while sending",
                         if cfg!(windows) {
-                            their("Keeps this computer's speakers mute, also when you turn the volume. The phone still plays", cx)
+                            their("This computer's speakers stay silent. Its volume keys and slider set how loud the phone plays", cx)
                         } else {
                             "Windows only".into()
                         },

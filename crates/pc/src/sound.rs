@@ -459,12 +459,14 @@ pub fn try_out() -> (bool, String) {
     (good, said + if good { "All good\n" } else { "Something is wrong\n" })
 }
 
-/// "Quiet here while sending", with someone who turns the volume all the time. How long the speaker
-/// can be heard then, and whether what is sent has holes.
+/// "Quiet here while sending", with someone who turns the volume all the time. Whether the speaker
+/// can be heard then, what the other device is told, and whether what is sent has holes.
 #[cfg(windows)]
 fn try_quiet() -> Result<(bool, String)> {
+    use crate::win::{level, mute, press, show, turn};
     use std::sync::atomic::AtomicU32;
     use std::time::{Duration, Instant};
+    use zrstream_core::wire::MediaKey;
     let id = pick(true, None)?.0.id()?.id().to_owned();
     // The least loud piece that is sent.
     let sent = Arc::new(AtomicU32::new(u32::MAX));
@@ -475,30 +477,51 @@ fn try_quiet() -> Result<(bool, String)> {
             sent.fetch_min((v * 1000.) as u32, Relaxed);
         })
     })?;
+    let (tx, mut turns) = tokio::sync::mpsc::unbounded_channel();
+    crate::win::on_turn(tx);
     let rest = |ms| std::thread::sleep(Duration::from_millis(ms));
-    let before = crate::win::level(&id)?;
-    crate::win::mute(true, std::slice::from_ref(&id));
+    let near = |a: f32, b: f32| (a - b).abs() < 0.01;
+    let before = level(&id)?;
+    show(0.5);
+    mute(true, std::slice::from_ref(&id));
     rest(500);
     sent.store(u32::MAX, Relaxed);
-    let (mut good, mut said) = (true, format!("Speaker before: {before:?}\n"));
-    for (how, to) in [("volume keys", None), ("slider", Some(0.5))] {
-        let mut waits = vec![];
-        for _ in 0..40 {
-            let start = Instant::now();
-            crate::win::turn(&id, to)?;
-            while crate::win::level(&id)? != (0., true) && start.elapsed() < Duration::from_secs(1) {}
-            waits.push(start.elapsed().as_micros() as f32 / 1000.);
-            rest(30);
+    let start = level(&id)?;
+    let mut good = near(start.0, 0.5) && start.1;
+    let mut said = format!("Speaker before: {before:?}, silent: {start:?}\n");
+
+    let mut heard = 0;
+    for key in [MediaKey::Louder; 10].into_iter().chain([MediaKey::Quieter; 5]) {
+        press(key);
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_millis(60) {
+            heard += u32::from(!level(&id)?.1);
         }
-        waits.sort_by(f32::total_cmp);
-        good &= waits[39] < 500.;
-        said += &format!("Silent again after the {how}: {} ms, at most {}\n", waits[20], waits[39]);
     }
+    let told: Vec<f32> = std::iter::from_fn(|| turns.try_recv().ok()).map(|t| t.to).collect();
+    let now = level(&id)?;
+    good &= heard == 0 && told.len() == 15 && near(now.0, 0.6);
+    said += &format!("With the volume keys: heard {heard} times, told {told:?}, now {now:?}\n");
+
+    let mut waits = vec![];
+    for i in 0..40 {
+        let start = Instant::now();
+        turn(&id, 0.3 + i as f32 / 100.)?;
+        while !level(&id)?.1 && start.elapsed() < Duration::from_secs(1) {}
+        waits.push(start.elapsed().as_micros() as f32 / 1000.);
+        rest(30);
+    }
+    waits.sort_by(f32::total_cmp);
+    let told = std::iter::from_fn(|| turns.try_recv().ok()).last().map(|t| t.to);
+    good &= waits[39] < 500. && told.is_some_and(|t| near(t, 0.69));
+    said +=
+        &format!("With the slider: silent after {} ms, at most {}, told {told:?}\n", waits[20], waits[39]);
+
     let least = sent.load(Relaxed) as f32 / 1000.;
-    crate::win::mute(false, &[]);
+    mute(false, &[]);
     rest(300);
-    let after = crate::win::level(&id)?;
-    good &= (after.0 - before.0).abs() < 0.01 && after.1 == before.1 && least > 0.1;
+    let after = level(&id)?;
+    good &= near(after.0, before.0) && after.1 == before.1 && least > 0.1;
     said += &format!("Afterwards: {after:?}\nSent meanwhile, at least: {least}\n");
     Ok((good, said))
 }

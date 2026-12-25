@@ -309,6 +309,12 @@ impl Hub {
         all.iter().find(|l| Some(&l.peer) == self.picked.as_ref()).or(all.first())
     }
 
+    /// The device whose loudness this computer's volume shows while it is quiet here.
+    #[cfg(windows)]
+    fn hearer(&self) -> Option<&LinkView> {
+        self.link().filter(|l| hears_us(l)).or_else(|| self.snap.links.iter().find(|l| hears_us(l)))
+    }
+
     /// Take a new picture, and say whether anything changed.
     pub fn refresh(&mut self) -> bool {
         self.snap = self.engine.snapshot();
@@ -341,14 +347,52 @@ pub fn init(engine: Arc<Engine>, cx: &mut App) {
     cx.set_global(Handle(h));
 }
 
+/// While this computer is quiet, its volume is that of the devices that play its sound.
+#[cfg(windows)]
+fn pass_on_volume(cx: &mut App) {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    crate::win::on_turn(tx);
+    cx.spawn(async move |cx| {
+        while let Some(turn) = rx.recv().await {
+            cx.update(|cx| {
+                hub(cx).update(cx, |h, cx| {
+                    let shown = h.hearer().map(|l| l.peer.clone());
+                    for l in h.snap.links.iter_mut().filter(|l| hears_us(l)) {
+                        // Several keep their difference.
+                        let was = l.their_volume.unwrap_or(1.);
+                        let v = if Some(&l.peer) == shown.as_ref() { turn.to } else { was + turn.by };
+                        let v = v.clamp(0., 1.);
+                        // The next turn may come before the next picture.
+                        l.their_volume = Some(v);
+                        h.engine.send(Command::TheirVolume { peer: l.peer.clone(), v });
+                    }
+                    cx.notify();
+                })
+            });
+        }
+    })
+    .detach();
+}
+
+#[cfg(windows)]
+fn hears_us(l: &LinkView) -> bool {
+    l.give.as_ref().is_some_and(|g| g.lane.source.has_system())
+}
+
 /// Look at the engine several times a second. Not in tests, where time stands still.
 pub fn follow(cx: &mut App) {
+    #[cfg(windows)]
+    pass_on_volume(cx);
     cx.spawn(async move |cx| {
         loop {
             cx.update(|cx| {
                 hub(cx).update(cx, |h, cx| {
                     if h.refresh() {
                         cx.notify();
+                    }
+                    #[cfg(windows)]
+                    if let Some(l) = h.hearer() {
+                        crate::win::show(l.their_volume.unwrap_or(1.));
                     }
                 })
             });
