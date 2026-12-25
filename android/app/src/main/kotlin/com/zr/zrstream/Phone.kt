@@ -19,6 +19,7 @@ import android.os.ParcelFileDescriptor
 import android.os.PowerManager
 import android.os.Process
 import android.provider.MediaStore
+import android.util.Log
 import android.view.KeyEvent
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -212,26 +213,31 @@ object Capture {
     private fun record(p: MediaProjection) {
         Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
         val me = Thread.currentThread()
-        val from = runCatching { recorder(p).apply { startRecording() } }.getOrNull()
-        if (from?.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
-            from?.release()
-            if (thread === me) Core.unheard(REFUSED)
-            return
-        }
+        var from = opened(p, me) ?: return
         val sound = ByteBuffer.allocateDirect(FRAMES * 8).order(ByteOrder.nativeOrder())
         val floats = sound.asFloatBuffer()
         // If it was stopped before, that is over.
         Core.unheard("")
         var silent = 0
+        var broken = 0
         var told = false
         try {
             while (thread === me) {
                 sound.clear()
                 val n = from.read(sound, FRAMES * 8)
                 if (n < 0) {
-                    if (thread === me) Core.unheard(REFUSED)
-                    break
+                    // Android rearranges its sound, for instance when another app starts to play.
+                    Log.w("zrStream", "capture: read $n")
+                    if (++broken > TRIES) {
+                        if (thread === me) Core.unheard(REFUSED)
+                        break
+                    }
+                    from.release()
+                    Thread.sleep(100)
+                    from = opened(p, me) ?: return
+                    continue
                 }
+                broken = 0
                 Core.heard(sound, n / 8)
                 if ((0 until n / 4).any { abs(floats.get(it)) > 1e-5f }) {
                     silent = 0
@@ -245,6 +251,26 @@ object Capture {
         } finally {
             from.release()
         }
+    }
+
+    /** Right after the yes, a busy phone may not be ready for it yet. */
+    private fun opened(p: MediaProjection, me: Thread): AudioRecord? {
+        for (again in 1..TRIES) {
+            if (thread !== me) return null
+            open(p)?.let { return it }
+            Thread.sleep(400)
+        }
+        if (thread === me) Core.unheard(REFUSED)
+        return null
+    }
+
+    private fun open(p: MediaProjection): AudioRecord? {
+        val r = runCatching { recorder(p) }.onFailure { Log.w("zrStream", "capture", it) }.getOrNull() ?: return null
+        runCatching { r.startRecording() }.onFailure { Log.w("zrStream", "capture", it) }
+        if (r.recordingState == AudioRecord.RECORDSTATE_RECORDING) return r
+        Log.w("zrStream", "capture: state ${r.state}, recording ${r.recordingState}")
+        r.release()
+        return null
     }
 
     @SuppressLint("MissingPermission")
@@ -273,6 +299,8 @@ object Capture {
 
     /** Four seconds of nothing is no pause in a song. */
     private const val PATIENCE = 800
+
+    private const val TRIES = 8
 
     private const val REFUSED = "Android does not let zrStream hear what plays. Disconnect and try once more"
 }
