@@ -2,7 +2,9 @@
 //!
 //! Everyone calls out to all, and answers those who do. A phone that is the hotspot, or a cable
 //! that acts as a network card, does not always pass such calls on, so the addresses of gateways
-//! and of devices met before are asked directly as well.
+//! and of devices met before are asked directly as well. On Wi-Fi a phone also asks its neighbours
+//! one by one. That helps where a hotspot loses what is meant for everybody: whoever calls makes
+//! itself known, and from then on both can reach each other.
 
 use crate::model::Kind;
 use serde::{Deserialize, Serialize};
@@ -116,9 +118,47 @@ pub fn targets(nets: &[Net], direct: impl IntoIterator<Item = Ipv4Addr>, port: u
     v.into_iter().map(|ip| (ip, port).into()).collect()
 }
 
+/// The next few neighbours on Wi-Fi to ask one by one. All of them in four seconds, then a rest.
+pub fn doors(nets: &[Net], round: u32, port: u16) -> Vec<SocketAddr> {
+    const AT_ONCE: u32 = 32;
+    let first = round % 32 * AT_ONCE;
+    let mut v = vec![];
+    for n in nets.iter().filter(|n| n.road == Road::Wifi) {
+        // In a large network the ones nearby, which is where a router puts who comes at the same time.
+        let mask = n.mask.to_bits() | 0xFFFF_FF00;
+        let (start, size) = (n.ip.to_bits() & mask, !mask);
+        // Not the first and the last, which are no devices.
+        let some = (first..first + AT_ONCE).filter(|i| (1..size).contains(i));
+        v.extend(some.map(|i| Ipv4Addr::from_bits(start + i)).filter(|ip| *ip != n.ip));
+    }
+    v.into_iter().map(|ip| (ip, port).into()).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_neighbour_on_wifi_is_asked_once_and_nobody_else() {
+        let net = |road, ip: [u8; 4], mask: [u8; 4]| Net {
+            name: String::new(),
+            ip: ip.into(),
+            mask: mask.into(),
+            road,
+        };
+        let all = |nets: &[Net]| -> Vec<String> {
+            (0..32).flat_map(|r| doors(nets, r, 9)).map(|a| a.ip().to_string()).collect()
+        };
+        let home = all(&[net(Road::Wifi, [192, 168, 43, 7], [255, 255, 255, 0])]);
+        assert_eq!((home.len(), &*home[0], &*home[252]), (253, "192.168.43.1", "192.168.43.254"));
+        assert!(!home.contains(&"192.168.43.7".into()));
+        // An iPhone's hotspot is a small one, a company's network a large one.
+        let phone = all(&[net(Road::Wifi, [172, 20, 10, 3], [255, 255, 255, 240])]);
+        assert_eq!((phone.len(), &*phone[12]), (13, "172.20.10.14"));
+        let large = all(&[net(Road::Wifi, [10, 4, 9, 200], [255, 255, 0, 0])]);
+        assert_eq!((large.len(), &*large[0]), (253, "10.4.9.1"));
+        assert!(all(&[net(Road::Cable, [10, 0, 0, 5], [255, 255, 255, 0])]).is_empty());
+    }
 
     #[test]
     fn roads_are_told_apart() {

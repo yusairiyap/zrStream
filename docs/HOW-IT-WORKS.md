@@ -43,6 +43,7 @@ For 5, 10 or 45 seconds both sides send packets like those of real sound. Each s
 ## Finding and trusting
 
 - Devices call on UDP 47800 on every network they are on, and also ask the router's address and where they last saw each other. The connection is TCP and UDP 47801.
+- Some hotspots lose what is meant for everybody. So while a phone or tablet looks for others, it also asks its neighbours on Wi-Fi one by one, all of them in four seconds, then rests.
 - If a PC's firewall keeps the phone out, the PC calls the phone instead.
 - Every device makes a key pair once. Connections use Noise (XX, X25519, ChaCha20-Poly1305), and each sound packet is sealed. The first time, both screens show a six-digit code made from that handshake. A scanned code has the PC's key in it, so it needs no question.
 - No sound goes to the internet. There is no server. Once a day the app asks GitHub for the number of the newest version, unless that is switched off.

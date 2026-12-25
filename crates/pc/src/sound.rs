@@ -319,11 +319,21 @@ impl Host for Computer {
         said("curl", &["-fsSL", "-m", "20", "-A", "zrStream", url])
     }
 
-    fn mute(&self, on: bool) {
+    fn mute(&self, on: bool) -> Result<()> {
         #[cfg(windows)]
-        crate::win::mute(on);
+        {
+            // All of them: with sound effects of its own, such as THX, a computer has a speaker that
+            // is not real and passes the sound on to another one. Not a cable, which is no speaker.
+            let all: Vec<_> = host().output_devices()?.filter(|d| !is_cable(&name(d))).collect();
+            let ids: Vec<_> = all.iter().filter_map(|d| Some(d.id().ok()?.id().to_owned())).collect();
+            let refused = crate::win::mute(on, &ids);
+            if let Some(d) = all.iter().find(|d| d.id().is_ok_and(|i| refused.iter().any(|r| r == i.id()))) {
+                return Err(anyhow!("{} does not let itself be muted", name(d)));
+            }
+        }
         #[cfg(not(windows))]
         let _ = on;
+        Ok(())
     }
 }
 
@@ -342,7 +352,7 @@ pub fn try_out() -> (bool, String) {
         let quiet = round % 2 == 0;
         let cable = cable.clone().filter(|_| !quiet);
         let t = std::thread::spawn(move || -> Result<Vec<(String, f32)>> {
-            Computer.mute(quiet);
+            Computer.mute(quiet)?;
             let mut n = 0u32;
             let speaker = Computer.speaker(None, true, &mut |rate| {
                 Ok(Box::new(move |out, _| {
@@ -376,7 +386,7 @@ pub fn try_out() -> (bool, String) {
         let r = t.join().unwrap_or_else(|_| Err(anyhow!("it panicked")));
         good &= r.as_ref().is_ok_and(|all| all.iter().all(|a| a.1 > 0.05));
         said += &format!("{round}: {r:?}\n");
-        Computer.mute(false);
+        let _ = Computer.mute(false);
         std::thread::sleep(Duration::from_millis(200));
     }
     (good, said + if good { "All good\n" } else { "Something is wrong\n" })

@@ -115,6 +115,18 @@ done
 echo "$list" | grep -qE "Studio PC.*duration=[1-9]" || fail "Android does not know the recording: $list"
 echo "ok: it records to a file"
 
+# There is nothing to scan, and this emulator may not know how. The app has to survive both.
+was=$(adb shell pidof com.zr.zrstream)
+for _ in 1 2 3 4 5; do
+    tap "Scan code" 2 scan > /dev/null && found=yes && break
+    adb shell input swipe 300 1200 300 500 300
+done
+[ "${found:-}" ] || fail "no button to scan"
+sleep 6
+picture scanning
+[ "$(adb shell pidof com.zr.zrstream)" = "$was" ] || fail "scanning crashed it"
+echo "ok: it opens the scanner"
+
 adb shell input keyevent KEYCODE_HOME
 sleep 5
 adb shell dumpsys activity services com.zr.zrstream | grep -q "isForeground=true" || fail "it does not go on in the background"

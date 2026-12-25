@@ -4,11 +4,13 @@ use std::ffi::c_void;
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
+use std::sync::Mutex;
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
-use windows::Win32::Media::Audio::{IMMDeviceEnumerator, MMDeviceEnumerator, eConsole, eRender};
+use windows::Win32::Media::Audio::{IMMDeviceEnumerator, MMDeviceEnumerator};
 use windows::Win32::System::Com::{
     CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoIncrementMTAUsage, CoInitializeEx,
 };
+use windows::core::HSTRING;
 use windows_sys::Win32::NetworkManagement::IpHelper::{
     GAA_FLAG_INCLUDE_GATEWAYS, GetAdaptersAddresses, IP_ADAPTER_ADDRESSES_LH,
 };
@@ -54,19 +56,44 @@ pub fn com() {
     }
 }
 
-/// Silence the speakers. What is sent is taken before this.
-pub fn mute(on: bool) {
-    let set = || -> windows::core::Result<()> {
-        com();
-        // SAFETY: COM calls on objects that live as long as this function.
+/// Speakers that were silenced here, and not by the person.
+static MUTED: Mutex<Vec<String>> = Mutex::new(vec![]);
+
+/// Silence these speakers, or let those be heard again that were silenced here. What is sent is
+/// taken before this. Gives the ones that go on.
+pub fn mute(on: bool, speakers: &[String]) -> Vec<String> {
+    com();
+    let volume = |id: &str| -> windows::core::Result<IAudioEndpointVolume> {
+        // SAFETY: COM calls on objects that live as long as this closure.
         unsafe {
             let all: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
-            let speaker = all.GetDefaultAudioEndpoint(eRender, eConsole)?;
-            let volume: IAudioEndpointVolume = speaker.Activate(CLSCTX_ALL, None)?;
-            volume.SetMute(on, std::ptr::null())
+            all.GetDevice(&HSTRING::from(id))?.Activate(CLSCTX_ALL, None)
         }
     };
-    let _ = set();
+    // SAFETY: as above.
+    let set = |v: &IAudioEndpointVolume, on: bool| unsafe { v.SetMute(on, null()) };
+    let is = |v: &IAudioEndpointVolume| unsafe { v.GetMute() }.is_ok_and(|m| m.as_bool());
+    let mut ours = MUTED.lock().unwrap();
+    if !on {
+        for id in ours.drain(..) {
+            let _ = volume(&id).and_then(|v| set(&v, false));
+        }
+        return vec![];
+    }
+    let mut silenced = |id: &String| {
+        let Ok(v) = volume(id) else { return false };
+        // One that the person silenced stays so afterwards.
+        if is(&v) {
+            return true;
+        }
+        let _ = set(&v, true);
+        let done = is(&v);
+        if done {
+            ours.push(id.clone());
+        }
+        done
+    };
+    speakers.iter().filter(|id| !silenced(id)).cloned().collect()
 }
 
 /// The way out of each network. On a phone's hotspot or cable that is the phone.

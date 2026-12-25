@@ -79,7 +79,9 @@ pub trait Host: Send + Sync + 'static {
     /// Sound goes over the network, or no longer does.
     fn busy(&self, _: bool) {}
     /// Silence the device's own speakers.
-    fn mute(&self, _: bool) {}
+    fn mute(&self, _: bool) -> Result<()> {
+        Ok(())
+    }
     /// A new file for a recording, among the person's music, and what to call that place. Its
     /// name has the date and what it is, such as "from Pixel 9".
     fn record(&self, _what: &str) -> Result<(File, String)> {

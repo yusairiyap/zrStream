@@ -962,7 +962,7 @@ impl Shell {
                     .child(row(
                         "Quiet here while sending",
                         if cfg!(windows) {
-                            their("Mutes this computer's speaker, the phone still plays", cx)
+                            their("Mutes this computer's speakers, the phone still plays", cx)
                         } else {
                             "Windows only".into()
                         },

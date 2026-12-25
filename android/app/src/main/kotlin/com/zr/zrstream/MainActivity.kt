@@ -79,13 +79,16 @@ class MainActivity : ComponentActivity(), Gate {
     private fun open(at: String) = pass(Hub.look.mode.way) { Hub.open(at) }
 
     override fun scan() {
+        val cannot = { Talk.say("This phone cannot scan here. Use its camera app, or type the address.".mine) }
         val o = GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).enableAutoZoom().build()
-        GmsBarcodeScanning.getClient(this, o).startScan()
+        // Google's part of it is not on every device.
+        val scan = runCatching { GmsBarcodeScanning.getClient(this, o).startScan() }.getOrNull() ?: return cannot()
+        scan
             .addOnSuccessListener { c ->
                 val text = c.rawValue.orEmpty()
                 if (text.startsWith("zrstream://")) open(text) else Talk.say("That is not zrStream's code. On a PC it is on the left, elsewhere under \u201cMy code\u201d.")
             }
-            .addOnFailureListener { Talk.say("This phone cannot scan here. Use its camera app, or type the address.".mine) }
+            .addOnFailureListener { cannot() }
     }
 
     override fun pass(way: Way, then: () -> Unit) {

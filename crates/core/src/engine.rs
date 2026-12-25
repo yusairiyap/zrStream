@@ -3,7 +3,7 @@
 use crate::clock::now_us;
 use crate::crypt::{Line, hex, id_of, random, unhex};
 use crate::dsp::{Meter, MicConfig};
-use crate::find::{Call, Net, Road, nets, road_to, targets};
+use crate::find::{Call, Net, Road, doors, nets, road_to, targets};
 use crate::host::{Devices, Host, NeedsYes, Running};
 use crate::link::{Link, Peer, Probe};
 use crate::linktest::{EVERY_US, Measured, SIZE, Trace, Verdict, all_of, best};
@@ -1413,7 +1413,7 @@ impl Engine {
         let giving = self.casters.lock().unwrap().iter().any(|c| c.source.has_system());
         let mute = giving && self.config.lock().unwrap().mute_here;
         if self.muted.swap(mute, Relaxed) != mute {
-            self.host.mute(mute);
+            self.mute(mute);
         }
         let now = now_us();
         let testing =
@@ -1433,7 +1433,13 @@ impl Engine {
             self.host.busy(busy);
         }
         if !busy && self.muted.swap(false, Relaxed) {
-            self.host.mute(false);
+            self.mute(false);
+        }
+    }
+
+    fn mute(&self, on: bool) {
+        if let Err(e) = self.host.mute(on) {
+            self.notice(format!("{e:#}"), true);
         }
     }
 
@@ -1799,6 +1805,15 @@ impl Engine {
             // Quick while someone looks for a device, seldom when all is well.
             let eager = self.want.lock().unwrap().is_some()
                 || (self.watched.load(Relaxed) && self.links.read().unwrap().is_empty());
+            // A phone also goes from door to door, as some hotspots do not pass on what is meant for
+            // everybody. Not a computer: a company's network may take that for a break-in.
+            if eager && self.about.1 != Kind::Pc {
+                let nets = self.nets.lock().unwrap().clone();
+                let doors = doors(&nets, round, self.find_port);
+                if !doors.is_empty() {
+                    self.call_out(&doors, true);
+                }
+            }
             if round.is_multiple_of(if eager { 3 } else { 20 }) {
                 let nets = nets();
                 let c = self.config();
@@ -1916,6 +1931,10 @@ impl Engine {
                 self.close_casters(|c| c.lost());
             }
             self.arrange(l);
+            // The sound may come out of another speaker now, such as headphones just plugged in.
+            if lost_ear && self.muted.load(Relaxed) {
+                self.mute(true);
+            }
         }
     }
 
