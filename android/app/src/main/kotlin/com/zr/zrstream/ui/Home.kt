@@ -291,7 +291,7 @@ private fun Devices(gate: Gate) {
     val more = Hub.config.level >= Level.MORE
     Pane("Devices", Icons.Rounded.Router) {
         Each(list, { it.id }) { DeviceLine(it, gate) }
-        val calling = Hub.snap.calling
+        val calling = Hub.calling
         Show(calling) { c ->
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 LoadingIndicator(Modifier.size(40.dp))
@@ -387,7 +387,7 @@ private fun Address(gate: Gate) {
 /** For another phone or tablet to scan. A PC finds us by itself. */
 @Composable
 fun MyCode() = Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) {
-    Code(Hub.snap.me.link)
+    Code(Hub.me.link)
     Text(
         "Scan it with zrStream or the camera of the other device, and they are connected", Modifier.widthIn(max = 300.dp),
         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,

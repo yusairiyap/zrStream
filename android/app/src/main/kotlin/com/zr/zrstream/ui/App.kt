@@ -120,8 +120,8 @@ fun App(gate: Gate, first: Page = Page.HOME) {
 @Composable
 private fun Listen(gate: Gate) {
     LaunchedEffect(Hub.look.screenOn, Hub.linked) { gate.keepOn(Hub.look.screenOn && Hub.linked) }
-    LaunchedEffect(Hub.snap.notices) {
-        for (n in Hub.snap.notices) {
+    LaunchedEffect(Hub.notices) {
+        for (n in Hub.notices) {
             Hub.send("seen") { put("notice", n.id) }
             Talk.say(n.text)
         }

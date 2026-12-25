@@ -128,7 +128,7 @@ private fun rememberPulse(l: LinkView?, calling: Boolean, moves: Boolean, show: 
 @Composable
 fun Stage(modifier: Modifier = Modifier, high: Dp = 172.dp, show: Boolean = false) {
     val link = Hub.link
-    val calling = Hub.snap.calling
+    val calling = Hub.calling
     val look = Hub.look
     val c = MaterialTheme.colorScheme
     val signs = LocalSigns.current
@@ -139,7 +139,7 @@ fun Stage(modifier: Modifier = Modifier, high: Dp = 172.dp, show: Boolean = fals
     val pulse = rememberPulse(link, calling != null, signs.motion && look.visual != Visual.CALM, show)
     // Nobody yet: something between a phone and a screen, which then grows into what it is.
     val other = Hub.other ?: Kind.TABLET
-    val me = Hub.snap.me
+    val me = Hub.me
 
     // Lines come, go and change colour instead of being there at once.
     val m = MaterialTheme.motionScheme
@@ -240,7 +240,7 @@ private sealed interface Head {
 private fun Headline(link: LinkView?, mode: Mode?) {
     val c = MaterialTheme.colorScheme
     val signs = LocalSigns.current
-    val calling = Hub.snap.calling
+    val calling = Hub.calling
     val r = link?.main?.report
     val head = when {
         link != null && link.paused -> Head.Words("Paused", false)

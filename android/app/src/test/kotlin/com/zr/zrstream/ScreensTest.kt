@@ -334,7 +334,7 @@ class ScreensTest {
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(120))
             am.sentAccessibilityEvents.size - before
         }
-        for (asks in listOf(emptyList(), listOf(ask))) {
+        for (asks in listOf(emptyList(), listOf(ask), listOf(ask.copy(id = 99, source = Source.SYSTEM)))) {
             // The first second is for getting there.
             val said = run(asks).drop(10)
             assertTrue("never rests: $said", said.windowed(20).all { it.windowed(9).any { w -> w.sum() == 0 } })

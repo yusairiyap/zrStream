@@ -140,7 +140,7 @@ private fun Amount(l: Level, name: String, line: String) {
 private fun Find(gate: Gate) {
     val context = LocalContext.current
     val c = MaterialTheme.colorScheme
-    val calling = Hub.snap.calling
+    val calling = Hub.calling
     val here = Hub.snap.devices.filter { it.online }
     var mine by rememberSaveable { mutableStateOf(false) }
     var get by rememberSaveable { mutableStateOf(false) }

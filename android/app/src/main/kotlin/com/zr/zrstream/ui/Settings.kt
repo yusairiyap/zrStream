@@ -63,9 +63,9 @@ fun SettingsPage(gate: Gate) {
             Flip("Keep the screen on", "While connected", l.screenOn) { Hub.editLook { copy(screenOn = it) } }
         }
     }
-    Pane("This phone".mine, iconOf(Hub.snap.me.kind)) {
+    Pane("This phone".mine, iconOf(Hub.me.kind)) {
         var name by remember { mutableStateOf(c.name) }
-        OutlinedTextField(name, { v -> name = v.take(40); Hub.edit { copy(name = v.take(40)) } }, Modifier.fillMaxWidth(), label = { Text("Name that others see") }, placeholder = { Text(Hub.snap.me.name) }, singleLine = true)
+        OutlinedTextField(name, { v -> name = v.take(40); Hub.edit { copy(name = v.take(40)) } }, Modifier.fillMaxWidth(), label = { Text("Name that others see") }, placeholder = { Text(Hub.me.name) }, singleLine = true)
         Flip("Let others find it", "Off: only by address or code", c.visible) { Hub.edit { copy(visible = it) } }
         Flip("Reconnect", "When the connection breaks", c.reconnect) { Hub.edit { copy(reconnect = it) } }
         Flip("Stay ready", "Your other devices can connect while the app is closed", l.stay) { on ->
@@ -76,7 +76,7 @@ fun SettingsPage(gate: Gate) {
             }
         }
         Show(lv == Level.POWER) {
-            Each(Hub.snap.nets, { it.name + it.ip }) { n -> Line(roadOf(n.road).second, "${n.ip}:${Hub.snap.me.port}") }
+            Each(Hub.snap.nets, { it.name + it.ip }) { n -> Line(roadOf(n.road).second, "${n.ip}:${Hub.me.port}") }
         }
     }
     Show(c.friends.isNotEmpty()) {

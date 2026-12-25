@@ -25,7 +25,7 @@ private val PHONE = Regex("\\b([Pp])hone(s?)\\b")
 
 /** Words about this device, which may be a tablet. */
 val String.mine: String
-    get() = if (Hub.snap.me.kind != Kind.TABLET) this else PHONE.replace(this) { (if (it.groupValues[1] == "P") "Tablet" else "tablet") + it.groupValues[2] }
+    get() = if (Hub.me.kind != Kind.TABLET) this else PHONE.replace(this) { (if (it.groupValues[1] == "P") "Tablet" else "tablet") + it.groupValues[2] }
 
 private val THE_PC = Regex("\\bthe PC\\b")
 
@@ -34,7 +34,7 @@ fun String.about(other: Kind?): String {
     val name = when {
         other == Kind.PC -> return this
         other == null -> "other device"
-        else -> (if (other == Hub.snap.me.kind) "other " else "") + if (other == Kind.TABLET) "tablet" else "phone"
+        else -> (if (other == Hub.me.kind) "other " else "") + if (other == Kind.TABLET) "tablet" else "phone"
     }
     return THE_PC.replace(this, "the $name")
 }
@@ -55,6 +55,11 @@ object Hub {
     /** The device on the stage, when more than one is connected. */
     var picked by mutableStateOf<String?>(null)
     val link by derivedStateOf { snap.links.find { it.peer == picked } ?: snap.links.firstOrNull() }
+
+    // Parts of it on their own. Who reads these is not drawn again for every number in the picture.
+    val me by derivedStateOf { snap.me }
+    val calling by derivedStateOf { snap.calling }
+    val notices by derivedStateOf { snap.notices }
 
     /** Only whether, which changes far less often than [link]. */
     val linked by derivedStateOf { link != null }
