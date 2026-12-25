@@ -21,7 +21,8 @@ The first one. Sound between your PCs, phones and tablets, both ways and in any 
 - **Controls in the notifications**, on the lock screen, on headphones and in the quick settings.
 - **Phones and tablets**, light, dark or black, in seven colours or those of your wallpaper.
 - **Records to a file**: what comes in and what goes out, in your music folder. The other side sees that it is recorded.
-- **Shortcuts on the PC** that work in any program: pause, mute the microphone, record, open or hide the window. You choose the keys.
+- **Shortcuts on the PC** that work in any program: pause, mute the microphone, record, next preset, floating numbers, open or hide the window. You choose the keys.
+- **Floating numbers**: the delay on top of every program or app, also games, with dropouts, jitter, a graph and more if you like. Choose the place, size and colours. A tap, a click or a shortcut goes to the next of your quick presets.
 - **Starts with Windows** if you like, as an icon beside the clock.
 - **Mute the microphone** from Home, whether it is yours or the one you hear.
 - **Quiet here while sending**: the PC's speakers stay silent, and its volume keys and slider set how loud the other device plays, as if that was its speaker.

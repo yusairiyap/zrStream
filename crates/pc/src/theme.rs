@@ -79,6 +79,12 @@ fn accent_of(name: &str, dark: bool) -> Hsla {
     named(&ACCENTS, name, dark).unwrap_or(c(0xff8f5a))
 }
 
+/// The accent as it is on dark, in red, green and blue.
+pub fn accent_rgb(name: &str) -> [u8; 3] {
+    let c = accent_of(name, true).to_rgb();
+    [c.r, c.g, c.b].map(|v| (v * 255.).round() as u8)
+}
+
 /// A colour of a palette, or any as `#rrggbb`.
 fn named(all: &[(&str, u32, u32)], name: &str, dark: bool) -> Option<Hsla> {
     if let Some((_, d, l)) = all.iter().find(|a| a.0 == name) {

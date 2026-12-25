@@ -27,11 +27,13 @@ crates/pc       the Windows app
   shell.rs        the window and all pages; stage.rs the picture; welcome.rs the first start; knobs.rs sliders
   sound.rs apps.rs quiet.rs win.rs adb.rs tray.rs   cpal and loopback; what programs play, before the speaker's effects; silent speakers whose volume is the other device's; Windows only parts; USB debugging; the icon by the clock, starting with Windows
   keys.rs         shortcuts that work in any program
+  float.rs        the floating numbers: a small window of its own over games, drawn without GPUI
   theme.rs ui.rs frost.rs   Skin has all colours; small helpers
 crates/android  the same engine for the phone: lib.rs is JNI (JSON in and out), sound.rs is AAudio
 android         the Kotlin app
   Core.kt Model.kt   the JNI side, and Kotlin copies of the core's JSON shapes
   Hub.kt          what every screen reads; `String.mine` says tablet instead of phone
+  Floating.kt     the floating numbers, over other apps
   Phone.kt StreamService.kt Tile.kt OwnWifi.kt   Core.Host and playback capture; notification and media keys; quick tile; own Wi-Fi
   MainActivity.kt    permissions and code scanning, behind the Gate interface so tests can stand in
   ui/             one file per page, Parts.kt for shared pieces, Stage.kt for the picture, Motion.kt for all that moves

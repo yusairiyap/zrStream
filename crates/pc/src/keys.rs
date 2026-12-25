@@ -1,7 +1,7 @@
 //! Shortcuts that work in any program, also in a game. Windows hands them to us while another
 //! window has the keyboard.
 
-use crate::hub::{edit, hub, look, send};
+use crate::hub::{edit, edit_look, hub, look, send};
 use crate::ui::*;
 use zrstream_core::engine::Command;
 
@@ -13,14 +13,18 @@ pub enum Act {
     Pause,
     Mic,
     Record,
+    Float,
+    Preset,
     Window,
 }
 
 /// With the name it has among the settings, and the words for it.
-pub const ACTS: [(Act, &str, &str, &str); 4] = [
+pub const ACTS: [(Act, &str, &str, &str); 6] = [
     (Act::Pause, "pause", "Pause or go on", "The device on the picture"),
     (Act::Mic, "mic", "Mute the microphone", "This one, or the one that is heard here"),
     (Act::Record, "record", "Record or stop", ""),
+    (Act::Float, "float", "Floating numbers", "Show or hide them"),
+    (Act::Preset, "preset", "Next preset", "One of those chosen under Floating numbers"),
     (Act::Window, "window", "Open or hide zrStream", ""),
 ];
 
@@ -71,6 +75,8 @@ pub fn run(act: Act, window: &mut Window, cx: &mut App) {
         (Act::Pause, Some((peer, paused, _))) => send(cx, Command::Pause { peer, on: !paused }),
         (Act::Record, Some((peer, _, recording))) => send(cx, Command::Record { peer, on: !recording }),
         (Act::Mic, _) => edit(cx, |c| c.mic.muted = !c.mic.muted),
+        (Act::Float, _) => edit_look(cx, |l| l.float.on = !l.float.on),
+        (Act::Preset, _) => crate::float::next_preset(cx),
         (Act::Window, _) => crate::tray::toggle(window, cx),
         _ => {}
     }

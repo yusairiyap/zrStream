@@ -296,7 +296,7 @@ impl Host for Computer {
         let system = ear == Ear::System;
         #[cfg(windows)]
         if system && device.is_none() {
-            match crate::apps::listen(&mut *make) {
+            match crate::apps::listen(crate::apps::RATE, &mut *make) {
                 Ok(apps) => {
                     let speaker = host().default_output_device().map(|d| name(&d)).unwrap_or_default();
                     return Ok(Box::new(Programs { apps, speaker }));
@@ -390,12 +390,14 @@ pub fn hum(seconds: u64) -> Result<()> {
     Ok(())
 }
 
+const TONE: f64 = 440.;
+
 fn tone(rate: u32) -> Result<zrstream_core::host::Render> {
     let mut n = 0u32;
     Ok(Box::new(move |out, _| {
         for f in out.as_chunks_mut::<2>().0 {
-            *f = [(n as f32 * 440. * std::f32::consts::TAU / rate as f32).sin() * 0.3; 2];
-            n = (n + 1) % (rate * 10);
+            *f = [((n as f64 * TONE * std::f64::consts::TAU / rate as f64).sin() * 0.3) as f32; 2];
+            n = (n + 1) % rate;
         }
     }))
 }
@@ -451,6 +453,14 @@ pub fn try_out() -> (bool, String) {
         std::thread::sleep(Duration::from_millis(200));
     }
     #[cfg(windows)]
+    match try_ticks() {
+        Ok(how) => said += &how,
+        Err(e) => {
+            good = false;
+            said += &format!("Ticks: {e:#}\n");
+        }
+    }
+    #[cfg(windows)]
     match try_quiet() {
         Ok((fine, how)) => {
             good &= fine;
@@ -462,6 +472,51 @@ pub fn try_out() -> (bool, String) {
         }
     }
     (good, said + if good { "All good\n" } else { "Something is wrong\n" })
+}
+
+/// Whether the tone of `--hum` comes in as it was played, or with ticks that Windows does not tell
+/// about. All ways of listening at once, so that they hear the same.
+#[cfg(windows)]
+fn try_ticks() -> Result<String> {
+    use std::sync::Mutex;
+    use std::time::Duration;
+    const SECONDS: usize = 15;
+    type Heard = Arc<Mutex<(u32, Vec<f32>)>>;
+    let into = |to: &Heard| {
+        let to = to.clone();
+        move |rate: u32| -> zrstream_core::host::Listen {
+            *to.lock().unwrap() = (rate, Vec::with_capacity(rate as usize * (SECONDS + 2)));
+            let to = to.clone();
+            Box::new(move |x| to.lock().unwrap().1.extend(x.as_chunks::<2>().0.iter().map(|f| f[0])))
+        }
+    };
+    let mut all: Vec<(String, Heard, Box<dyn Running>)> = vec![];
+    for rate in [44_100, 48_000, 96_000, 192_000] {
+        let heard = Heard::default();
+        let apps = crate::apps::listen(rate, &mut into(&heard))?;
+        all.push((format!("programs at {rate}"), heard, Box::new(Programs { apps, speaker: String::new() })));
+    }
+    let heard = Heard::default();
+    let its_name = name(&pick(true, None)?.0);
+    let open = Computer.listen(Ear::System, Some(&its_name), true, &mut into(&heard))?;
+    all.push(("speaker".into(), heard, open));
+    std::thread::sleep(Duration::from_secs(SECONDS as u64));
+    let mut said = String::new();
+    for (name, heard, open) in all {
+        let holes = open.holes();
+        drop(open);
+        let (rate, x) = &*heard.lock().unwrap();
+        // Not the first moment, when it may still open.
+        let x = x.get(*rate as usize / 2..).unwrap_or_default();
+        said += &format!("Ticks, {name} ({rate}): {} s, holes {holes}", x.len() / *rate as usize);
+        for share in [1e-4, 1e-3, 1e-2] {
+            said += &format!(", over {share}: {}", zrstream_core::dsp::ticks(x, TONE, *rate, share).len());
+        }
+        let some = zrstream_core::dsp::ticks(x, TONE, *rate, 1e-3);
+        let some: Vec<_> = some.iter().take(12).map(|t| (t.0 as f32 / *rate as f32, t.1)).collect();
+        said += &format!(" {some:?}\n");
+    }
+    Ok(said)
 }
 
 /// "Quiet here while sending", with someone who turns the volume all the time. What comes out of

@@ -87,6 +87,10 @@ jobs:
           # Silence has to come in as well, or every pause in the music counts as a hole.
           Start-Process target/release/zrstream.exe -ArgumentList '--try-sound','silence.txt' -Wait
           "Nothing plays:"; Get-Content silence.txt
+          # The floating numbers, on a real desktop: seen, on top, and in nobody's way.
+          $f = Start-Process target/release/zrstream.exe -ArgumentList '--try-float','float' -PassThru -Wait
+          "Floating numbers:"; Get-Content float.txt
+          if ($f.ExitCode) { exit $f.ExitCode }
           exit $p.ExitCode
 
   android:

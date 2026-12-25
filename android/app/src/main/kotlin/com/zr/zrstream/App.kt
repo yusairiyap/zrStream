@@ -18,6 +18,9 @@ class App : Application() {
             acquire()
         }
         Hub.start(this)
-        Hub.follower = { StreamService.follow(this, it) }
+        Hub.follower = {
+            StreamService.follow(this, it)
+            Overlay.follow(this, it)
+        }
     }
 }

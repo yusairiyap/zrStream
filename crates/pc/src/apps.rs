@@ -37,10 +37,10 @@ impl Drop for Apps {
     }
 }
 
-const RATE: u32 = 48_000;
+pub const RATE: u32 = 48_000;
 
 /// Needs Windows 11, or a late Windows 10. Before that it says no.
-pub fn listen(make: MakeListen) -> Result<Apps> {
+pub fn listen(rate: u32, make: MakeListen) -> Result<Apps> {
     let (stop, lost) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
     let holes = Arc::new(AtomicU64::new(0));
     let (tell, told) = mpsc::channel();
@@ -48,7 +48,7 @@ pub fn listen(make: MakeListen) -> Result<Apps> {
     let thread = {
         let (stop, lost, missed) = (stop.clone(), lost.clone(), holes.clone());
         std::thread::Builder::new().name("programs".into()).spawn(move || {
-            let open = match Open::new() {
+            let open = match Open::new(rate) {
                 Ok(o) => {
                     let _ = tell.send(Ok(()));
                     o
@@ -65,7 +65,7 @@ pub fn listen(make: MakeListen) -> Result<Apps> {
     let apps = Apps { stop, lost, holes, thread: Some(thread) };
     // Only asked for once it is sure to work: there is one of it, and the other way needs it too.
     told.recv_timeout(Duration::from_secs(4)).context("Windows does not answer")??;
-    let _ = give.send(make(RATE));
+    let _ = give.send(make(rate));
     Ok(apps)
 }
 
@@ -87,7 +87,7 @@ struct Open {
 }
 
 impl Open {
-    fn new() -> Result<Self> {
+    fn new(rate: u32) -> Result<Self> {
         crate::win::com();
         let mut p = AUDIOCLIENT_ACTIVATION_PARAMS {
             ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
@@ -125,8 +125,8 @@ impl Open {
         let format = WAVEFORMATEX {
             wFormatTag: 3, // Float.
             nChannels: 2,
-            nSamplesPerSec: RATE,
-            nAvgBytesPerSec: RATE * 8,
+            nSamplesPerSec: rate,
+            nAvgBytesPerSec: rate * 8,
             nBlockAlign: 8,
             wBitsPerSample: 32,
             cbSize: 0,

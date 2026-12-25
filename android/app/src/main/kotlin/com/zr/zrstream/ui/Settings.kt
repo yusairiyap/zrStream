@@ -13,9 +13,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
@@ -30,21 +32,30 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import com.zr.zrstream.mine
 import com.zr.zrstream.BuildConfig
+import com.zr.zrstream.Floating
 import com.zr.zrstream.Gate
 import com.zr.zrstream.Hub
 import com.zr.zrstream.Level
 import com.zr.zrstream.Mood
+import com.zr.zrstream.NumbersView
+import com.zr.zrstream.Overlay
+import com.zr.zrstream.Part
+import com.zr.zrstream.Tint
 import com.zr.zrstream.Visual
+import kotlin.math.roundToInt
 
 const val PROJECT = "https://github.com/yusairiyap/zrStream"
 
@@ -86,6 +97,7 @@ fun SettingsPage(gate: Gate) {
             Each(Hub.snap.nets, { it.name + it.ip }) { n -> Line(roadOf(n.road).second, "${n.ip}:${Hub.me.port}") }
         }
     }
+    Show(lv >= Level.MORE) { FloatingNumbers(gate) }
     Show(c.friends.isNotEmpty()) {
         Pane("Known devices", Icons.Rounded.VerifiedUser) {
             Each(c.friends, { it.id }) { f ->
@@ -104,6 +116,50 @@ fun SettingsPage(gate: Gate) {
         Flip("Say when there is a new version", "Asks GitHub once a day, and tells it nothing about you", c.updates) { Hub.edit { copy(updates = it) } }
         Line("First steps", "The welcome from the start") { FilledTonalButton({ Hub.editLook { copy(welcomed = false) } }) { Text("Show") } }
         Flip("Video", "Not there yet, it is on the roadmap", on = false, enabled = false) {}
+    }
+}
+
+/** The delay on top of other apps. */
+@Composable
+private fun FloatingNumbers(gate: Gate) {
+    val f = Hub.look.floating
+    fun set(change: Floating.() -> Floating) = Hub.editLook { copy(floating = floating.change()) }
+    Pane("Floating numbers", Icons.Rounded.Speed) {
+        Flip("Show the delay on top", "Over every app, also games", f.on) { on ->
+            set { copy(on = on) }
+            if (on && !Hub.mayFloat) gate.onTop()
+        }
+        Show(f.on && !Hub.mayFloat) {
+            Line("Android has to allow it", "If the switch there does not work: App info, the three dots, Allow restricted settings") {
+                Button({ gate.onTop() }) { Text("Allow") }
+            }
+        }
+        Show(f.on) {
+            Stack {
+                // As it will look, on something bright and something dark.
+                Box(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+                        .background(Brush.linearGradient(listOf(Color(0xFF7FA7C9), Color(0xFF2B3A4E)))).padding(18.dp),
+                    Alignment.Center,
+                ) {
+                    val said = Overlay.say(LocalContext.current, f)
+                    AndroidView(::NumbersView, Modifier.glide(), { it.show(said, f) })
+                }
+                Text("Also show", style = MaterialTheme.typography.bodyLarge)
+                Several(Part.entries.map { it to it.title }, f.parts) { set { copy(parts = it) } }
+                Line("Quick presets", "Tap the numbers to go through these")
+                Several((Hub.presets.map { it.id } + Hub.config.own.map { it.id }).map { it to Hub.nameOf(it) }, f.quick) { set { copy(quick = it) } }
+                Flip("Let touches through", "Off: drag to move them, tap for the next preset", f.through) { set { copy(through = it) } }
+                Text("Colour", style = MaterialTheme.typography.bodyLarge)
+                Choice(listOf(Tint.DELAY to "By delay", Tint.ACCENT to "Accent", Tint.WHITE to "White"), f.tint) { set { copy(tint = it) } }
+                Text("Shape", style = MaterialTheme.typography.bodyLarge)
+                Choice(listOf(false to "Stacked", true to "One line"), f.flat) { set { copy(flat = it) } }
+                val usual = Floating()
+                val share = { v: Float -> "${(v * 100).roundToInt()} %" }
+                Knob("Size", f.size, 0.7f..2.5f, share, live = true, usual = usual.size) { v -> set { copy(size = v) } }
+                Knob("Dark behind it", f.back, 0f..1f, share, live = true, usual = usual.back) { v -> set { copy(back = v) } }
+            }
+        }
     }
 }
 

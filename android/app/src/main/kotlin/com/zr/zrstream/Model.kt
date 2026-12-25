@@ -166,6 +166,34 @@ data class Snapshot(
 
 @Serializable enum class Visual { WAVES, BARS, DOTS, CALM }
 
+/** What may stand with the delay in the floating numbers. */
+@Serializable
+enum class Part(val title: String) {
+    PRESET("Preset"), GLITCHES("Dropouts"), HELD("Held back"), JITTER("Jitter"), LOST("Lost"), RATE("Traffic"), NAME("Device"), GRAPH("Graph")
+}
+
+/** What colour the delay has. By itself it says how long it is. */
+@Serializable enum class Tint { DELAY, ACCENT, WHITE }
+
+/** The numbers on top of other apps. */
+@Serializable
+data class Floating(
+    val on: Boolean = false,
+    /** Where, as a share of the room there is. */
+    val x: Float = 0.95f, val y: Float = 0.06f,
+    val size: Float = 1f,
+    /** How dark it is behind them. */
+    val back: Float = 0.6f,
+    val tint: Tint = Tint.DELAY,
+    /** All in one line. */
+    val flat: Boolean = false,
+    val parts: List<Part> = emptyList(),
+    /** The presets to go through with a tap. */
+    val quick: List<String> = listOf("auto", "game", "hifi", "solid"),
+    /** Touches are for the app below. */
+    val through: Boolean = false,
+)
+
 /** Settings only this app has. The core keeps them along with the others. */
 @Serializable
 data class Look(
@@ -183,6 +211,7 @@ data class Look(
     val echo: Boolean = false,
     /** The first steps are done, or skipped. */
     val welcomed: Boolean = false,
+    val floating: Floating = Floating(),
 )
 
 /** What to do, seen from this device. The words are for a PC, see `about` in Hub.kt. */

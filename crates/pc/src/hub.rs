@@ -1,5 +1,6 @@
 //! What the whole window looks at: the engine, a fresh picture of it, and the settings.
 
+use crate::float::Float;
 use crate::ui::*;
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -151,6 +152,7 @@ pub struct Look {
     pub seen_welcome: bool,
     /// Shortcuts that work everywhere, by what they do. See keys.rs.
     pub keys: BTreeMap<String, String>,
+    pub float: Float,
 }
 
 impl Default for Look {
@@ -167,6 +169,7 @@ impl Default for Look {
             mode: Mode::Play,
             seen_welcome: false,
             keys: BTreeMap::new(),
+            float: Float::default(),
         }
     }
 }
@@ -184,6 +187,7 @@ impl Look {
             "visual": at(VISUALS.iter().position(|m| *m == self.visual)),
             "mode": at(MODES.iter().position(|m| *m == self.mode)),
             "seen_welcome": self.seen_welcome, "keys": self.keys,
+            "float": self.float.to_json(),
         })
     }
 
@@ -200,6 +204,7 @@ impl Look {
         flag("tray", &mut l.tray);
         flag("seen_welcome", &mut l.seen_welcome);
         l.keys = serde_json::from_value(v["keys"].clone()).unwrap_or_default();
+        l.float = Float::of(&v["float"]);
         l.scale = v["scale"].as_f64().map_or(1., |s| (s as f32).clamp(0.8, 1.6));
         l.mood = MOODS.get(index("mood")).copied().unwrap_or_default();
         l.visual = VISUALS.get(index("visual")).copied().unwrap_or_default();
@@ -301,6 +306,8 @@ pub struct Hub {
     pub pressing: Option<&'static str>,
     /// Shortcuts that another program has already.
     pub refused: Vec<String>,
+    /// The settings are open, where the floating numbers are arranged.
+    pub arranging: bool,
 }
 
 impl Hub {
@@ -343,6 +350,7 @@ pub fn init(engine: Arc<Engine>, cx: &mut App) {
         cable: None,
         pressing: None,
         refused: vec![],
+        arranging: false,
     });
     cx.set_global(Handle(h));
 }
@@ -429,6 +437,12 @@ pub fn choose(m: Mode, cx: &mut App) {
     if let Some(peer) = hub(cx).read(cx).link().map(|l| l.peer.clone()) {
         send(cx, Command::Way { peer, way: m.way() });
     }
+}
+
+/// Whether the quality settings that count now are those for microphones.
+pub fn for_voice(cx: &App) -> bool {
+    let link = hub(cx).read(cx).link().map(Mode::of);
+    matches!(link.unwrap_or(Some(look(cx).mode)), Some(Mode::Mic | Mode::Talk))
 }
 
 /// The phone's microphone belongs in a virtual cable, if there is one, so other apps can use it.

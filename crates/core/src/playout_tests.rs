@@ -1,6 +1,7 @@
 //! Minutes of network, good and bad, in a moment.
 
 use crate::codec::Encoder;
+use crate::dsp::ticks;
 use crate::model::{Codec, Tuning, preset};
 use crate::playout::{Packet, Playout, Shared, queue};
 use std::sync::Arc;
@@ -52,8 +53,8 @@ fn listen_in_gulps(t: Tuning, seconds: usize, drift: f64, (block, gulp): (usize,
         while (seq + 1) as f64 * n as f64 / 0.048 / (1. + drift / 1e6) <= now {
             let x: Vec<f32> = (0..n)
                 .flat_map(|i| {
-                    let t = ((seq * n + i) % 48_000) as f32 / 48_000.;
-                    [(t * 440. * std::f32::consts::TAU).sin() * 0.4; 2]
+                    let t = ((seq * n + i) % 48_000) as f64 / 48_000.;
+                    [(t * 440. * std::f64::consts::TAU).sin() as f32 * 0.4; 2]
                 })
                 .collect();
             let mut p = Packet::new(enc.encode(&x)).unwrap();
@@ -101,6 +102,20 @@ fn a_good_network_is_quick_and_clean() {
     assert_eq!(h.glitches[29], 0);
     assert!(h.delay[29] < 28., "{:?}", h.delay);
     assert!(worst_click(&h.sound[48_000..]) < 0.05);
+}
+
+/// Quiet music does not hide the softest tick, and none of them counts as a dropout. A sample too
+/// many or too few would be 0.06 here.
+#[test]
+fn nothing_ticks() {
+    for id in ["hifi", "solid", "auto"] {
+        for (drift, speaker) in [(60., (240, 1)), (-60., (96, 1)), (30., (480, 8))] {
+            let mut net = |_: usize, _: f64, d: &mut Dice| Some(2. + 12. * d.next() * d.next());
+            let h = listen_in_gulps(tuning(id), 20, drift, speaker, &mut net);
+            let all = ticks(&h.sound[96_000..], 440., 48_000, 5e-4);
+            assert!(all.is_empty(), "{id} with {speaker:?}: {all:?}");
+        }
+    }
 }
 
 /// 200 ppm is worse than any two real devices. Without steering, two minutes would be 24 ms.

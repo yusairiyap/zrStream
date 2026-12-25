@@ -147,6 +147,32 @@ class ScreensTest {
 
     @Test fun settings() = page(Page.SETTINGS, Level.POWER, "settings") { copy(mood = Mood.BLACK, accent = "Orchid") }
 
+    /** All of it, and that it says what was chosen. */
+    @Test fun floatingNumbers() {
+        look(Level.MORE) { copy(welcomed = true, motion = false, floating = Floating(on = true, parts = listOf(Part.GLITCHES, Part.GRAPH))) }
+        Hub.mayFloat = true
+        rule.setContent { App(Gate.Open, Page.SETTINGS) }
+        rule.onNodeWithText("Show the delay on top").performScrollTo()
+        rule.onNodeWithText("Shape").performScrollTo()
+        shot("floating")
+        rule.onNodeWithText("One line").performScrollTo().performClick()
+        rule.onNodeWithText("Quick presets").performScrollTo()
+        shot("floating-line")
+        rule.onNodeWithText("Jitter").performScrollTo().performClick()
+        assertEquals(listOf(Part.GLITCHES, Part.GRAPH, Part.JITTER), Hub.look.floating.parts)
+        assertTrue(Hub.look.floating.flat)
+    }
+
+    /** A tap goes round the presets that were chosen for it. */
+    @Test fun quickPresets() {
+        look { copy(floating = Floating(quick = listOf("solid", "game", "gone"))) }
+        Hub.edit { copy(music = "hifi") }
+        val seen = (1..3).map { Hub.nextPreset().let { Hub.config.music } }
+        assertEquals(listOf("game", "solid", "game"), seen)
+        look { copy(floating = Floating(quick = emptyList())) }
+        Hub.nextPreset()
+    }
+
     @Robo(qualifiers = "w1280dp-h800dp-land-xhdpi")
     @Test fun tablet() {
         Hub.snap = Hub.snap.copy(me = Hub.snap.me.copy(name = "Galaxy Tab", kind = Kind.TABLET))

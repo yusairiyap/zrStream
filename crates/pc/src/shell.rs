@@ -1,5 +1,6 @@
 //! The window: devices at the left, the stage, and a page below or instead of it.
 
+use crate::float::{self, PARTS, TINTS};
 use crate::hub::{
     self, Hub, MODES, Mode, Mood, VISUALS, Visual, config, edit, edit_look, hub, kind_icon, level, look,
     send, their,
@@ -42,6 +43,8 @@ pub struct Shell {
     here: Entity<SliderState>,
     there: Entity<SliderState>,
     scale: Entity<SliderState>,
+    float_size: Entity<SliderState>,
+    float_back: Entity<SliderState>,
     address: Entity<InputState>,
     name: Entity<InputState>,
     preset_name: Entity<InputState>,
@@ -84,6 +87,9 @@ impl Shell {
         let here = slider(0., 150., 1., 100., cx);
         let there = slider(0., 100., 1., 100., cx);
         let scale = slider(80., 160., 5., look(cx).scale * 100., cx);
+        let float = look(cx).float.clone();
+        let float_size = slider(70., 250., 5., float.size * 100., cx);
+        let float_back = slider(0., 100., 5., float.back * 100., cx);
         let address = cx.new(|cx| InputState::new(window, cx).placeholder("192.168.1.20"));
         let device = hub.read(cx).engine.my_name();
         let own = config(cx).name.clone();
@@ -99,12 +105,23 @@ impl Shell {
                 }
             })
         };
+        let floating = |e: &Entity<SliderState>, set: fn(&mut float::Float, f32), cx: &mut Context<Self>| {
+            cx.subscribe(e, move |_, _, e: &SliderEvent, cx| {
+                if let SliderEvent::Change(v) = e {
+                    let v = v.start() / 100.;
+                    cx.defer(move |cx| edit_look(cx, |l| set(&mut l.float, v)));
+                }
+            })
+        };
         let press = cx.focus_handle();
         let _subs = vec![
             // Clicked elsewhere instead.
             cx.on_blur(&press, window, |_, _, cx| press_keys(None, cx)),
             volume(&here, true, cx),
             volume(&there, false, cx),
+            floating(&float_size, |f, v| f.size = v, cx),
+            floating(&float_back, |f, v| f.back = v, cx),
+            cx.observe_window_activation(window, |this, window, cx| this.arrange(window, cx)),
             cx.subscribe(&scale, |_, _, e: &SliderEvent, cx| {
                 // While dragging, the slider would move away under the pointer.
                 if let SliderEvent::Release(v) = e {
@@ -151,6 +168,8 @@ impl Shell {
             here,
             there,
             scale,
+            float_size,
+            float_back,
             address,
             name,
             preset_name,
@@ -191,6 +210,17 @@ impl Shell {
             send(cx, Command::Seen { notice: n.id });
         }
         cx.notify();
+    }
+
+    /// The floating numbers can be seen while their settings are.
+    fn arrange(&self, window: &Window, cx: &mut Context<Self>) {
+        let on = self.page == Page::Settings && window.is_window_active();
+        self.hub.update(cx, |h, cx| {
+            if h.arranging != on {
+                h.arranging = on;
+                cx.notify();
+            }
+        });
     }
 
     fn open_address(&mut self, cx: &mut Context<Self>) {
@@ -263,8 +293,9 @@ impl Shell {
                             .child(icon(i).size(rems(1.15))),
                     )
                     .child(div().text_xs().font_weight(FontWeight::MEDIUM).child(name))
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_click(cx.listener(move |this, _, window, cx| {
                         this.page = p;
+                        this.arrange(window, cx);
                         if p != Page::Home {
                             hub::look_for_devices(cx);
                         }
@@ -535,12 +566,6 @@ impl Shell {
     }
 
     /// Whether the presets on Home are those for microphones.
-    fn for_voice(&self, cx: &App) -> bool {
-        let link = self.hub.read(cx).link();
-        let m = link.map_or(Some(look(cx).mode), Mode::of);
-        matches!(m, Some(Mode::Mic | Mode::Talk))
-    }
-
     fn presets(&self, voice: bool, cx: &App) -> impl IntoElement + use<> {
         let k = skin(cx);
         let now = tuned(config(cx), voice).clone();
@@ -847,7 +872,7 @@ impl Shell {
             ))
             .child(glide("modes", self.modes(cx), cx))
             .children(self.mic_help(cx).map(|h| glide("help", reveal("help-in", div().child(h), cx), cx)))
-            .child(glide("presets", self.presets(self.for_voice(cx), cx), cx))
+            .child(glide("presets", self.presets(hub::for_voice(cx), cx), cx))
             .when_some(link, |d, l| {
                 let controls = reveal("controls-in", div().child(self.controls(&l, cx)), cx);
                 d.child(glide("controls", controls, cx)).when(level(cx) >= Level::More, |d| {
@@ -1328,7 +1353,7 @@ impl Shell {
         let t = h.snap.test.clone();
         let running = t.as_ref().filter(|t| t.done.is_none());
         let done = t.as_ref().and_then(|t| t.done.clone());
-        let now = tuned(config(cx), self.for_voice(cx)).clone();
+        let now = tuned(config(cx), hub::for_voice(cx)).clone();
         let seconds = self.seconds;
         let this = cx.entity();
         v_flex()
@@ -1397,7 +1422,7 @@ impl Shell {
             60..90 => "Some dropouts",
             _ => "Many dropouts",
         };
-        let voice = self.for_voice(cx);
+        let voice = hub::for_voice(cx);
         let mine = r.presets.iter().find(|v| v.preset == now).cloned().unwrap_or_default();
         let best = r.best.clone().unwrap_or_default();
         let best_name =
@@ -1692,6 +1717,7 @@ impl Shell {
                         ))
                     }),
             )
+            .when(lv >= Level::More && float::THERE, |d| d.child(self.floating(cx)))
             .when(lv >= Level::More && keys::THERE, |d| d.child(self.shortcuts(cx)))
             .when(!c.friends.is_empty(), |d| {
                 d.child(card("Known devices", IconName::ShieldCheck, cx).children(c.friends.iter().map(
@@ -1764,6 +1790,144 @@ impl Shell {
                         cx,
                     )),
             )
+    }
+
+    /// The delay on top of everything.
+    fn floating(&self, cx: &mut Context<Self>) -> Div {
+        let k = skin(cx);
+        let f = look(cx).float.clone();
+        let chip = |id: String, name: SharedString, on: bool, set: Rc<dyn Fn(&mut float::Float)>| {
+            div()
+                .id(SharedString::from(format!("float-{id}")))
+                .px_3()
+                .py(px(4.))
+                .rounded_full()
+                .text_sm()
+                .cursor_pointer()
+                .bg(if on { k.accent } else { k.raised })
+                .text_color(if on { k.on_accent } else { k.muted })
+                .when(!on, |d| d.hover(|d| d.text_color(k.text)))
+                .child(name)
+                .on_click(move |_, _, cx| edit_look(cx, |l| set(&mut l.float)))
+                .test_support()
+                .into_any_element()
+        };
+        let parts = PARTS.map(|(id, name)| {
+            chip(id.into(), name.into(), f.has(id), Rc::new(move |f| float::flip(&mut f.parts, id)))
+        });
+        let quick: Vec<_> = float::presets(config(cx))
+            .into_iter()
+            .map(|(id, name)| {
+                let on = f.quick.contains(&id);
+                let key = format!("quick-{id}");
+                chip(key, name.into(), on, Rc::new(move |f| float::flip(&mut f.quick, &id)))
+            })
+            .collect();
+        let several = |name: &'static str, help: &'static str, all: Vec<AnyElement>| {
+            v_flex()
+                .gap_2()
+                .child(
+                    v_flex()
+                        .child(div().text_sm().child(name))
+                        .when(!help.is_empty(), |d| d.child(div().text_xs().text_color(k.muted).child(help))),
+                )
+                .child(h_flex().flex_wrap().gap_2().children(all))
+        };
+        // A small screen with six places to click.
+        let places = div().p(px(3.)).rounded(px(10.)).bg(k.raised).child(v_flex().gap(px(3.)).children(
+            (0..2).map(|y| {
+                h_flex().gap(px(3.)).children((0..3).map(|x| {
+                    let (at, now) = (y * 3 + x, f.place);
+                    div()
+                        .id(("float-place", at))
+                        .w(rems(2.6))
+                        .h(rems(1.5))
+                        .rounded(px(7.))
+                        .cursor_pointer()
+                        .map(
+                            |d| {
+                                if at == now {
+                                    d.bg(k.accent)
+                                } else {
+                                    d.hover(|d| d.bg(k.muted.opacity(0.3)))
+                                }
+                            },
+                        )
+                        .tip(["Top left", "Top", "Top right", "Bottom left", "Bottom", "Bottom right"][at])
+                        .on_click(move |_, _, cx| edit_look(cx, |l| l.float.place = at))
+                        .test_support()
+                }))
+            }),
+        ));
+        let usual = float::Float::default();
+        let slider = |id: &'static str, s: &Entity<SliderState>, now: f32, usual: f32| {
+            let state = s.clone();
+            h_flex()
+                .gap_2()
+                .child(reset(id, (now - usual).abs() > 1e-3, cx, move |window, cx| {
+                    state.update(cx, |s, cx| s.set_value(usual * 100., window, cx));
+                    edit_look(cx, |l| {
+                        let f = &mut l.float;
+                        *(if id == "float-size" { &mut f.size } else { &mut f.back }) = usual;
+                    });
+                }))
+                .child(div().w(rems(12.)).child(Slider::new(s)))
+        };
+        let rows = v_flex()
+            .gap_3()
+            .child(several("Also show", "", parts.into()))
+            .child(several(
+                "Quick presets",
+                "Go through these with the shortcut Next preset, also in a game",
+                quick,
+            ))
+            .child(row(
+                "Click it for the next preset",
+                "Off: clicks go to what is below",
+                switch("float-clicks", f.clicks, |v, _, cx| edit_look(cx, |l| l.float.clicks = v)),
+                cx,
+            ))
+            .child(row("Place", "On the screen of the window in front", places, cx))
+            .child(row(
+                "Colour",
+                "",
+                segmented("float-tint", TINTS.map(|(t, n)| (t, n.into())), f.tint, cx, |v, _, cx| {
+                    edit_look(cx, |l| l.float.tint = v)
+                }),
+                cx,
+            ))
+            .child(row(
+                "Shape",
+                "",
+                segmented(
+                    "float-shape",
+                    [(false, "Stacked".into()), (true, "One line".into())],
+                    f.flat,
+                    cx,
+                    |v, _, cx| edit_look(cx, |l| l.float.flat = v),
+                ),
+                cx,
+            ))
+            .child(row(
+                "Size",
+                format!("{:.0} %", f.size * 100.),
+                slider("float-size", &self.float_size, f.size, usual.size),
+                cx,
+            ))
+            .child(row(
+                "Dark behind it",
+                format!("{:.0} %", f.back * 100.),
+                slider("float-back", &self.float_back, f.back, usual.back),
+                cx,
+            ));
+        card("Floating numbers", IconName::Gauge, cx)
+            .child(row(
+                "Show the delay on top",
+                "Over every program, also games. If a game hides it, set that game to borderless",
+                switch("float", f.on, |v, _, cx| edit_look(cx, |l| l.float.on = v)),
+                cx,
+            ))
+            .when(f.on, |d| d.child(reveal("float-rows", rows, cx)))
     }
 
     /// Keys that work while another program is in front.

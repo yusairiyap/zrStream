@@ -88,6 +88,9 @@ object Hub {
     private val nudge = Channel<Unit>(Channel.CONFLATED)
     private var started = false
 
+    /** Android allows us to be on top of other apps. */
+    var mayFloat by mutableStateOf(false)
+
     /** Told about every change, also while the app is not on screen. */
     var follower: ((Snapshot) -> Unit)? = null
 
@@ -224,6 +227,19 @@ object Hub {
     fun nameOf(id: String) = config.own.find { it.id == id }?.name ?: presets.find { it.id == id }?.name ?: "Auto"
 
     fun choose(id: String, voice: Boolean) = edit { if (voice) copy(voice = id) else copy(music = id) }
+
+    /** Whether the quality settings that count now are those for microphones. */
+    private val voiced get() = (link?.let { Mode.of(it) } ?: look.mode).voice
+
+    /** The preset in use. */
+    val presetNow get() = if (voiced) config.voice else config.music
+
+    /** The one after it, among those chosen for that. One that is not among them leads to the first. */
+    fun nextPreset() {
+        val of = (presets.map { it.id } + config.own.map { it.id }).filter { it in look.floating.quick }
+        val next = of.getOrNull((of.indexOf(presetNow) + 1) % of.size.coerceAtLeast(1)) ?: return
+        if (next != presetNow) choose(next, voiced)
+    }
 
     /** Turning a knob of a preset that came with the app makes a copy to change. */
     fun retune(voice: Boolean, f: Tuning.() -> Tuning) = edit {

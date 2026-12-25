@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -86,7 +87,7 @@ fun morph(on: Boolean, pressed: Boolean, rest: Dp = 18.dp, chosen: Dp = 28.dp): 
 @Composable
 fun Pick(
     on: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, rest: Dp = 18.dp, chosen: Dp = 28.dp,
-    color: Color = MaterialTheme.colorScheme.surfaceContainer, content: @Composable ColumnScope.() -> Unit,
+    color: Color = MaterialTheme.colorScheme.surfaceContainer, kind: Role = Role.RadioButton, content: @Composable ColumnScope.() -> Unit,
 ) {
     val touch = remember { MutableInteractionSource() }
     val pressed by touch.collectIsPressedAsState()
@@ -96,7 +97,7 @@ fun Pick(
     val tap = rememberTap()
     Column(
         modifier.clip(morph(on, pressed, rest, chosen)).background(back)
-            .clickable(touch, null, enabled) { tap(); onClick() }.semantics { role = Role.RadioButton; selected = on },
+            .clickable(touch, null, enabled) { tap(); onClick() }.semantics { role = kind; selected = on },
     ) {
         CompositionLocalProvider(LocalContentColor provides if (enabled) ink else ink.copy(alpha = 0.4f)) { content() }
     }
@@ -116,6 +117,19 @@ fun <T> Choice(options: List<Pair<T, String>>, now: T, modifier: Modifier = Modi
                     style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
+        }
+    }
+}
+
+/** Any of these, in as many rows as it takes. */
+@Composable
+fun <T> Several(options: List<Pair<T, String>>, now: List<T>, onChange: (List<T>) -> Unit) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        for ((v, name) in options) {
+            Pick(
+                v in now, { onChange(if (v in now) now - v else now + v) }, rest = 10.dp, chosen = 18.dp,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh, kind = Role.Checkbox,
+            ) { Text(name, Modifier.padding(horizontal = 14.dp, vertical = 8.dp), style = MaterialTheme.typography.labelLarge, maxLines = 1) }
         }
     }
 }

@@ -8,12 +8,14 @@ import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions
 import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
+import androidx.core.net.toUri
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
@@ -56,12 +58,15 @@ class MainActivity : ComponentActivity(), Gate {
     override fun onStart() {
         super.onStart()
         Hub.watched = true
+        Hub.mayFloat = Overlay.may(this)
+        Overlay.follow(applicationContext, Hub.snap)
         Hub.lookForDevices()
         StreamService.here?.show(Hub.snap, force = true)
     }
 
     override fun onStop() {
         Hub.watched = false
+        Overlay.follow(applicationContext, Hub.snap)
         super.onStop()
     }
 
@@ -129,6 +134,11 @@ class MainActivity : ComponentActivity(), Gate {
         )
     }
 
+    override fun onTop() {
+        val i = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, "package:$packageName".toUri())
+        runCatching { startActivity(i) }.onFailure { Talk.say("Look for \u201cDisplay over other apps\u201d in Android's settings.") }
+    }
+
     override fun keepOn(on: Boolean) {
         if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
@@ -146,11 +156,15 @@ interface Gate {
     fun scan()
     fun keepOn(on: Boolean)
 
+    /** Where Android lets the person allow us to be on top of other apps. */
+    fun onTop()
+
     /** For tests and previews. */
     object Open : Gate {
         override fun pass(way: Way, then: () -> Unit) = then()
         override fun ask(need: List<String>, then: () -> Unit) = then()
         override fun scan() = Unit
         override fun keepOn(on: Boolean) = Unit
+        override fun onTop() = Unit
     }
 }

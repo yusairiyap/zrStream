@@ -224,3 +224,30 @@ fn a_connected_phone_shows_everywhere_and_can_be_let_go(cx: &mut TestAppContext)
     }
     phone.shut();
 }
+
+#[gpui_kit::test]
+fn floating_numbers_are_arranged_as_one_likes(cx: &mut TestAppContext) {
+    let (w, _) = open_with("float", 2000., cx);
+    cx.update(|cx| hub::edit(cx, |c| c.level = Level::More));
+    click(w, "Settings", cx);
+    cx.update(|cx| crate::hub::edit_look(cx, |l| l.float.on = true));
+    cx.run_until_parked();
+    for id in ["float-graph", "float-held", "float-graph"] {
+        cx.update_window(w, |_, window, cx| {
+            window.render_frame(cx);
+            window.click(gpui_kit::SharedString::from(id), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    }
+    cx.update_window(w, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(("float-place", 4usize), cx);
+    })
+    .unwrap();
+    // As it will be read at the next start.
+    let f = cx.read(|cx| hub::Look::of(&hub(cx).read(cx).engine.config()).float);
+    assert_eq!((f.on, f.parts, f.place), (true, vec!["held".to_owned()], 4));
+    cx.update_window(w, |_, window, cx| crate::keys::run(crate::keys::Act::Float, window, cx)).unwrap();
+    cx.read(|cx| assert!(!look(cx).float.on));
+}

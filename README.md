@@ -31,7 +31,8 @@ After that they find each other by themselves.
 - 🎼 **Ten-band equaliser**, balance, mono, and a limiter so that loud does not mean broken.
 - ⏯️ **Controls where you look.** Notification, lock screen, headphone buttons and a quick settings tile. The phone's keys play and skip on the PC.
 - ⏺️ **Record it.** One button writes what comes in and what goes out to your music folder, each to a file of its own.
-- ⌨️ **Shortcuts on the PC** that work in any program, also in a game: pause, mute the microphone, record, open the window. It can start with Windows, out of sight.
+- 🎯 **Floating numbers** on top of every app, also games: the delay, and what else you want to see. Tap them for the next preset.
+- ⌨️ **Shortcuts on the PC** that work in any program, also in a game: pause, mute the microphone, next preset, record, open the window. It can start with Windows, out of sight.
 - 🎨 **Yours to look at.** Light, dark or black, seven accents or your wallpaper's colours, and sound drawn as waves, bars, dots or not at all.
 - 🔒 **Yours alone.** Always encrypted, straight from device to device. A new one shows the same code on both screens before it gets in.
 

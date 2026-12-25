@@ -177,6 +177,25 @@ impl Equalizer {
     }
 }
 
+/// Where a plain tone has a tick, however soft: the samples that do not follow from the two before.
+/// Says how far off each is, as a share of the tone. For tests and for `--try-sound`.
+pub fn ticks(x: &[f32], hz: f64, rate: u32, share: f32) -> Vec<(usize, f32)> {
+    let turn = 2. * (std::f64::consts::TAU * hz / rate as f64).cos();
+    let loud = x.iter().fold(1e-9f32, |a, v| a.max(v.abs())) as f64;
+    let off = |w: &[f32]| ((w[2] as f64 - turn * w[1] as f64 + w[0] as f64).abs() / loud) as f32;
+    let mut all: Vec<(usize, f32)> = vec![];
+    for (i, w) in x.windows(3).enumerate() {
+        let by = off(w);
+        match all.last_mut() {
+            _ if by < share => (),
+            // The same one, still going on.
+            Some(l) if i < l.0 + 480 => l.1 = l.1.max(by),
+            _ => all.push((i, by)),
+        }
+    }
+    all
+}
+
 const TAP: usize = 1024;
 
 /// The last bit of sound, so the screen can draw it. Never makes the sound thread wait: at worst
