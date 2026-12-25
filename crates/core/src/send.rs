@@ -8,6 +8,7 @@ use crate::codec::Encoder;
 use crate::dsp::{Meter, MicChain, MicConfig};
 use crate::host::{Ear, Host, MakeListen, Running};
 use crate::link::Link;
+use crate::mend::Mend;
 use crate::model::{Codec, RATE, Source, Tuning};
 use crate::resample::ToOurs;
 use crate::wire::{AudioHead, ROOM, mark_old, pack_audio};
@@ -227,11 +228,18 @@ impl Caster {
             let make: MakeListen = &mut |rate| {
                 let (mut to, wake) = (ToOurs::new(rate), wake.clone());
                 let Some(mut tx) = tx.take() else { return Box::new(|_| ()) };
+                let mut mend = (ear == Ear::System).then(Mend::default);
                 Box::new(move |x| {
                     // When the queue is full nobody takes from it, so there is no one to miss it.
-                    to.run(x, |f| {
-                        let _ = tx.push(f);
-                    });
+                    let mut give = |x: &[f32]| {
+                        to.run(x, |f| {
+                            let _ = tx.push(f);
+                        })
+                    };
+                    match &mut mend {
+                        Some(m) => m.run(x, give),
+                        None => give(x),
+                    }
                     wake.unpark();
                 })
             };

@@ -10,6 +10,7 @@ pub mod find;
 pub mod host;
 pub mod link;
 pub mod linktest;
+pub mod mend;
 pub mod model;
 pub mod news;
 pub mod playout;

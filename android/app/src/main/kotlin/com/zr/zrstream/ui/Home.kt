@@ -24,16 +24,30 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.ShowChart
+import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BatterySaver
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Devices
+import androidx.compose.material.icons.rounded.DoneAll
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FiberManualRecord
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.HeadsetMic
+import androidx.compose.material.icons.rounded.HeartBroken
+import androidx.compose.material.icons.rounded.HourglassBottom
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.LinkOff
+import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.Movie
@@ -43,20 +57,26 @@ import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Router
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.SettingsVoice
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.TabletAndroid
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.WifiTethering
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledIconToggleButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
@@ -98,6 +118,7 @@ import com.zr.zrstream.Level
 import com.zr.zrstream.LinkView
 import com.zr.zrstream.Mode
 import com.zr.zrstream.OwnWifi
+import com.zr.zrstream.Part
 import com.zr.zrstream.Source
 import com.zr.zrstream.Way
 import com.zr.zrstream.line
@@ -127,7 +148,18 @@ fun iconOfPreset(id: String) = when (id) {
     "voice" -> Icons.Rounded.Mic
     "solid" -> Icons.Rounded.Shield
     "saver" -> Icons.Rounded.BatterySaver
-    else -> Icons.Rounded.Bolt
+    else -> Icons.Rounded.Edit
+}
+
+fun iconOf(p: Part) = when (p) {
+    Part.PRESET -> Icons.Rounded.Tune
+    Part.GLITCHES -> Icons.Rounded.HeartBroken
+    Part.HELD -> Icons.Rounded.HourglassBottom
+    Part.JITTER -> Icons.Rounded.GraphicEq
+    Part.LOST -> Icons.Rounded.CloudOff
+    Part.RATE -> Icons.Rounded.SwapVert
+    Part.NAME -> Icons.Rounded.Devices
+    Part.GRAPH -> Icons.AutoMirrored.Rounded.ShowChart
 }
 
 @Composable
@@ -203,14 +235,42 @@ fun Presets(voice: Boolean, modifier: Modifier = Modifier) {
     LaunchedEffect(now) { row.animateScrollToItem((all.indexOfFirst { it.first == now } - 1).coerceAtLeast(0)) }
     LazyRow(modifier.fillMaxWidth().glide(), row, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         items(all, { it.first }) { (id, name) ->
-            Pick(id == now, { Hub.choose(id, voice) }, Modifier.animateItem(), rest = 22.dp, chosen = 14.dp) {
-                Row(Modifier.padding(horizontal = 14.dp, vertical = 11.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-                    Icon(iconOfPreset(id), null, Modifier.size(18.dp))
-                    Text(name, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+            var menu by remember { mutableStateOf(false) }
+            var naming by remember { mutableStateOf(false) }
+            Box(Modifier.animateItem()) {
+                val own = c.own.any { it.id == id }
+                Pick(id == now, { Hub.choose(id, voice) }, rest = 22.dp, chosen = 14.dp, hold = if (own) ({ menu = true }) else null) {
+                    Row(Modifier.padding(horizontal = 14.dp, vertical = 11.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                        Icon(iconOfPreset(id), null, Modifier.size(18.dp))
+                        Text(name, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                    }
                 }
+                DropdownMenu(menu, { menu = false }) {
+                    DropdownMenuItem({ Text("Rename") }, { menu = false; naming = true }, leadingIcon = { Icon(Icons.Rounded.Edit, null) })
+                    DropdownMenuItem({ Text("Remove") }, { menu = false; Hub.remove(id) }, leadingIcon = { Icon(Icons.Rounded.Delete, null) })
+                }
+            }
+            if (naming) Rename(name) { new ->
+                naming = false
+                if (!new.isNullOrBlank()) Hub.rename(id, new.trim())
             }
         }
     }
+}
+
+@Composable
+private fun Rename(now: String, done: (String?) -> Unit) {
+    var name by remember { mutableStateOf(now) }
+    AlertDialog(
+        { done(null) }, title = { Text("What should it be called?") },
+        text = {
+            OutlinedTextField(
+                name, { name = it.take(24) }, singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions { done(name) },
+            )
+        },
+        confirmButton = { Button({ done(name) }) { ButtonFace(Icons.Rounded.Check, "Save") } }, dismissButton = { TextButton({ done(null) }) { ButtonFace(Icons.Rounded.Close, "Cancel") } },
+    )
 }
 
 // ---- While connected
@@ -285,12 +345,12 @@ private fun Numbers(l: LinkView) {
     val m = l.main ?: return
     val r = m.report
     val all = buildList {
-        add("Held back" to "${ms(r.heldMs)} ms")
-        add("Jitter" to "${ms(r.jitterMs)} ms")
-        add("Lost" to "${(r.loss * 10).roundToInt() / 10f} %")
-        add("Dropouts" to "${r.glitches}")
-        add("Traffic" to rate(m.kbps))
-        add("Round trip" to "${ms(l.rttMs)} ms")
+        add(iconOf(Part.HELD) to "Held back" to "${ms(r.heldMs)} ms")
+        add(iconOf(Part.JITTER) to "Jitter" to "${ms(r.jitterMs)} ms")
+        add(iconOf(Part.LOST) to "Lost" to "${(r.loss * 10).roundToInt() / 10f} %")
+        add(iconOf(Part.GLITCHES) to "Dropouts" to "${r.glitches}")
+        add(iconOf(Part.RATE) to "Traffic" to rate(m.kbps))
+        add(Icons.Rounded.Replay to "Round trip" to "${ms(l.rttMs)} ms")
         if (Hub.config.level == Level.POWER) {
             val t = m.lane.tuning
             val (kbps, copies) = m.now ?: listOf(t.kbps, t.copies)
@@ -299,17 +359,21 @@ private fun Numbers(l: LinkView) {
                 com.zr.zrstream.Codec.PCM16 -> "PCM 16"
                 com.zr.zrstream.Codec.PCM24 -> "PCM 24"
             }
-            add("Codec" to "$codec, ${"%.1f".format(java.util.Locale.ROOT, t.frame / 48f).removeSuffix(".0")} ms")
-            add("Address" to l.addr)
-            add("Connected" to "${l.seconds / 60} min")
+            add(Icons.Rounded.Album to "Codec" to "$codec, ${"%.1f".format(java.util.Locale.ROOT, t.frame / 48f).removeSuffix(".0")} ms")
+            add(Icons.Rounded.LocationOn to "Address" to l.addr)
+            add(Icons.Rounded.Schedule to "Connected" to "${l.seconds / 60} min")
         }
     }
     Pane {
-        Each(all.chunked(3), { it.first().first }) { row ->
+        Each(all.chunked(3), { it.first().first.second }) { row ->
             Row {
-                for ((name, v) in row) {
+                for ((face, v) in row) {
+                    val (icon, name) = face
                     Column(Modifier.weight(1f)) {
-                        Text(name, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(icon, null, Modifier.size(13.dp), MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(name, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                        }
                         Text(v, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
@@ -335,7 +399,7 @@ private fun Devices(gate: Gate) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 LoadingIndicator(Modifier.size(40.dp))
                 Text("${c.step} ${c.name}…", Modifier.weight(1f))
-                TextButton({ Hub.send("stop") }) { Text("Stop") }
+                TextButton({ Hub.send("stop") }) { ButtonFace(Icons.Rounded.Close, "Stop") }
             }
         }
         Show(calling == null && list.none { it.online }) {
@@ -419,7 +483,7 @@ private fun Address(gate: Gate) {
             text, { text = it }, Modifier.weight(1f), placeholder = { Text("192.168.1.20") }, singleLine = true, shape = RoundedCornerShape(16.dp),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go), keyboardActions = KeyboardActions { open() },
         )
-        Button({ open() }) { Text("Go") }
+        Button({ open() }) { ButtonFace(Icons.AutoMirrored.Rounded.ArrowForward, "Go") }
     }
 }
 
@@ -483,11 +547,11 @@ fun Questions(gate: Gate) {
                 Text(text, Modifier.widthIn(max = 320.dp))
             }
         },
-        confirmButton = { Button({ yes(false) }) { Text("Yes") } },
+        confirmButton = { Button({ yes(false) }) { ButtonFace(Icons.Rounded.Check, "Yes") } },
         dismissButton = {
             Row {
-                if (source != null) TextButton({ yes(true) }) { Text("Always") }
-                TextButton({ Hub.answer(a.id, false) }) { Text("No") }
+                if (source != null) TextButton({ yes(true) }) { ButtonFace(Icons.Rounded.DoneAll, "Always") }
+                TextButton({ Hub.answer(a.id, false) }) { ButtonFace(Icons.Rounded.Close, "No") }
             }
         },
     )

@@ -95,6 +95,7 @@ impl Shell {
                         .child(
                             Button::new("back")
                                 .ghost()
+                                .icon(icon(IconName::ArrowLeft))
                                 .label("Back")
                                 .when(step != 1, |b| b.invisible())
                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -110,6 +111,11 @@ impl Shell {
                                     .large()
                                     .rounded(px(24.))
                                     .min_w(rems(9.))
+                                    .icon(icon(if step == 0 {
+                                        IconName::ArrowRight
+                                    } else {
+                                        IconName::Check
+                                    }))
                                     .label(label)
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         if this.step == 0 {
@@ -132,7 +138,7 @@ impl Shell {
         v_flex()
             .gap_4()
             .child(v_flex().p_5().rounded(px(26.)).bg(k.surface.opacity(0.6)).child(self.stage.clone()))
-            .child(h_flex().gap_2().items_stretch().children(
+            .child(h_flex().gap_2().flex_wrap().items_stretch().children(
                 MODES.into_iter().filter(|m| *m != Mode::Talk).map(|m| {
                     choice(m.name(), Some(m.icon()), m.name(), their(m.line(), cx), m == now, cx)
                         .on_click(move |_, _, cx| hub::choose(m, cx))
@@ -150,7 +156,7 @@ impl Shell {
         let scan = |n: &'static str, title: &'static str, text: &'static str, q: Option<&qrcode::QrCode>| {
             v_flex()
                 .flex_1()
-                .min_w_0()
+                .min_w(rems(15.))
                 .p_5()
                 .gap_3()
                 .items_center()
@@ -181,6 +187,7 @@ impl Shell {
             .child(
                 h_flex()
                     .gap_3()
+                    .flex_wrap()
                     .items_stretch()
                     .child(scan(
                         "1",
@@ -232,14 +239,19 @@ impl Shell {
             .gap_4()
             .child(v_flex().p_5().rounded(px(26.)).bg(k.surface.opacity(0.6)).child(self.stage.clone()))
             .child(
-                h_flex().gap_2().items_stretch().children(
+                h_flex().gap_2().flex_wrap().items_stretch().children(
                     [
-                        (Level::Basic, "Basic", "Pick a preset, press play"),
-                        (Level::More, "More", "Equaliser, delay, bitrate, live numbers"),
-                        (Level::Power, "Power", "Every knob there is"),
+                        (Level::Basic, IconName::Leaf, "Basic", "Pick a preset, press play"),
+                        (
+                            Level::More,
+                            IconName::SlidersHorizontal,
+                            "More",
+                            "Equaliser, delay, bitrate, live numbers",
+                        ),
+                        (Level::Power, IconName::Zap, "Power", "Every knob there is"),
                     ]
-                    .map(|(l, name, line)| {
-                        choice(name, None, name, line, l == now, cx)
+                    .map(|(l, i, name, line)| {
+                        choice(name, Some(i), name, line, l == now, cx)
                             .on_click(move |_, _, cx| edit(cx, |c| c.level = l))
                             .test_support()
                     }),
@@ -262,7 +274,7 @@ fn choice(
     v_flex()
         .id(id)
         .flex_1()
-        .min_w_0()
+        .min_w(rems(9.))
         .p_4()
         .gap_1()
         .rounded(px(22.))

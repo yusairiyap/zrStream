@@ -149,8 +149,10 @@ impl Host for Android {
         self.0.tell("busy", on);
     }
 
-    fn mute(&self, on: bool) -> anyhow::Result<()> {
-        self.0.tell("mute", on);
+    fn mute(&self, on: bool, stay: bool) -> anyhow::Result<()> {
+        if on || !stay {
+            self.0.tell("mute", on);
+        }
         Ok(())
     }
 

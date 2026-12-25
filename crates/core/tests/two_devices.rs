@@ -21,6 +21,8 @@ struct Room {
     silent: AtomicBool,
     /// Neither speaker nor microphone opens.
     broken: AtomicBool,
+    /// Those that the system made.
+    holes: AtomicU32,
     /// Files that are done.
     recorded: Mutex<Vec<String>>,
     /// What GitHub would say.
@@ -29,6 +31,15 @@ struct Room {
 
 struct Thread(Arc<AtomicBool>, Option<std::thread::JoinHandle<()>>);
 impl Running for Thread {}
+
+/// One that says how many holes its system made.
+struct Holes(#[allow(dead_code)] Box<dyn Running>, Arc<Room>);
+impl Running for Holes {
+    fn holes(&self) -> u64 {
+        self.1.holes.load(Relaxed).into()
+    }
+}
+
 impl Drop for Thread {
     fn drop(&mut self) {
         self.0.store(true, Relaxed);
@@ -62,11 +73,13 @@ impl Host for Fake {
         anyhow::ensure!(!self.0.broken.load(Relaxed), "The speaker does not open");
         let (mut render, room) = (make(48_000)?, self.0.clone());
         let mut b = [0f32; 480];
-        Ok(every(5, move || {
+        let of = room.clone();
+        let running = every(5, move || {
             render(&mut b, 10_000);
             let top = b.iter().fold(0f32, |a, v| a.max(v.abs()));
             room.heard.store((top * 1000.) as u32, Relaxed);
-        }))
+        });
+        Ok(Box::new(Holes(running, of)))
     }
     fn listen(&self, _: Ear, _: Option<&str>, _: bool, make: MakeListen) -> anyhow::Result<Box<dyn Running>> {
         if self.0.shy.load(Relaxed) {
@@ -263,6 +276,23 @@ fn a_broken_connection_comes_back() {
 
 /// Windows asks about its firewall, and until someone says yes nobody can call the computer.
 #[test]
+fn connecting_again_while_the_other_says_goodbye_works() {
+    let (pc, phone) = (device("pc", Kind::Pc, 41_818), device("phone", Kind::Phone, 41_818));
+    let at = pc.e.snapshot().me.link.replace("?h=", "?h=127.0.0.1,");
+    let connect = || phone.e.send(Command::Open { at: at.clone(), way: LISTEN });
+    connect();
+    for i in 0..15 {
+        // The goodbye is somewhere on its way by now.
+        std::thread::sleep(Duration::from_millis(100));
+        wait(&format!("connection {i}"), &pc, |s| link(s).filter(|l| l.give.is_some()));
+        wait("the other end", &phone, link);
+        pc.e.send(Command::Disconnect { peer: phone.e.id.clone() });
+        std::thread::sleep(Duration::from_micros(i * 300));
+        connect();
+    }
+}
+
+#[test]
 fn behind_a_firewall_the_computer_calls_back() {
     let (pc, phone) = (device("pc", Kind::Pc, 41_809), device("phone", Kind::Phone, 41_809));
     pc.e.wall();
@@ -379,7 +409,13 @@ fn a_change_on_one_device_shows_on_the_other() {
     phone.e.send(Command::Open { at, way: LISTEN });
     wait("sound", &phone, |s| link(s).filter(hears));
     let revised = pc.e.snapshot().revised;
+    let count = |s: &Snapshot| Some(link(s)?.give?.report.glitches);
+    phone.room.holes.store(1000, Relaxed);
+    wait("holes", &pc, |s| count(s).filter(|n| *n >= 1000));
     phone.e.edit(|c| c.music = "game".into());
+    wait("a new count", &pc, |s| count(s).filter(|n| *n < 500));
+    phone.room.holes.store(2000, Relaxed);
+    wait("new holes", &pc, |s| count(s).filter(|n| (1000..1500).contains(n)));
     wait("the preset", &pc, |s| (s.revised > revised).then_some(()));
     assert_eq!(pc.e.config().music, "game");
     // One of their own, with its name, and then a change to it from the other end.

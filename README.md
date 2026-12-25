@@ -24,7 +24,7 @@ After that they find each other by themselves.
 - 🎧 **Four ways, one tap each.** Listen here, play there, be its microphone, or headset: both together.
 - 🔁 **Phone to phone, too.** Or phone to tablet, either way round, without a PC. Scan the code of one with the other, even without a router: *More* has a Wi-Fi of its own.
 - 📱 **Several devices at once.** One PC on many phones, or many PCs on one phone, each with its own volume and pause.
-- 🎚️ **Presets that mean something.** Auto, Gaming, Movies, Hi-Fi, Voice, Rock solid and Battery saver. Move any slider and it becomes your own.
+- 🎚️ **Presets that mean something.** Auto, Gaming, Movies, Hi-Fi, Voice, Rock solid and Battery saver. Move any slider and it becomes your own, with a name you choose.
 - 🧪 **A test that gives you an answer.** It sends packets like those of real sound, plays back what arrived against *every* preset, and says which one holds on your network, and how quick it is.
 - 🙋 **As simple or as deep as you like.** *Basic* is one button. *More* adds the useful parts. *Power* has every knob: codec, bitrate, packet size, buffer, spare copies, Wi-Fi wake-ups.
 - 🎤 **A microphone people can stand.** Noise removal by a small neural network, a gate, and gain.
@@ -32,8 +32,8 @@ After that they find each other by themselves.
 - ⏯️ **Controls where you look.** Notification, lock screen, headphone buttons and a quick settings tile. The phone's keys play and skip on the PC.
 - ⏺️ **Record it.** One button writes what comes in and what goes out to your music folder, each to a file of its own.
 - 🎯 **Floating numbers** on top of every app, also games: the delay, and what else you want to see. Tap them for the next preset.
-- ⌨️ **Shortcuts on the PC** that work in any program, also in a game: pause, mute the microphone, next preset, record, open the window. It can start with Windows, out of sight.
-- 🎨 **Yours to look at.** Light, dark or black, seven accents or your wallpaper's colours, and sound drawn as waves, bars, dots or not at all.
+- ⌨️ **Shortcuts on the PC** that work in any program, also in a game: pause, mute the microphone, next preset, record, open the window. It can start with Windows, out of sight, and show a volume panel of its own.
+- 🎨 **Yours to look at.** Light, dark or black, seven accents or your wallpaper's colours, a background to go with it, and sound drawn as waves, bars, dots or not at all.
 - 🔒 **Yours alone.** Always encrypted, straight from device to device. A new one shows the same code on both screens before it gets in.
 
 Several devices, unlimited time, sound quality, buffer settings, notification controls and noise removal are all in the free version, because there is no other one.
@@ -59,7 +59,7 @@ Wi-Fi delivers packets unevenly, and no two devices count seconds alike. zrStrea
 - **Bluetooth headphones on the phone add their own delay**, often 100 to 200 ms. For games use wired ones or the phone's speaker.
 - **Playing the phone on the PC** needs Android's yes each time, and some apps, such as Spotify and those with protected video, do not allow it. The app says so when that happens. For Spotify, play it on the PC and use the phone as the remote.
 - **Your sound never leaves your network.** The one thing that asks the internet is the notice about new versions: once a day, GitHub, and nothing about you. It can be switched off.
-- **The exe is not signed yet**, so Windows may ask whether you trust it: *More info*, then *Run anyway*. Windows' firewall may ask too: allow private networks, and public ones if you use a hotspot, as Windows often takes that for one.
+- **The exe is not signed yet**, so Windows may ask whether you trust it: *More info*, then *Run anyway*. A virus scanner may be wary of it for the same reason. Every build is scanned with Microsoft Defender, and the result stands in its log. Windows' firewall may ask too: allow private networks, and public ones if you use a hotspot, as Windows often takes that for one.
 - **A device is not in the list?** Some hotspots and guest networks keep devices apart, and so can a VPN. *Address* on Home still works on many of them, otherwise use a cable or the phone's own Wi-Fi.
 - **This is the first version.** The engine is tested by machine on made-up networks and on an emulated phone, and has not met many real ones. If yours misbehaves, [say so](https://github.com/yusairiyap/zrStream/issues) and add the result of the test.
 

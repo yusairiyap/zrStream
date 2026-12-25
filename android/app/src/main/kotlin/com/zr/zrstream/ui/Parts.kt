@@ -7,6 +7,7 @@ import androidx.compose.animation.core.snap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -87,7 +88,7 @@ fun morph(on: Boolean, pressed: Boolean, rest: Dp = 18.dp, chosen: Dp = 28.dp): 
 @Composable
 fun Pick(
     on: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, rest: Dp = 18.dp, chosen: Dp = 28.dp,
-    color: Color = MaterialTheme.colorScheme.surfaceContainer, kind: Role = Role.RadioButton, content: @Composable ColumnScope.() -> Unit,
+    color: Color = MaterialTheme.colorScheme.surfaceContainer, kind: Role = Role.RadioButton, hold: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit,
 ) {
     val touch = remember { MutableInteractionSource() }
     val pressed by touch.collectIsPressedAsState()
@@ -97,7 +98,10 @@ fun Pick(
     val tap = rememberTap()
     Column(
         modifier.clip(morph(on, pressed, rest, chosen)).background(back)
-            .clickable(touch, null, enabled) { tap(); onClick() }.semantics { role = kind; selected = on },
+            .combinedClickable(
+                touch, null, enabled, onLongClickLabel = hold?.let { "Rename or remove" },
+                onLongClick = hold, hapticFeedbackEnabled = Hub.look.haptics,
+            ) { tap(); onClick() }.semantics { role = kind; selected = on },
     ) {
         CompositionLocalProvider(LocalContentColor provides if (enabled) ink else ink.copy(alpha = 0.4f)) { content() }
     }
@@ -105,15 +109,17 @@ fun Pick(
 
 /** A few options in a row, joined together. */
 @Composable
-fun <T> Choice(options: List<Pair<T, String>>, now: T, modifier: Modifier = Modifier, wide: Boolean = true, onPick: (T) -> Unit) {
+fun <T> Choice(options: List<Pair<T, String>>, now: T, modifier: Modifier = Modifier, wide: Boolean = true, icon: ((T) -> ImageVector)? = null, onPick: (T) -> Unit) {
     Row(modifier.then(if (wide) Modifier.fillMaxWidth() else Modifier), Arrangement.spacedBy(3.dp)) {
         for ((v, name) in options) {
             Pick(
                 v == now, { onPick(v) }, if (wide) Modifier.weight(1f) else Modifier, rest = 10.dp, chosen = 22.dp,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
             ) {
+                // Above the word: beside it four of them would not fit on a phone.
+                if (icon != null) Icon(icon(v), null, Modifier.align(Alignment.CenterHorizontally).padding(top = 9.dp).size(20.dp))
                 Text(
-                    name, Modifier.align(Alignment.CenterHorizontally).padding(horizontal = 12.dp, vertical = 10.dp),
+                    name, Modifier.align(Alignment.CenterHorizontally).padding(horizontal = if (icon == null) 12.dp else 6.dp).padding(top = if (icon == null) 10.dp else 3.dp, bottom = if (icon == null) 10.dp else 8.dp),
                     style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -123,13 +129,18 @@ fun <T> Choice(options: List<Pair<T, String>>, now: T, modifier: Modifier = Modi
 
 /** Any of these, in as many rows as it takes. */
 @Composable
-fun <T> Several(options: List<Pair<T, String>>, now: List<T>, onChange: (List<T>) -> Unit) {
+fun <T> Several(options: List<Pair<T, String>>, now: List<T>, icon: ((T) -> ImageVector)? = null, onChange: (List<T>) -> Unit) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         for ((v, name) in options) {
             Pick(
                 v in now, { onChange(if (v in now) now - v else now + v) }, rest = 10.dp, chosen = 18.dp,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh, kind = Role.Checkbox,
-            ) { Text(name, Modifier.padding(horizontal = 14.dp, vertical = 8.dp), style = MaterialTheme.typography.labelLarge, maxLines = 1) }
+            ) {
+                Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), Arrangement.spacedBy(7.dp), Alignment.CenterVertically) {
+                    if (icon != null) Icon(icon(v), null, Modifier.size(17.dp))
+                    Text(name, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                }
+            }
         }
     }
 }
@@ -153,8 +164,9 @@ fun Pane(title: String? = null, icon: ImageVector? = null, modifier: Modifier = 
 
 /** A setting: its name, what it does, and something to change it with. */
 @Composable
-fun Line(name: String, help: String = "", modifier: Modifier = Modifier, end: @Composable RowScope.() -> Unit = {}) {
+fun Line(name: String, help: String = "", modifier: Modifier = Modifier, icon: ImageVector? = null, end: @Composable RowScope.() -> Unit = {}) {
     Row(modifier.fillMaxWidth().heightIn(min = 44.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+        if (icon != null) Icon(icon, null, Modifier.size(22.dp), MaterialTheme.colorScheme.onSurfaceVariant)
         Column(Modifier.weight(1f)) {
             Text(name, style = MaterialTheme.typography.bodyLarge)
             if (help.isNotEmpty()) Text(help, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -163,10 +175,17 @@ fun Line(name: String, help: String = "", modifier: Modifier = Modifier, end: @C
     }
 }
 
+/** The name of what is below it. */
 @Composable
-fun Flip(name: String, help: String, on: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+fun Head(icon: ImageVector, name: String) = Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+    Icon(icon, null, Modifier.size(22.dp), MaterialTheme.colorScheme.onSurfaceVariant)
+    Text(name, style = MaterialTheme.typography.bodyLarge)
+}
+
+@Composable
+fun Flip(name: String, help: String, on: Boolean, enabled: Boolean = true, icon: ImageVector? = null, onChange: (Boolean) -> Unit) {
     val tap = rememberTap()
-    Line(name, help, Modifier.clip(RoundedCornerShape(12.dp)).clickable(enabled, role = Role.Switch) { tap(); onChange(!on) }) {
+    Line(name, help, Modifier.clip(RoundedCornerShape(12.dp)).clickable(enabled, role = Role.Switch) { tap(); onChange(!on) }, icon) {
         Switch(on, null, enabled = enabled)
     }
 }
@@ -178,7 +197,7 @@ fun Flip(name: String, help: String, on: Boolean, enabled: Boolean = true, onCha
 @Composable
 fun Knob(
     name: String, value: Float, range: ClosedFloatingPointRange<Float>, text: (Float) -> String, help: String = "",
-    live: Boolean = false, usual: Float? = null, onChange: (Float) -> Unit,
+    live: Boolean = false, usual: Float? = null, icon: ImageVector? = null, onChange: (Float) -> Unit,
 ) {
     var held by remember { mutableStateOf<Float?>(null) }
     // Runs to a value set elsewhere, follows a finger at once.
@@ -188,6 +207,7 @@ fun Knob(
     Column {
         // As high as the way back, so that nothing moves when that comes.
         Row(Modifier.heightIn(min = if (usual == null) 0.dp else 32.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (icon != null) Icon(icon, null, Modifier.padding(end = 12.dp).size(22.dp), MaterialTheme.colorScheme.onSurfaceVariant)
             Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
             // By what it says: a slider never stops at exactly the same place.
             Beside(usual != null && text(value) != text(usual)) {

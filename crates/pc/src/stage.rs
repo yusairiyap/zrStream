@@ -17,6 +17,8 @@ pub struct Stage {
     time: f32,
     /// Made-up sound instead of real, to show what this is about.
     pub show: bool,
+    /// How wide the picture may be, in rems.
+    pub room: f32,
     /// How much the lines between the devices are there, 0 to 1.
     awake: f32,
     /// The delay as shown, on its way to the real one.
@@ -52,6 +54,7 @@ impl Stage {
             peaks: [0.; 2],
             time: 0.,
             show: false,
+            room: 50.,
             awake: 0.,
             ms: None,
             _tick: tick,
@@ -237,14 +240,28 @@ impl Render for Stage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let k = skin(cx);
         let l = look(cx).clone();
-        // As big as the window has room for, beside the devices and above the rest.
-        let room = window.viewport_size().map(|v| v / window.rem_size());
-        let below = if crate::hub::level(cx) == Level::Basic { 36. } else { 45. };
-        let grow = (1. + (room.height - below) / 13.).min((room.width - 40.) / 20.).clamp(1., 1.7);
-        let big = |r: f32| rems(r * grow);
         let h = self.hub.read(cx);
         let link = h.link().cloned();
         let calling = h.snap.calling.clone();
+        let (name, kind, os) = match (&link, &calling) {
+            (Some(l), _) => (l.name.clone(), l.kind, l.os.clone()),
+            (_, Some(c)) => (c.name.clone(), Kind::Phone, String::new()),
+            _ => ("Other device".into(), Kind::Phone, String::new()),
+        };
+        let (w, high) = match kind {
+            Kind::Phone => (5.6, 10.6),
+            Kind::Tablet => (12., 9.),
+            Kind::Pc => (13., 8.6),
+        };
+        // As big as there is room for: beside each other, and above the rest of the page.
+        let tall = window.viewport_size().height / window.rem_size();
+        let below = if crate::hub::level(cx) == Level::Basic { 36. } else { 45. };
+        let middle = if self.room < 34. { 8. } else { 12. };
+        let grow = (1. + (tall - below) / 13.).max(1.).min((self.room - 1. - middle) / (14.5 + w));
+        let grow = grow.clamp(0.35, 1.7);
+        let big = |r: f32| rems(r * grow);
+        // In a small picture thick frames would leave nothing of the screens.
+        let fine = grow < 0.8;
         let me = h.snap.me.name.clone();
         let mode = link.as_ref().map_or(Some(l.mode), Mode::of);
         let way = mode.map(Mode::way).unwrap_or_default();
@@ -269,9 +286,8 @@ impl Render for Stage {
                         div()
                             .w(big(14.5))
                             .h(big(9.2))
-                            .p_3()
-                            .rounded(px(16.))
-                            .border_4()
+                            .map(|d| if fine { d.p_1p5().border_3() } else { d.p_3().border_4() })
+                            .rounded(px(16. * grow.min(1.)))
                             .border_color(k.border)
                             .bg(k.well)
                             .child(screen(bands, v, self.time, color, faint)),
@@ -279,20 +295,10 @@ impl Render for Stage {
                     .child(div().w(big(2.6)).h(big(0.9)).bg(k.border))
                     .child(div().w(big(6.)).h(rems(0.4)).rounded_full().bg(k.border)),
             )
-            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).max_w(rems(14.)).truncate().child(me));
+            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).max_w(big(14.5)).truncate().child(me));
 
         // ---- the other one
-        let (name, kind, os) = match (&link, &calling) {
-            (Some(l), _) => (l.name.clone(), l.kind, l.os.clone()),
-            (_, Some(c)) => (c.name.clone(), Kind::Phone, String::new()),
-            _ => ("Other device".into(), Kind::Phone, String::new()),
-        };
         let there = link.is_some() || calling.is_some() || self.show;
-        let (w, high) = match kind {
-            Kind::Phone => (5.6, 10.6),
-            Kind::Tablet => (12., 9.),
-            Kind::Pc => (13., 8.6),
-        };
         let other = v_flex()
             .items_center()
             .gap_2()
@@ -301,33 +307,34 @@ impl Render for Stage {
                 v_flex()
                     .w(big(w))
                     .h(big(high))
-                    .p_2()
-                    .gap_2()
+                    .map(|d| if fine { d.p_1().gap_1().border_3() } else { d.p_2().gap_2().border_4() })
                     .items_center()
-                    .rounded(px(if kind == Kind::Phone { 22. } else { 16. }))
-                    .border_4()
+                    .rounded(px(if kind == Kind::Phone { 22. } else { 16. } * grow.min(1.)))
                     .border_color(k.border)
                     .bg(k.well)
-                    .child(div().w(rems(1.4)).h(px(4.)).rounded_full().bg(k.border))
+                    .child(div().w(big(1.4)).h(px(if fine { 3. } else { 4. })).rounded_full().bg(k.border))
                     .child(if live {
                         div().flex_1().w_full().child(screen(bands, v, self.time, color, faint))
                     } else {
-                        div()
-                            .flex_1()
-                            .w_full()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(icon(kind_icon(kind)).size(rems(2.)).text_color(k.muted.opacity(0.6)))
+                        div().flex_1().w_full().flex().items_center().justify_center().child(
+                            icon(kind_icon(kind))
+                                .size(rems(2. * grow.min(1.)))
+                                .text_color(k.muted.opacity(0.6)),
+                        )
                     }),
             )
-            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).max_w(rems(12.)).truncate().child(
-                if os.is_empty() || crate::hub::level(cx) == Level::Basic {
-                    name.clone()
-                } else {
-                    format!("{name} · {os}")
-                },
-            ));
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .max_w(rems((w * grow).max(if fine { 6.5 } else { 12. })))
+                    .truncate()
+                    .child(if os.is_empty() || crate::hub::level(cx) == Level::Basic {
+                        name.clone()
+                    } else {
+                        format!("{name} · {os}")
+                    }),
+            );
 
         // ---- between them
         let report = link.as_ref().and_then(report_of);
@@ -363,7 +370,7 @@ impl Render for Stage {
         let calm = v == Visual::Calm;
         let strands = |flow: f32, c: Hsla| {
             let c = mix(k.border, c, self.awake);
-            div().flex_1().min_h(rems(2.4)).w_full().child(stream(
+            div().flex_1().min_h(rems(if fine { 1.7 } else { 2.4 })).w_full().child(stream(
                 level,
                 self.time,
                 flow,
@@ -374,8 +381,9 @@ impl Render for Stage {
         };
         let between = v_flex()
             .flex_1()
-            .min_w(rems(9.))
-            .h(big(12.5))
+            .min_w(rems(if fine { 6. } else { 9. }))
+            .max_w(rems(36.))
+            .h(rems((12.5 * grow).max(9.)))
             .items_center()
             .justify_center()
             .gap_1()

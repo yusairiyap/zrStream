@@ -92,6 +92,22 @@ pub struct Counters {
     pub got: AtomicU64,
 }
 
+/// Holes count since the preset was chosen, or nobody could tell whether another one is better.
+#[derive(Default)]
+pub struct CountFrom {
+    /// What was chosen for each direction.
+    pub flow: Flow,
+    /// How many there were then: in the sound that came in, made by the speaker, and by the ear.
+    pub was: [u64; 3],
+}
+
+impl CountFrom {
+    /// A speaker that was opened again starts at nothing.
+    pub fn since(&self, which: usize, now: u64) -> u64 {
+        now.checked_sub(self.was[which]).unwrap_or(now)
+    }
+}
+
 pub struct Link {
     pub session: u32,
     /// We called them.
@@ -134,6 +150,8 @@ pub struct Link {
     pub rate: (AtomicU32, AtomicU32),
     /// Delay of the last minute, in ms, for a line on screen.
     pub past: Mutex<Vec<f32>>,
+    /// What holes are counted for.
+    pub count_from: Mutex<CountFrom>,
     #[cfg(windows)]
     pub lane: Mutex<Option<crate::rt::qos::Fast>>,
 }
@@ -184,6 +202,7 @@ impl Link {
             count: Counters::default(),
             rate: Default::default(),
             past: Mutex::default(),
+            count_from: Mutex::default(),
             #[cfg(windows)]
             lane: Mutex::default(),
         })

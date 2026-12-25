@@ -14,8 +14,8 @@ What makes sound over Wi-Fi stutter, and what zrStream does about each.
 | **Windows looks for other networks** about once a minute, which can stop everything for up to 150 ms. | It is asked not to while sound flows. Drivers may ignore that. |
 | **Other traffic goes first.** | Packets are marked as voice, which has a fast lane on Wi-Fi. |
 | **The system's mixer adds delay.** | On Android sound takes AAudio's quick path, and grows its own buffer only if the phone cannot keep up. On Windows the sound thread is urgent. |
-
 | **Soft ticks in quiet music.** Windows hands over the sound of programs at any rate one asks for, but changing it is done badly, and nothing says so. | It is asked for at the rate the speaker runs at, and changed here, with a filter of 32 to 63 neighbours. |
+| **Tiny holes that are there before zrStream.** Now and then Windows hands over a block with a few samples of silence in the middle, 8 of 480 in the recording this was found in. It ticks, also on the PC's own speaker. | `mend.rs` looks for a sudden stretch of pure zeros in the midst of sound and draws the wave on across it. The PC's own speaker still has it. |
 | **Sound made for another speaker.** A laptop's THX or Dolby and the tuning of its small speakers come along when you listen at the speaker. | On Windows 11 it is taken from the programs, before all that. Older versions, and a speaker you pick under *Sound to send*, are listened to at the speaker. |
 
 UDP carries the sound, because TCP stops everything to wait for one lost packet. Where a network blocks UDP, or over a cable with USB debugging, the same packets travel over TCP.

@@ -48,10 +48,15 @@ pub fn tool(id: impl Into<ElementId>, i: IconName, tip: impl Into<SharedString>,
         .tip(tip)
 }
 
+/// An option with its picture.
+pub fn faced<T>((v, i, label): (T, IconName, &'static str)) -> (T, Option<IconName>, SharedString) {
+    (v, Some(i), label.into())
+}
+
 /// Pick one of a few options.
 pub fn segmented<T: Clone + PartialEq + 'static>(
     id: &'static str,
-    options: impl IntoIterator<Item = (T, SharedString)>,
+    options: impl IntoIterator<Item = (T, Option<IconName>, SharedString)>,
     current: T,
     cx: &App,
     on: impl Fn(T, &mut Window, &mut App) + 'static,
@@ -59,10 +64,11 @@ pub fn segmented<T: Clone + PartialEq + 'static>(
     let k = skin(cx);
     let on = Rc::new(on);
     h_flex().flex_none().p(px(3.)).gap(px(2.)).rounded_full().bg(k.raised).children(
-        options.into_iter().enumerate().map(move |(i, (v, label))| {
+        options.into_iter().enumerate().map(move |(i, (v, face, label))| {
             let (on, active) = (on.clone(), v == current);
-            let el = div()
+            let el = h_flex()
                 .id((id, i))
+                .gap_1p5()
                 .px_3()
                 .py(px(4.))
                 .rounded_full()
@@ -75,6 +81,7 @@ pub fn segmented<T: Clone + PartialEq + 'static>(
                         d.text_color(k.muted).hover(|d| d.text_color(k.text))
                     }
                 })
+                .children(face.map(|i| icon(i).size(rems(0.95))))
                 .child(label)
                 .on_click(move |_, w, cx| on(v.clone(), w, cx));
             if !active {
@@ -113,6 +120,179 @@ pub fn glide(key: impl Into<ElementId>, el: impl IntoElement, cx: &App) -> AnyEl
         return el.into_any_element();
     }
     Glide { key: key.into(), el: Some(el.into_any_element()) }.into_any_element()
+}
+
+/// Cards below each other, or in two columns where there is room: each goes to the shorter one.
+pub struct Shelves {
+    columns: usize,
+    /// How wide all of it is.
+    wide: Pixels,
+    animations: bool,
+    all: Vec<Shelf>,
+}
+
+struct Shelf {
+    /// With one it glides to a new place.
+    key: Option<SharedString>,
+    /// Over both columns.
+    across: bool,
+    el: AnyElement,
+}
+
+pub fn shelves(columns: usize, wide: Pixels, cx: &App) -> Shelves {
+    Shelves { columns, wide, animations: crate::hub::look(cx).animations, all: vec![] }
+}
+
+impl Shelves {
+    pub fn put(mut self, key: &'static str, el: impl IntoElement) -> Self {
+        self.all.push(Shelf { key: Some(key.into()), across: false, el: el.into_any_element() });
+        self
+    }
+
+    pub fn across(mut self, el: impl IntoElement) -> Self {
+        self.all.push(Shelf { key: None, across: true, el: el.into_any_element() });
+        self
+    }
+}
+
+impl ParentElement for Shelves {
+    fn extend(&mut self, all: impl IntoIterator<Item = AnyElement>) {
+        self.all.extend(all.into_iter().map(|el| Shelf { key: None, across: false, el }));
+    }
+}
+
+impl IntoElement for Shelves {
+    type Element = AnyElement;
+
+    fn into_element(self) -> AnyElement {
+        if self.columns > 1 {
+            return Columns(self).into_any_element();
+        }
+        let glides = self.animations;
+        v_flex()
+            .w_full()
+            .gap_3()
+            .children(self.all.into_iter().map(|s| match s.key {
+                Some(key) if glides => Glide { key: key.into(), el: Some(s.el) }.into_any_element(),
+                _ => s.el,
+            }))
+            .into_any_element()
+    }
+}
+
+struct Columns(Shelves);
+
+impl Element for Columns {
+    /// Where each one goes.
+    type RequestLayoutState = Vec<Point<Pixels>>;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        Some("columns".into())
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Vec<Point<Pixels>>) {
+        let Shelves { columns, wide, all, .. } = &mut self.0;
+        let gap = rems(0.75).to_pixels(window.rem_size());
+        let narrow = (*wide - gap * (*columns - 1) as f32) / *columns as f32;
+        let mut ends = vec![px(0.); *columns];
+        let spots = all
+            .iter_mut()
+            .map(|s| {
+                let w = if s.across { *wide } else { narrow };
+                let room = size(AvailableSpace::Definite(w), AvailableSpace::MinContent);
+                // On its own it would be as wide as what is in it.
+                let el = std::mem::replace(&mut s.el, Empty.into_any_element());
+                s.el = div().w(w).child(el).into_any_element();
+                let high = s.el.layout_as_root(room, window, cx).height;
+                let least =
+                    (0..*columns).min_by(|a, b| ends[*a].partial_cmp(&ends[*b]).unwrap()).unwrap_or(0);
+                let (column, y) = match s.across {
+                    true => (0, ends.iter().copied().fold(px(0.), Pixels::max)),
+                    false => (least, ends[least]),
+                };
+                let end = y + high + gap;
+                if s.across {
+                    ends.fill(end)
+                } else {
+                    ends[column] = end
+                }
+                point((narrow + gap) * column as f32, y)
+            })
+            .collect();
+        let high = ends.into_iter().fold(gap, Pixels::max) - gap;
+        let style = Style { size: size((*wide).into(), high.into()), flex_shrink: 0., ..Default::default() };
+        (window.request_layout(style, None, cx), spots)
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        spots: &mut Vec<Point<Pixels>>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        for (s, spot) in self.0.all.iter_mut().zip(spots) {
+            let away = match &s.key {
+                Some(key) if self.0.animations => {
+                    window.with_global_id(key.clone().into(), |id, window| slide(id, *spot, window))
+                }
+                _ => Point::default(),
+            };
+            s.el.prepaint_at(bounds.origin + *spot + away, window, cx);
+        }
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut Vec<Point<Pixels>>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        for s in &mut self.0.all {
+            s.el.paint(window, cx);
+        }
+    }
+}
+
+/// How far from its new place it still is.
+fn slide(id: &GlobalElementId, at: Point<Pixels>, window: &mut Window) -> Point<Pixels> {
+    const TAKES: f32 = 0.32;
+    let (now, room) = (Instant::now(), window.viewport_size());
+    let left = |p: &Place| {
+        let t = (now.duration_since(p.since).as_secs_f32() / TAKES).min(1.);
+        (p.from - p.at) * (1. - ease_out_quint()(t))
+    };
+    let (offset, moving) = window.with_element_state(id, |was: Option<Place>, _| {
+        let place = match was {
+            Some(p) if p.at == at && p.window == room => p,
+            // From where it is on the screen at this moment.
+            Some(p) if p.window == room => Place { from: p.at + left(&p), at, since: now, window: room },
+            _ => Place { from: at, at, since: now, window: room },
+        };
+        let moving = place.from != at && now.duration_since(place.since).as_secs_f32() < TAKES;
+        ((left(&place), moving), place)
+    });
+    if moving {
+        window.request_animation_frame();
+    }
+    offset
 }
 
 struct Glide {
@@ -161,27 +341,9 @@ impl Element for Glide {
         window: &mut Window,
         cx: &mut App,
     ) {
-        const TAKES: f32 = 0.32;
         // Scrolling, and a parent that glides itself, are no moves of its own.
         let at = bounds.origin - window.element_offset();
-        let (now, room) = (Instant::now(), window.viewport_size());
-        let left = |p: &Place| {
-            let t = (now.duration_since(p.since).as_secs_f32() / TAKES).min(1.);
-            (p.from - p.at) * (1. - ease_out_quint()(t))
-        };
-        let (offset, moving) = window.with_element_state(id.expect("has a key"), |was: Option<Place>, _| {
-            let place = match was {
-                Some(p) if p.at == at && p.window == room => p,
-                // From where it is on the screen at this moment.
-                Some(p) if p.window == room => Place { from: p.at + left(&p), at, since: now, window: room },
-                _ => Place { from: at, at, since: now, window: room },
-            };
-            let moving = place.from != at && now.duration_since(place.since).as_secs_f32() < TAKES;
-            ((left(&place), moving), place)
-        });
-        if moving {
-            window.request_animation_frame();
-        }
+        let offset = slide(id.expect("has a key"), at, window);
         window.with_element_offset(offset, |window| el.prepaint(window, cx));
     }
 
@@ -213,6 +375,7 @@ pub fn card(title: impl Into<SharedString>, i: IconName, cx: &App) -> Div {
 
 /// A setting: its name, what it does, and something to change it with.
 pub fn row(
+    i: IconName,
     name: impl Into<SharedString>,
     help: impl Into<SharedString>,
     control: impl IntoElement,
@@ -220,19 +383,29 @@ pub fn row(
 ) -> Div {
     let k = skin(cx);
     let (name, help) = (name.into(), help.into());
+    // Below each other where there is no room for both.
     h_flex()
         .w_full()
         .min_h(rems(2.4))
-        .gap_4()
+        .gap_x_4()
+        .gap_y_1()
+        .flex_wrap()
         .justify_between()
         .child(
-            v_flex()
-                .min_w_0()
+            h_flex()
+                .gap_3()
                 .flex_1()
-                .child(div().text_sm().child(name))
-                .when(!help.is_empty(), |d| d.child(div().text_xs().text_color(k.muted).child(help))),
+                .min_w(rems(10.5))
+                .child(icon(i).size(rems(1.05)).text_color(k.muted))
+                .child(
+                    v_flex()
+                        .min_w_0()
+                        .flex_1()
+                        .child(div().text_sm().child(name))
+                        .when(!help.is_empty(), |d| d.child(div().text_xs().text_color(k.muted).child(help))),
+                ),
         )
-        .child(div().flex_none().child(control))
+        .child(div().flex_none().max_w_full().child(control))
 }
 
 pub fn switch(id: &'static str, on: bool, f: impl Fn(bool, &mut Window, &mut App) + 'static) -> Switch {

@@ -83,8 +83,9 @@ pub trait Host: Send + Sync + 'static {
     }
     /// Sound goes over the network, or no longer does.
     fn busy(&self, _: bool) {}
-    /// Silence the device's own speakers.
-    fn mute(&self, _: bool) -> Result<()> {
+    /// Silence the device's own speakers, or no longer do so. Then `stay` leaves them silent, but as
+    /// anyone would: a touch of the volume ends it.
+    fn mute(&self, _on: bool, _stay: bool) -> Result<()> {
         Ok(())
     }
     /// A new file for a recording, among the person's music, and what to call that place. Its

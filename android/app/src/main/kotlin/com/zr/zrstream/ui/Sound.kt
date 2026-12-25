@@ -12,13 +12,32 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeMute
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Equalizer
+import androidx.compose.material.icons.rounded.HorizontalRule
+import androidx.compose.material.icons.rounded.LooksOne
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.MicOff
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.NoiseAware
+import androidx.compose.material.icons.rounded.PauseCircle
+import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.SpaceBar
 import androidx.compose.material.icons.rounded.Speaker
+import androidx.compose.material.icons.rounded.SpeakerPhone
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.VerticalAlignBottom
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -28,24 +47,27 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.zr.zrstream.about
-import com.zr.zrstream.mine
 import com.zr.zrstream.Device
 import com.zr.zrstream.Hub
+import com.zr.zrstream.Kind
 import com.zr.zrstream.Level
 import com.zr.zrstream.MicConfig
+import com.zr.zrstream.about
+import com.zr.zrstream.mine
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -59,6 +81,15 @@ private val CURVES = listOf(
     "Small speaker" to listOf(-9f, -5f, 3f, 4f, 1f, 0f, 1f, 2f, 3f, 2f),
 )
 private val HERTZ = listOf("31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k")
+
+private fun iconOfCurve(name: String) = when (name) {
+    "Flat" -> Icons.Rounded.HorizontalRule
+    "Bass" -> Icons.Rounded.Album
+    "Clear" -> Icons.Rounded.AutoAwesome
+    "Voices" -> Icons.Rounded.RecordVoiceOver
+    "Late night" -> Icons.Rounded.Bedtime
+    else -> Icons.Rounded.Speaker
+}
 
 @Composable
 fun Sound() {
@@ -74,7 +105,10 @@ fun Sound() {
             for ((name, gains) in CURVES) {
                 val on = if (name == "Flat") !s.eqOn || s.eq.all { it == 0f } else s.eqOn && s.eq == gains
                 Pick(on, { Hub.editSound { copy(eq = gains, eqOn = name != "Flat") } }, rest = 20.dp, chosen = 12.dp, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-                    Text(name, Modifier.padding(horizontal = 14.dp, vertical = 9.dp), style = MaterialTheme.typography.labelLarge)
+                    Row(Modifier.padding(horizontal = 14.dp, vertical = 9.dp), Arrangement.spacedBy(7.dp), Alignment.CenterVertically) {
+                        Icon(iconOfCurve(name), null, Modifier.size(17.dp))
+                        Text(name, style = MaterialTheme.typography.labelLarge)
+                    }
                 }
             }
         }
@@ -85,26 +119,28 @@ fun Sound() {
     }
     Pane("Speaker", Icons.Rounded.Speaker) {
         Show(lv >= Level.MORE) {
-            DevicePick("Plays on", Hub.devices.speakers, c.speaker) { id -> Hub.edit { copy(speaker = id) } }
-            Knob(whose("Balance"), s.balance, -1f..1f, { if (abs(it) < 0.05f) "Middle" else if (it < 0) "Left ${(-it * 100).roundToInt()} %" else "Right ${(it * 100).roundToInt()} %" }, usual = 0f) { v ->
+            DevicePick("Plays on", Hub.devices.speakers, c.speaker, icon = Icons.Rounded.Speaker) { id -> Hub.edit { copy(speaker = id) } }
+            Knob(whose("Balance"), s.balance, -1f..1f, { if (abs(it) < 0.05f) "Middle" else if (it < 0) "Left ${(-it * 100).roundToInt()} %" else "Right ${(it * 100).roundToInt()} %" }, usual = 0f, icon = Icons.Rounded.Tune) { v ->
                 Hub.editSound { copy(balance = if (abs(v) < 0.05f) 0f else v) }
             }
-            Flip(whose("One channel"), "The same on both sides, for a single earbud", s.mono) { Hub.editSound { copy(mono = it) } }
+            Flip(whose("One channel"), "The same on both sides, for a single earbud", s.mono, icon = Icons.Rounded.LooksOne) { Hub.editSound { copy(mono = it) } }
         }
-        Flip("Give way to other apps", "Pause for a call, or when another app plays", Hub.look.giveWay) { Hub.editLook { copy(giveWay = it) } }
-        Line("Test sound", "Two notes left, two right") {
-            FilledTonalButton({ Hub.chime(null) }) { Text("Here") }
+        Flip("Give way to other apps", "Pause for a call, or when another app plays", Hub.look.giveWay, icon = Icons.Rounded.PauseCircle) { Hub.editLook { copy(giveWay = it) } }
+        Line("Test sound", "Two notes left, two right", icon = Icons.Rounded.MusicNote)
+        // Below the name: beside it, both would squeeze it on a phone.
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilledTonalButton({ Hub.chime(null) }) { ButtonFace(iconOf(Hub.me.kind), "Here") }
             val link = Hub.link
-            Beside(link != null) { FilledTonalButton({ link?.let { Hub.chime(it.peer) } }) { Text("There") } }
+            Beside(link != null) { FilledTonalButton({ link?.let { Hub.chime(it.peer) } }) { ButtonFace(iconOf(link?.kind ?: Kind.PC), "There") } }
         }
     }
     Pane("Microphone", Icons.Rounded.Mic) {
         val m = c.mic
-        Flip("Muted", "Stays connected, but sends silence", m.muted) { Hub.edit { copy(mic = mic.copy(muted = it)) } }
-        Flip("Take out noise", "Fans, keys and traffic. Adds 10 ms", m.denoise) { Hub.edit { copy(mic = mic.copy(denoise = it)) } }
+        Flip("Muted", "Stays connected, but sends silence", m.muted, icon = Icons.Rounded.MicOff) { Hub.edit { copy(mic = mic.copy(muted = it)) } }
+        Flip("Take out noise", "Fans, keys and traffic. Adds 10 ms", m.denoise, icon = Icons.Rounded.NoiseAware) { Hub.edit { copy(mic = mic.copy(denoise = it)) } }
         Show(lv >= Level.MORE) {
-            Knob("Louder", m.gainDb, -12f..24f, { "${if (it > 0) "+" else ""}${it.roundToInt()} dB" }, usual = 0f) { v -> Hub.edit { copy(mic = mic.copy(gainDb = v.roundToInt().toFloat())) } }
-            Flip("Take out this phone's speaker".mine, "For a headset without headphones. A little slower", Hub.look.echo) { on ->
+            Knob("Louder", m.gainDb, -12f..24f, { "${if (it > 0) "+" else ""}${it.roundToInt()} dB" }, usual = 0f, icon = Icons.AutoMirrored.Rounded.VolumeUp) { v -> Hub.edit { copy(mic = mic.copy(gainDb = v.roundToInt().toFloat())) } }
+            Flip("Take out this phone's speaker".mine, "For a headset without headphones. A little slower", Hub.look.echo, icon = Icons.Rounded.SpeakerPhone) { on ->
                 Hub.editLook { copy(echo = on) }
                 // It counts when the microphone opens.
                 Hub.link?.takeIf { it.give != null }?.let {
@@ -114,22 +150,25 @@ fun Sound() {
             }
         }
         Show(lv == Level.POWER) {
-            Flip("Silence between words", "Below ${m.gateDb.roundToInt()} dB nothing is sent", m.gateOn) { Hub.edit { copy(mic = mic.copy(gateOn = it)) } }
-            Show(m.gateOn) { Knob("Silence below", m.gateDb, -80f..-20f, { "${it.roundToInt()} dB" }, usual = MicConfig().gateDb) { v -> Hub.edit { copy(mic = mic.copy(gateDb = v.roundToInt().toFloat())) } } }
-            DevicePick("Listens with", Hub.devices.microphones, c.microphone) { id -> Hub.edit { copy(microphone = id) } }
+            Flip("Silence between words", "Below ${m.gateDb.roundToInt()} dB nothing is sent", m.gateOn, icon = Icons.Rounded.SpaceBar) { Hub.edit { copy(mic = mic.copy(gateOn = it)) } }
+            Show(m.gateOn) { Knob("Silence below", m.gateDb, -80f..-20f, { "${it.roundToInt()} dB" }, usual = MicConfig().gateDb, icon = Icons.Rounded.VerticalAlignBottom) { v -> Hub.edit { copy(mic = mic.copy(gateDb = v.roundToInt().toFloat())) } } }
+            DevicePick("Listens with", Hub.devices.microphones, c.microphone, icon = Icons.Rounded.Mic) { id -> Hub.edit { copy(microphone = id) } }
         }
     }
     Show(lv >= Level.MORE) {
         Pane {
-            Flip("Quiet here while sending", "Mutes this phone while its sound plays elsewhere. A few phones then send silence".mine, c.muteHere) { Hub.edit { copy(muteHere = it) } }
+            Flip("Quiet here while sending", "Mutes this phone while its sound plays elsewhere. A few phones then send silence".mine, c.muteHere, icon = Icons.AutoMirrored.Rounded.VolumeOff) { Hub.edit { copy(muteHere = it) } }
+            Show(c.muteHere) {
+                Flip("Stay silent afterwards", "When sending ends or the connection breaks, nothing plays here until you turn the volume up", c.muteAfter, icon = Icons.AutoMirrored.Rounded.VolumeMute) { Hub.edit { copy(muteAfter = it) } }
+            }
         }
     }
 }
 
 @Composable
-private fun DevicePick(name: String, all: List<Device>, now: String?, onPick: (String?) -> Unit) {
+private fun DevicePick(name: String, all: List<Device>, now: String?, icon: ImageVector, onPick: (String?) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    Line(name) {
+    Line(name, icon = icon) {
         Box {
             FilledTonalButton({ open = true }) {
                 Text(all.find { it.id == now }?.name ?: "Automatic", maxLines = 1, overflow = TextOverflow.Ellipsis)

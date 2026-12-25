@@ -13,12 +13,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -26,9 +29,13 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
 import androidx.core.view.WindowCompat
+import com.zr.zrstream.ui.ACCENTS
 import com.zr.zrstream.ui.App
+import com.zr.zrstream.ui.BASES
 import com.zr.zrstream.ui.Page
+import com.zr.zrstream.ui.schemeOf
 import java.io.File
 import java.time.Duration
 import org.junit.Assert.assertEquals
@@ -139,6 +146,43 @@ class ScreensTest {
         rule.onNodeWithContentDescription("Reset At least").performScrollTo().performClick()
         assertEquals(usual, Hub.tuning(Hub.config.music).bufferMs)
         rule.onNodeWithContentDescription("Reset Bitrate").assertDoesNotExist()
+    }
+
+    /** Held for a moment, it can be renamed and removed. */
+    @Test fun ownPreset() {
+        look(Level.MORE) { copy(welcomed = true, motion = false) }
+        Hub.edit { copy(own = emptyList(), music = "auto") }
+        Hub.retune(false) { copy(kbps = 96) }
+        rule.setContent { App(Gate.Open, Page.QUALITY) }
+        rule.onNodeWithText("My auto").performTouchInput { longClick() }
+        // The dialog for that has a cursor, and with one Robolectric never comes to rest.
+        rule.onNodeWithText("Rename").assertExists()
+        rule.onNodeWithText("Remove").assertExists()
+        Hub.rename(Hub.config.music, "Car")
+        assertEquals("Car", Hub.config.own.single().name)
+        rule.onNodeWithText("Car").performTouchInput { longClick() }
+        shot("own-preset")
+        rule.onNodeWithText("Remove").performClick()
+        assertEquals("auto" to 0, Hub.config.music to Hub.config.own.size)
+    }
+
+    /** Whatever is chosen, words stay easy to read on it. */
+    @Test fun backgrounds() {
+        fun apart(a: Color, b: Color): Float {
+            val (x, y) = a.luminance() to b.luminance()
+            return (maxOf(x, y) + 0.05f) / (minOf(x, y) + 0.05f)
+        }
+        for (dark in listOf(true, false)) for ((name) in BASES) for (a in ACCENTS) {
+            val s = schemeOf(if (dark) a.second else a.third, dark, name)
+            for (on in listOf(s.background, s.surfaceContainer, s.surfaceContainerHigh, s.surfaceContainerHighest)) {
+                assertTrue("$name $dark", apart(s.onSurface, on) > 7 && apart(s.onSurfaceVariant, on) > 3.5f)
+            }
+        }
+        look(Level.MORE) { copy(welcomed = true, motion = false, mood = Mood.DARK) }
+        rule.setContent { App(Gate.Open, Page.SETTINGS) }
+        rule.onNodeWithContentDescription("Background Moss").performScrollTo().performClick()
+        assertEquals("Moss", Hub.look.base)
+        shot("background")
     }
 
     @Test fun quality() = page(Page.QUALITY, Level.POWER, "quality")

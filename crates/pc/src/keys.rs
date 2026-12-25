@@ -202,7 +202,8 @@ mod sys {
     unsafe extern "system" fn on(h: HWND, msg: u32, w: WPARAM, l: LPARAM, _: usize, _: usize) -> LRESULT {
         if msg == WM_ENDSESSION && w != 0 {
             // Windows remembers what is mute for longer than it lets us live now.
-            crate::quiet::mute(false, &[]);
+            let stay = crate::quiet::STAY.load(std::sync::atomic::Ordering::Relaxed);
+            crate::quiet::mute(false, stay, &[]);
         }
         if msg == WM_HOTKEY
             && let (Some(tx), Some(act)) = (ASK.get(), ACTS.get(w))

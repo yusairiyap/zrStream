@@ -5,7 +5,7 @@ use crate::crypt::{Line, hex, id_of, random, unhex};
 use crate::dsp::{Meter, MicConfig, SoundConfig};
 use crate::find::{Call, Net, Road, doors, nets, road_to, targets};
 use crate::host::{Devices, Host, NeedsYes, Running};
-use crate::link::{Link, Peer, Probe};
+use crate::link::{CountFrom, Link, Peer, Probe};
 use crate::linktest::{EVERY_US, Measured, SIZE, Trace, Verdict, all_of, best};
 use crate::model::{Flow, Kind, Lane, Source, Way};
 use crate::news;
@@ -249,6 +249,10 @@ pub struct TestResult {
 /// Two calls within this time were made at once.
 const BOTH_US: i64 = 3_000_000;
 
+/// A connection that ends this soon after someone wished for it was ending already: longer than a
+/// goodbye is on its way, shorter than it takes to change one's mind.
+const MET_US: i64 = 300_000;
+
 /// A connection that is to be made, and again when it breaks.
 #[derive(Clone)]
 struct Want {
@@ -316,8 +320,11 @@ pub struct Engine {
     asks: Mutex<Vec<Ask>>,
     notices: Mutex<Vec<Notice>>,
     want: Mutex<Option<Want>>,
-    /// Set while `want` is locked. Nothing else is locked while this is.
+    /// Set while `want` is locked, as is `met`. Nothing else is locked while they are.
     chosen: Mutex<Option<Chosen>>,
+    /// A wish that a connection already there took care of: which one, and when. The other side may
+    /// just be saying goodbye on it, and then the wish still stands.
+    met: Mutex<Option<(u32, i64, Want)>>,
     test: Mutex<Option<TestView>>,
     /// Devices the person disconnected from, so they are not called again by themselves.
     left: Mutex<Vec<String>>,
@@ -359,8 +366,9 @@ impl Engine {
     pub fn start_at(dir: &Path, host: Arc<dyn Host>, find_port: u16) -> Result<Arc<Self>> {
         let (store, config) = Store::open(dir)?;
         let (private, public, id) = identity(&config);
-        // The usual port, or any when something else has it.
-        let (tcp, sound) = [config.port, 0]
+        // The usual port, or any when something else has it. Some are free for one kind of connection
+        // and not for the other, so ask for a few.
+        let (tcp, sound) = [config.port, 0, 0, 0, 0, 0, 0, 0]
             .into_iter()
             .find_map(|p| {
                 let tcp = TcpListener::bind((Ipv4Addr::UNSPECIFIED, p)).ok()?;
@@ -393,6 +401,7 @@ impl Engine {
             notices: Mutex::default(),
             want: Mutex::default(),
             chosen: Mutex::default(),
+            met: Mutex::default(),
             test: Mutex::default(),
             left: Mutex::default(),
             nets: Mutex::new(nets()),
@@ -614,9 +623,6 @@ impl Engine {
         match c {
             Command::Connect { id, way } => {
                 self.left.lock().unwrap().retain(|l| *l != id);
-                if self.link(&id).is_some() {
-                    return self.obey(Command::Way { peer: id, way });
-                }
                 let (name, mut addrs) = self.addresses(&id);
                 if let Some(a) = self.config().friend(&id).and_then(|f| f.addr.clone()?.parse().ok())
                     && !addrs.contains(&a)
@@ -629,9 +635,6 @@ impl Engine {
                 let t = parse_link(&at).context("That is not an address")?;
                 let name = t.name.unwrap_or_else(|| t.addrs[0].ip().to_string());
                 let id = t.key.as_deref().map(id_of);
-                if let Some(id) = id.clone().filter(|i| self.link(i).is_some()) {
-                    return self.obey(Command::Way { peer: id, way });
-                }
                 self.want(id, name, way, t.addrs, t.key, t.token, 12);
             }
             Command::Stop => self.give_up(|_| true),
@@ -818,8 +821,11 @@ impl Engine {
     /// It called us in the meantime, so there is nothing left to do but say what should flow.
     fn met(self: &Arc<Self>) {
         let mut want = self.want.lock().unwrap();
-        let Some(l) = want.as_ref().and_then(|w| self.link(w.id.as_ref()?)) else { return };
-        let way = want.take().expect("just seen").way;
+        let open = |l: &Arc<Link>| !l.bye.load(Relaxed) && !l.closed.load(Relaxed);
+        let Some(l) = want.as_ref().and_then(|w| self.link(w.id.as_ref()?)).filter(open) else { return };
+        let w = want.take().expect("just seen");
+        let way = w.way;
+        *self.met.lock().unwrap() = Some((l.session, now_us(), w));
         drop(want);
         if way != Way::default() {
             self.go(&l, way);
@@ -1092,6 +1098,7 @@ impl Engine {
     fn give_up(&self, whom: impl Fn(&Want) -> bool) {
         let mut want = self.want.lock().unwrap();
         want.take_if(|w| whom(w));
+        self.met.lock().unwrap().take_if(|m| whom(&m.2));
         *self.chosen.lock().unwrap() = None;
     }
 
@@ -1252,6 +1259,8 @@ impl Engine {
 
     fn gone(self: &Arc<Self>, l: &Arc<Link>, why: Option<anyhow::Error>) {
         l.close();
+        let met = self.met.lock().unwrap().take_if(|m| m.0 == l.session);
+        let met = met.filter(|m| now_us() - m.1 < MET_US);
         if let Some(e) = &why {
             self.log(e);
         }
@@ -1264,6 +1273,10 @@ impl Engine {
             self.speakers.lock().unwrap().remove(&l.session);
         }
         self.settle();
+        let idle = self.want.lock().unwrap().is_none() && !self.stop.load(Relaxed);
+        if let Some((_, _, w)) = met.filter(|_| idle) {
+            return self.want(w.id, w.name, w.way, w.addrs, w.key, w.token, 90);
+        }
         if l.bye.load(Relaxed) || self.stop.load(Relaxed) {
             return;
         }
@@ -1342,6 +1355,7 @@ impl Engine {
             let _ = l.say(&Ctl::Trouble { source: Source::System, why: String::new() });
         }
         l.stuck.store(stuck as u32, Relaxed);
+        self.count_anew(l, flow);
         self.settle();
     }
 
@@ -1456,6 +1470,28 @@ impl Engine {
         Ok(())
     }
 
+    fn holes(&self, l: &Link) -> [u64; 3] {
+        let speaker = self.speakers.lock().unwrap().get(&l.session).map_or(0, |s| s.stream.holes());
+        let source = l.give.lock().unwrap().as_ref().map(|g| g.0);
+        let casters = self.casters.lock().unwrap();
+        let ear = casters.iter().find(|c| Some(c.source) == source).map_or(0, |c| c.holes());
+        [l.shared.glitches.load(Relaxed), speaker, ear]
+    }
+
+    /// With another preset, numbers start over.
+    fn count_anew(&self, l: &Link, mut flow: Flow) {
+        for lane in [&mut flow.give, &mut flow.take].into_iter().flatten() {
+            lane.paused = false;
+        }
+        let was = self.holes(l);
+        let mut c = l.count_from.lock().unwrap();
+        if c.flow != flow {
+            *c = CountFrom { flow, was };
+            l.theirs.lock().unwrap().glitches = 0;
+            l.past.lock().unwrap().clear();
+        }
+    }
+
     /// Things that depend on whether any sound flows at all.
     fn settle(&self) {
         let giving = self.casters.lock().unwrap().iter().any(|c| c.source.has_system());
@@ -1486,7 +1522,8 @@ impl Engine {
     }
 
     fn mute(&self, on: bool) {
-        if let Err(e) = self.host.mute(on) {
+        let stay = self.config.lock().unwrap().mute_after;
+        if let Err(e) = self.host.mute(on, stay) {
             self.notice(format!("{e:#}"), true);
         }
     }
@@ -1937,9 +1974,13 @@ impl Engine {
         let loss = 100. * (gaps - was.3.min(gaps)) as f32 / (expected - was.2.min(expected)).max(1) as f32;
         *was = (sent, got, expected, gaps);
         let ms = |a: &AtomicI64| a.load(Relaxed) as f32 / 1000.;
+        let taking = self.speakers.lock().unwrap().contains_key(&l.session);
         // Holes made by the speaker's system are heard like those of the network.
-        let speaker = self.speakers.lock().unwrap().get(&l.session).map(|s| s.stream.holes());
-        let taking = speaker.is_some();
+        let holes = self.holes(l);
+        let glitches = {
+            let c = l.count_from.lock().unwrap();
+            c.since(0, holes[0]) + c.since(1, holes[1])
+        };
         let playing = taking && s.playing.load(Relaxed);
         let r = Report {
             playing,
@@ -1947,7 +1988,7 @@ impl Engine {
             held_ms: ms(&s.held_us).max(0.),
             jitter_ms: ms(&s.jitter_us),
             loss: loss.min(100.),
-            glitches: s.glitches.load(Relaxed) + speaker.unwrap_or(0),
+            glitches,
         };
         *l.mine.lock().unwrap() = r;
         let _ = l.say(&Ctl::Report(r));
@@ -2074,14 +2115,10 @@ impl Engine {
         let flow = l.flow.lock().unwrap().1.clone();
         let to = *l.to.lock().unwrap();
         let paused = |f: &Flow| [&f.give, &f.take].into_iter().flatten().any(|l| l.paused);
-        let give = l.give.lock().unwrap().clone();
-        let tx = give.as_ref().map(|g| g.1.now());
-        // What was missing already when it was heard here.
-        let holes = give.map_or(0, |g| {
-            self.casters.lock().unwrap().iter().filter(|c| c.source == g.0).map(|c| c.holes()).sum()
-        });
+        let tx = l.give.lock().unwrap().as_ref().map(|g| g.1.now());
         let mut theirs = *l.theirs.lock().unwrap();
-        theirs.glitches += holes;
+        // What was missing already when it was heard here.
+        theirs.glitches += l.count_from.lock().unwrap().since(2, self.holes(l)[2]);
         LinkView {
             peer: l.peer.id.clone(),
             name: l.peer.name.clone(),

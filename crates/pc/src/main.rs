@@ -10,6 +10,8 @@ mod frost;
 mod hub;
 mod keys;
 mod knobs;
+mod osd;
+mod pane;
 #[cfg(windows)]
 mod quiet;
 mod shell;
@@ -40,50 +42,99 @@ icon_assets!(
     [
         Activity,
         AppWindow,
+        ArrowDownUp,
         AudioLines,
+        AudioWaveform,
         BatteryCharging,
+        BellOff,
+        BellRing,
+        Binary,
         Cable,
-        CircleDot,
+        ChartLine,
         ChartNoAxesColumn,
+        CheckCheck,
+        Circle,
+        CircleDot,
         Clapperboard,
+        Clock,
+        CloudOff,
+        Contrast,
         Cpu,
+        Disc,
+        Download,
+        Drum,
+        FastForward,
+        Feather,
+        Footprints,
         Gamepad2,
         Gauge,
+        Gem,
         Globe,
+        Grip,
         Headphones,
+        HeartCrack,
+        Hourglass,
         House,
         Info,
         Keyboard,
+        Layers,
+        Leaf,
+        Link,
         ListChecks,
+        MapPin,
+        Merge,
         Mic,
         MicOff,
+        MicVocal,
         Monitor,
+        MousePointerClick,
+        MoveHorizontal,
         Music,
+        Package,
+        PaintBucket,
         Palette,
         Pause,
+        PictureInPicture2,
         Play,
+        Power,
         Radar,
         Radio,
+        RectangleHorizontal,
+        RectangleVertical,
         RefreshCw,
+        Repeat,
         RotateCcw,
+        Route,
+        Rows3,
+        Scaling,
         Settings,
+        Shapes,
         ShieldCheck,
         SkipBack,
         SkipForward,
         SlidersHorizontal,
         SlidersVertical,
         Smartphone,
+        Snowflake,
+        Sparkles,
         Speaker,
+        Speech,
+        SunMoon,
         Tablet,
+        Tag,
         Timer,
         Trash,
+        TrendingDown,
         Unplug,
         Usb,
         UserPen,
         Video,
+        Volume1,
         Volume2,
+        VolumeX,
         WandSparkles,
         Wifi,
+        Wind,
         X,
         Zap,
         ZapOff
@@ -152,6 +203,8 @@ fn main() {
     if first.is_some_and(|a| a == "--try-float") {
         let name = PathBuf::from(args.next().unwrap_or("zrstream-float".into()));
         let (good, said) = float::try_out(&name.with_extension("bmp"));
+        let (fine, words) = osd::try_out(&name.with_file_name("volume.bmp"));
+        let (good, said) = (good && fine, said + "Volume panel:\n" + &words);
         let _ = std::fs::write(name.with_extension("txt"), said);
         std::process::exit(!good as i32);
     }
@@ -181,6 +234,7 @@ fn main() {
         hub::init(engine, cx);
         hub::follow(cx);
         float::install(cx);
+        osd::install(cx);
         cx.on_app_quit(move |_| {
             e.shut();
             async {}
@@ -198,7 +252,7 @@ fn main() {
             show: !hidden,
             focus: !hidden,
             window_bounds: Some(WindowBounds::centered(None, size(px(1240.), px(840.)), cx)),
-            window_min_size: Some(size(px(860.), px(560.))),
+            window_min_size: Some(size(px(400.), px(460.))),
             app_id: Some("zrstream".into()),
             ..TitleBar::window_options()
         };

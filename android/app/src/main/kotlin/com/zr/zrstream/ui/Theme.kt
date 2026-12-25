@@ -65,6 +65,20 @@ val ACCENTS = listOf(
 /** The wallpaper's colours, on Android 12 and up. */
 const val YOU = "You"
 
+/** What the greys lean towards: a card on dark, a card on light. As on the computer. */
+val BASES = listOf(
+    Triple("Slate", Color(0xFF212939), Color(0xFFFAFBFD)),
+    Triple("Graphite", Color(0xFF262626), Color(0xFFFAFAFA)),
+    Triple("Ink", Color(0xFF1B1D22), Color(0xFFFFFFFF)),
+    Triple("Tide", Color(0xFF18303A), Color(0xFFF3FAFC)),
+    Triple("Moss", Color(0xFF1E2D26), Color(0xFFF4FAF6)),
+    Triple("Plum", Color(0xFF2C2339), Color(0xFFFAF6FD)),
+    Triple("Cocoa", Color(0xFF312823), Color(0xFFFDF9F4)),
+)
+
+/** The usual one. */
+const val INK = "Ink"
+
 /** Colours with a meaning of their own. What goes out has the accent. */
 @Immutable
 data class Signs(val incoming: Color, val good: Color, val warn: Color, val dark: Boolean, val motion: Boolean)
@@ -90,16 +104,26 @@ private val Type = Typography().run {
 }
 
 /** A whole scheme from one colour. */
-fun schemeOf(accent: Color, dark: Boolean): ColorScheme {
-    val base = if (dark) Color(0xFF0E0F12) else Color(0xFFF6F5F4)
+fun schemeOf(accent: Color, dark: Boolean, ground: String = INK): ColorScheme {
+    val lean = BASES.find { it.first == ground && ground != INK }
+    val base = when {
+        lean == null -> if (dark) Color(0xFF0E0F12) else Color(0xFFF6F5F4)
+        dark -> lerp(lean.second, Color.Black, 0.5f)
+        // A little of the dark one: the light cards have next to no colour.
+        else -> lerp(lean.third, lean.second, 0.06f)
+    }
     val far = if (dark) Color.White else Color.Black
     fun tint(c: Color, by: Float) = lerp(c, accent, by)
     val grey = lerp(accent, if (dark) Color(0xFFB9BDC8) else Color(0xFF5C606B), 0.6f)
     val on = if (accent.luminance() > 0.3f) Color(0xFF17181D) else Color.White
     val text = if (dark) Color(0xFFE6E7EC) else Color(0xFF1A1B20)
     val muted = if (dark) Color(0xFFA6A9B4) else Color(0xFF5F626C)
-    val card = if (dark) Color(0xFF1B1D22) else Color.White
-    val high = if (dark) Color(0xFF26282F) else Color(0xFFECEAE9)
+    val card = lean?.let { if (dark) it.second else it.third } ?: if (dark) Color(0xFF1B1D22) else Color.White
+    val high = when {
+        lean == null -> if (dark) Color(0xFF26282F) else Color(0xFFECEAE9)
+        dark -> lerp(card, Color.White, 0.06f)
+        else -> lerp(card, lean.second, 0.09f)
+    }
     val box = tint(if (dark) base else Color.White, if (dark) 0.28f else 0.2f)
     val softBox = lerp(high, accent, if (dark) 0.12f else 0.1f)
     val s = if (dark) darkColorScheme() else lightColorScheme()
@@ -113,7 +137,7 @@ fun schemeOf(accent: Color, dark: Boolean): ColorScheme {
         surfaceVariant = high, onSurfaceVariant = muted, surfaceTint = accent,
         inverseSurface = text, inverseOnSurface = base, outline = lerp(muted, base, 0.4f), outlineVariant = lerp(muted, base, 0.72f),
         surfaceBright = card, surfaceDim = base,
-        surfaceContainerLowest = if (dark) Color(0xFF0A0B0D) else Color.White, surfaceContainerLow = tint(card, 0.01f),
+        surfaceContainerLowest = if (dark) lerp(base, Color.Black, 0.3f) else Color.White, surfaceContainerLow = tint(card, 0.01f),
         surfaceContainer = tint(card, 0.02f), surfaceContainerHigh = tint(high, 0.02f), surfaceContainerHighest = tint(high, 0.06f),
     )
 }
@@ -127,11 +151,21 @@ private fun incomingFor(accent: Color, dark: Boolean): Color {
 /** Black where the screen can then be off, which saves power on most phones. */
 private fun ColorScheme.black() = copy(
     background = Color.Black, surface = Color.Black, surfaceDim = Color.Black, surfaceContainerLowest = Color.Black,
-    surfaceContainerLow = Color(0xFF101114), surfaceContainer = Color(0xFF131418), surfaceContainerHigh = Color(0xFF1D1F24),
+    surfaceContainerLow = lerp(Color.Black, surfaceContainerLow, 0.6f), surfaceContainer = lerp(Color.Black, surfaceContainer, 0.7f),
+    surfaceContainerHigh = lerp(Color.Black, surfaceContainerHigh, 0.76f),
+)
+
+/** These accents, on the greys of another scheme. */
+private fun ColorScheme.on(o: ColorScheme) = copy(
+    background = o.background, onBackground = o.onBackground, surface = o.surface, onSurface = o.onSurface,
+    surfaceVariant = o.surfaceVariant, onSurfaceVariant = o.onSurfaceVariant, outline = o.outline, outlineVariant = o.outlineVariant,
+    surfaceBright = o.surfaceBright, surfaceDim = o.surfaceDim, surfaceContainerLowest = o.surfaceContainerLowest,
+    surfaceContainerLow = o.surfaceContainerLow, surfaceContainer = o.surfaceContainer,
+    surfaceContainerHigh = o.surfaceContainerHigh, surfaceContainerHighest = o.surfaceContainerHighest,
 )
 
 /** What decides about colours. */
-private data class Paint(val accent: String, val mood: Mood, val dark: Boolean)
+private data class Paint(val accent: String, val base: String, val mood: Mood, val dark: Boolean)
 
 /** What the window shows at this moment, or nothing where that does not work. */
 private suspend fun pictureOf(w: Window): ImageBitmap? = withTimeoutOrNull(250) {
@@ -148,7 +182,7 @@ private suspend fun pictureOf(w: Window): ImageBitmap? = withTimeoutOrNull(250) 
 @Composable
 fun ZrTheme(look: Look, content: @Composable () -> Unit) {
     val wanted = Paint(
-        look.accent, look.mood,
+        look.accent, look.base, look.mood,
         when (look.mood) {
             Mood.SYSTEM -> isSystemInDarkTheme()
             Mood.LIGHT -> false
@@ -193,11 +227,15 @@ fun ZrTheme(look: Look, content: @Composable () -> Unit) {
     }
     val context = LocalContext.current
     val scheme = remember(worn) {
-        val s = if (worn.accent == YOU && Build.VERSION.SDK_INT >= 31) {
-            if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        } else {
-            val a = ACCENTS.find { it.first == worn.accent } ?: ACCENTS[0]
-            schemeOf(if (dark) a.second else a.third, dark)
+        val you = if (Build.VERSION.SDK_INT < 31 || YOU !in listOf(worn.accent, worn.base)) null
+        else if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        val a = ACCENTS.find { it.first == worn.accent } ?: ACCENTS[0]
+        val own = schemeOf(if (dark) a.second else a.third, dark, worn.base)
+        val s = when {
+            you == null -> own
+            worn.accent != YOU -> own.on(you)
+            worn.base.isEmpty() || worn.base == YOU -> you
+            else -> you.on(schemeOf(you.primary, dark, worn.base))
         }
         if (worn.mood == Mood.BLACK) s.black() else s
     }

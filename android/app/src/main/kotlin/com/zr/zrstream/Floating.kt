@@ -88,7 +88,8 @@ class NumbersView(context: Context) : View(context) {
 
     fun show(s: Said, f: Floating) {
         if (s == said && f == look && wide > 0) return
-        if (f != look) wide = 0f
+        // With other lines it may become narrower again.
+        if (f != look || s.lines.map { it.first } != said.lines.map { it.first }) wide = 0f
         said = s
         look = f
         contentDescription = (listOf("${s.ms} ms") + s.lines.map { "${it.first} ${it.second}" }).joinToString()

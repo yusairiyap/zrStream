@@ -5,7 +5,10 @@ fn main() {
         winresource::WindowsResource::new()
             .set_icon("assets/icon.ico")
             .set("ProductName", "zrStream")
-            .set("FileDescription", "zrStream")
+            .set("FileDescription", "zrStream, sound between PCs, phones and tablets")
+            .set("CompanyName", "yusairiyap")
+            .set("LegalCopyright", "Open source, github.com/yusairiyap/zrStream")
+            .set("OriginalFilename", "zrStream.exe")
             .compile()
             .expect("embed the Windows resources");
     }

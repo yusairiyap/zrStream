@@ -13,6 +13,7 @@ crates/core     the engine, no UI and no real devices. Both apps are thin around
   send.rs         a microphone or the system's sound -> packets for each listener, bitrate that gives way
   playout.rs      packets in, smooth sound out. How the app sounds is decided here. aim.rs: how much to hold back
   resample.rs codec.rs dsp.rs   speed and rate; Opus and PCM; equaliser, limiter, noise removal, gate
+  mend.rs         closes the tiny holes Windows leaves in what programs play
   record.rs       what flows into files: Tap (from the sound threads, without waiting) and WAV
   news.rs         whether there is a newer version
   linktest.rs     the connection test: replays what arrived against every preset
@@ -27,8 +28,8 @@ crates/pc       the Windows app
   shell.rs        the window and all pages; stage.rs the picture; welcome.rs the first start; knobs.rs sliders
   sound.rs apps.rs quiet.rs win.rs adb.rs tray.rs   cpal and loopback; what programs play, before the speaker's effects; silent speakers whose volume is the other device's; Windows only parts; USB debugging; the icon by the clock, starting with Windows
   keys.rs         shortcuts that work in any program
-  float.rs        the floating numbers: a small window of its own over games, drawn without GPUI
-  theme.rs ui.rs frost.rs   Skin has all colours; small helpers
+  float.rs osd.rs   the floating numbers and the volume panel, over games. pane.rs: the small windows they are, drawn without GPUI
+  theme.rs ui.rs frost.rs   Skin has all colours; small helpers, `Shelves` puts cards in one or two columns
 crates/android  the same engine for the phone: lib.rs is JNI (JSON in and out), sound.rs is AAudio
 android         the Kotlin app
   Core.kt Model.kt   the JNI side, and Kotlin copies of the core's JSON shapes
@@ -68,6 +69,8 @@ CI does these, builds the exe on Windows, and runs the finished APK on an emulat
 - Both apps have the same pages, names, levels (Basic, More, Power) and accents. Change one, change the other.
 - A new option belongs to a level. Basic stays: connect, pick a mode, pick a preset, volume.
 - Texts are short, plain and say what happens. On Android, words about this device go through `.mine`, words about the other one say "the PC" and go through `.about(kind)` or `Mode.line()`; on the PC they say "the phone" and go through `their()`. Until one is connected both make that "the other device": nothing takes for granted what it is. Names of modes fit any device. Never "phone" on a tablet.
+- Every setting, choice and button has an icon, the same meaning in both apps. On the PC a new `IconName` also goes into `icon_assets!` in `main.rs`. Leave it out only where there is no room.
+- The PC window may have any size: `Room` in `shell.rs` decides what goes where, `it_fits_any_size` checks it.
 - Nothing jumps. Android: `Show`, `Each`, `Swap`, `Beside` and `Modifier.glide()` from `Motion.kt` instead of a bare `if`, and `Steps` for one screen after another, where back slides to the one before. The pages of the app are beside each other: no back handler there, Android closes the app. PC: `reveal` and `glide` from `ui.rs`. Sizes never on a spring: it overshoots below zero and crashes. All of it obeys the Motion switch.
 - Windows: `sound.rs` opens devices through `host()` and `opened()`, never cpal directly. Drivers with effects are picky about threads. What is clickable in the title bar needs `.occlude()`, or Windows takes the click.
 - When there is no sound, the app says why, on both sides: `Engine::unheard`, `Ctl::Trouble`.

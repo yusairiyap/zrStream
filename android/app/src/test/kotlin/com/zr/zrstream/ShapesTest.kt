@@ -52,5 +52,16 @@ class ShapesTest {
         assertEquals("voice", c.voice)
         assertEquals("My auto", c.own.single().name)
         assertEquals(96 to false, c.own.single().tuning.let { it.kbps to it.stereo })
+        // From the same preset once more: it takes the place of the last one, until that has a name.
+        Hub.edit { copy(music = "auto") }
+        Hub.retune(false) { copy(kbps = 64) }
+        assertEquals(c.own.single().id, Hub.config.own.single().id)
+        assertEquals(64 to true, Hub.config.own.single().tuning.let { it.kbps to it.stereo })
+        Hub.rename(c.music, "Car")
+        Hub.edit { copy(music = "auto") }
+        Hub.retune(false) { copy(kbps = 48) }
+        assertEquals(listOf("Car", "My auto"), Hub.config.own.map { it.name })
+        Hub.remove(Hub.config.music)
+        assertEquals("auto" to 1, Hub.config.music to Hub.config.own.size)
     }
 }

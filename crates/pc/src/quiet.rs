@@ -10,7 +10,7 @@
 
 use crate::win::com;
 use serde_json::json;
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::{Mutex, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -26,15 +26,20 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 /// Marks what we do to a volume ourselves.
-const OURS: GUID = GUID::from_u128(0x7a72_5374_7265_616d_7175_6965_7400_0001);
+pub const OURS: GUID = GUID::from_u128(0x7a72_5374_7265_616d_7175_6965_7400_0001);
 
 /// A speaker whose volume shows another device meanwhile: which, how loud it was, whether mute.
 type Was = (String, f32, bool);
 static SPEAKERS: Mutex<Vec<Was>> = Mutex::new(vec![]);
+/// Leave them silent afterwards, as the settings say, also when Windows ends before we do.
+pub static STAY: AtomicBool = AtomicBool::new(false);
+static ON: AtomicBool = AtomicBool::new(false);
 static KEEPER: Mutex<Option<Keeper>> = Mutex::new(None);
 
 /// The same in a file, as Windows remembers it for longer than we may run.
 fn write_down(all: &[Was]) {
+    let stay = STAY.load(Relaxed);
+    let all: Vec<_> = all.iter().map(|(id, level, mute)| (id, level, *mute || stay)).collect();
     let file = file();
     let _ = if all.is_empty() {
         std::fs::remove_file(file)
@@ -53,8 +58,12 @@ pub fn make_up() {
         serde_json::from_slice(&std::fs::read(file()).unwrap_or_default()).unwrap_or_default();
     if !was.is_empty() {
         *SPEAKERS.lock().unwrap() = was;
-        mute(false, &[]);
+        mute(false, false, &[]);
     }
+}
+
+pub fn on() -> bool {
+    ON.load(Relaxed)
 }
 
 fn volume(speaker: &str) -> Result<IAudioEndpointVolume> {
@@ -65,15 +74,15 @@ fn volume(speaker: &str) -> Result<IAudioEndpointVolume> {
     }
 }
 
-/// All as it was: how loud, and whether mute.
-fn give_back() {
+/// All as it was: how loud, and whether mute. With `stay` mute in any case.
+fn give_back(stay: bool) {
     let mut speakers = SPEAKERS.lock().unwrap();
     // One that was unplugged meanwhile has its turn the next time.
     speakers.retain(|(id, level, mute)| {
         // SAFETY: plain calls.
         let back = volume(id).and_then(|v| unsafe {
             v.SetMasterVolumeLevelScalar(*level, &OURS)?;
-            v.SetMute(*mute, &OURS)
+            v.SetMute(*mute || stay, &OURS)
         });
         back.is_err()
     });
@@ -82,15 +91,18 @@ fn give_back() {
 
 /// Silence these speakers and keep them so, or make all as it was before that. Gives the ones that
 /// go on.
-pub fn mute(on: bool, speakers: &[String]) -> Vec<String> {
+pub fn mute(on: bool, stay: bool, speakers: &[String]) -> Vec<String> {
     com();
+    STAY.store(stay, Relaxed);
     let mut keeper = KEEPER.lock().unwrap();
     // Waits for it, or it would silence them once more.
     *keeper = None;
     if !on {
-        give_back();
+        give_back(stay);
+        ON.store(false, Relaxed);
         return vec![];
     }
+    ON.store(true, Relaxed);
     let (new, loud) = Keeper::new(speakers.to_vec());
     *keeper = new;
     loud
@@ -134,6 +146,7 @@ pub fn show(v: f32) {
         && let Some(k) = &*k
     {
         k.say(SHOW);
+        crate::osd::touched(v);
     }
 }
 
@@ -142,6 +155,7 @@ fn turn_to(to: f32) {
     let by = to - there();
     *LATELY.lock().unwrap() = Some(Instant::now());
     THERE.store(to.to_bits(), Relaxed);
+    crate::osd::touched(to);
     if let Some(t) = &*TURNED.lock().unwrap() {
         let _ = t.send(Turn { to, by });
     }

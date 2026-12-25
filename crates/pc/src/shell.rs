@@ -7,10 +7,12 @@ use crate::hub::{
 };
 use crate::keys;
 use crate::knobs::{Knobs, retune, tuned};
+use crate::osd::{self, SHAPES};
 use crate::stage::{Stage, road};
 use crate::theme::{ACCENTS, BASES, UI_FONT};
 use crate::ui::*;
 use gpui_kit::component::TitleBar;
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::progress::Progress;
 use zrstream_core::dsp::BANDS;
 use zrstream_core::engine::{Ask, Command, Found, LaneView, LinkView, TestResult};
@@ -35,7 +37,31 @@ const PAGES: [(Page, &str, IconName); 5] = [
     (Page::Settings, "Settings", IconName::Settings),
 ];
 
+/// How things are arranged in a window of this size. All in rems, so larger letters count too.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Room {
+    /// How wide a page is.
+    pub page: f32,
+    pub columns: usize,
+    /// Like a phone: the pages are chosen at the bottom.
+    pub narrow: bool,
+    /// The devices have a column of their own beside the page.
+    pub aside: bool,
+}
+
+impl Room {
+    pub fn of(wide: f32, home: bool) -> Self {
+        let narrow = wide < 46.;
+        let aside = home && wide >= 64.;
+        let left = wide - 1.5 - if narrow { 0. } else { 5.5 } - if aside { 17.75 } else { 0. };
+        let columns = if left > 67. { 2 } else { 1 };
+        Self { page: left.min(if columns == 2 { 124. } else { 66. }), columns, narrow, aside }
+    }
+}
+
 pub struct Shell {
+    me: WeakEntity<Self>,
+    pub room: Room,
     hub: Entity<Hub>,
     pub page: Page,
     pub stage: Entity<Stage>,
@@ -45,9 +71,14 @@ pub struct Shell {
     scale: Entity<SliderState>,
     float_size: Entity<SliderState>,
     float_back: Entity<SliderState>,
+    osd_size: Entity<SliderState>,
+    osd_back: Entity<SliderState>,
+    osd_stays: Entity<SliderState>,
     address: Entity<InputState>,
     name: Entity<InputState>,
     preset_name: Entity<InputState>,
+    /// The preset that gets another name now.
+    pub renaming: Option<String>,
     pub qr: Option<(String, qrcode::QrCode)>,
     /// How far the welcome is.
     pub step: usize,
@@ -71,6 +102,20 @@ pub fn preset_icon(id: &str) -> IconName {
     }
 }
 
+/// Of what may stand among the numbers.
+fn part_icon(id: &str) -> IconName {
+    match id {
+        "preset" => IconName::SlidersHorizontal,
+        "glitches" => IconName::HeartCrack,
+        "held" => IconName::Hourglass,
+        "jitter" => IconName::Activity,
+        "lost" => IconName::CloudOff,
+        "rate" => IconName::ArrowDownUp,
+        "graph" => IconName::ChartLine,
+        _ => IconName::Smartphone,
+    }
+}
+
 /// Presets on offer: built in and own ones, as id, name, a line about it, and its tuning.
 fn presets(cx: &App) -> Vec<(String, String, String, Tuning)> {
     let own =
@@ -88,8 +133,12 @@ impl Shell {
         let there = slider(0., 100., 1., 100., cx);
         let scale = slider(80., 160., 5., look(cx).scale * 100., cx);
         let float = look(cx).float.clone();
-        let float_size = slider(70., 250., 5., float.size * 100., cx);
+        let float_size = slider(float::SMALLEST * 100., 250., 5., float.size * 100., cx);
         let float_back = slider(0., 100., 5., float.back * 100., cx);
+        let panel = look(cx).osd.clone();
+        let osd_size = slider(50., 250., 5., panel.size * 100., cx);
+        let osd_back = slider(0., 100., 5., panel.back * 100., cx);
+        let osd_stays = slider(50., 500., 25., panel.stays * 100., cx);
         let address = cx.new(|cx| InputState::new(window, cx).placeholder("192.168.1.20"));
         let device = hub.read(cx).engine.my_name();
         let own = config(cx).name.clone();
@@ -105,11 +154,11 @@ impl Shell {
                 }
             })
         };
-        let floating = |e: &Entity<SliderState>, set: fn(&mut float::Float, f32), cx: &mut Context<Self>| {
+        let shown = |e: &Entity<SliderState>, set: fn(&mut hub::Look, f32), cx: &mut Context<Self>| {
             cx.subscribe(e, move |_, _, e: &SliderEvent, cx| {
                 if let SliderEvent::Change(v) = e {
                     let v = v.start() / 100.;
-                    cx.defer(move |cx| edit_look(cx, |l| set(&mut l.float, v)));
+                    cx.defer(move |cx| edit_look(cx, |l| set(l, v)));
                 }
             })
         };
@@ -119,8 +168,11 @@ impl Shell {
             cx.on_blur(&press, window, |_, _, cx| press_keys(None, cx)),
             volume(&here, true, cx),
             volume(&there, false, cx),
-            floating(&float_size, |f, v| f.size = v, cx),
-            floating(&float_back, |f, v| f.back = v, cx),
+            shown(&float_size, |l, v| l.float.size = v, cx),
+            shown(&float_back, |l, v| l.float.back = v, cx),
+            shown(&osd_size, |l, v| l.osd.size = v, cx),
+            shown(&osd_back, |l, v| l.osd.back = v, cx),
+            shown(&osd_stays, |l, v| l.osd.stays = v, cx),
             cx.observe_window_activation(window, |this, window, cx| this.arrange(window, cx)),
             cx.subscribe(&scale, |_, _, e: &SliderEvent, cx| {
                 // While dragging, the slider would move away under the pointer.
@@ -140,24 +192,17 @@ impl Shell {
                     cx.defer(move |cx| edit(cx, |c| c.name = v));
                 }
             }),
-            cx.subscribe(&preset_name, |this, e, ev: &InputEvent, cx| {
-                if matches!(ev, InputEvent::Change) {
-                    let v = e.read(cx).value().trim().to_owned();
-                    let voice = this.knobs.read(cx).voice;
-                    cx.defer(move |cx| {
-                        edit(cx, |c| {
-                            let id = tuned(c, voice).clone();
-                            if let Some(o) = c.own.iter_mut().find(|o| o.id == id).filter(|_| !v.is_empty()) {
-                                o.name = v;
-                            }
-                        })
-                    });
+            cx.subscribe(&preset_name, |this, _, ev: &InputEvent, cx| {
+                if matches!(ev, InputEvent::PressEnter { .. }) {
+                    this.renamed(cx);
                 }
             }),
             cx.observe_in(&hub, window, |this, _, window, cx| this.follow(window, cx)),
         ];
         let show = !look(cx).seen_welcome;
         Self {
+            me: cx.weak_entity(),
+            room: Room::of(77.5, true),
             page: Page::Home,
             stage: cx.new(|cx| {
                 let mut s = Stage::new(cx);
@@ -170,9 +215,13 @@ impl Shell {
             scale,
             float_size,
             float_back,
+            osd_size,
+            osd_back,
+            osd_stays,
             address,
             name,
             preset_name,
+            renaming: None,
             qr: None,
             step: 0,
             noticed: 0,
@@ -233,18 +282,16 @@ impl Shell {
 
     fn title_bar(&self, cx: &App) -> impl IntoElement {
         let k = skin(cx);
-        TitleBar::new().bg(transparent_black()).border_b_0().h(rems(2.75)).child(
+        let fits = self.room.page > 40.;
+        // Room around the levels: neither at the buttons of the window nor at what is below.
+        TitleBar::new().bg(transparent_black()).border_b_0().h(rems(3.5)).child(
             h_flex()
                 .flex_1()
                 .justify_between()
-                .pr_3()
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .pl_2()
-                        .child(logo(1.5, cx))
-                        .child(div().font_weight(FontWeight::BOLD).child("zrStream")),
-                )
+                .pr_5()
+                .child(h_flex().gap_2().pl_2().child(logo(1.5, cx)).when(self.room.page > 27., |d| {
+                    d.child(div().font_weight(FontWeight::BOLD).child("zrStream"))
+                }))
                 .when(look(cx).seen_welcome, |d| {
                     d.child(
                         div()
@@ -255,9 +302,9 @@ impl Shell {
                             .child(segmented(
                                 "levels",
                                 [
-                                    (Level::Basic, "Basic".into()),
-                                    (Level::More, "More".into()),
-                                    (Level::Power, "Power".into()),
+                                    (Level::Basic, fits.then_some(IconName::Leaf), "Basic".into()),
+                                    (Level::More, fits.then_some(IconName::SlidersHorizontal), "More".into()),
+                                    (Level::Power, fits.then_some(IconName::Zap), "Power".into()),
                                 ],
                                 level(cx),
                                 cx,
@@ -272,38 +319,42 @@ impl Shell {
 
     fn rail(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let k = skin(cx);
-        v_flex().w(rems(4.75)).flex_none().items_center().gap_1().pt_2().children(PAGES.map(
-            |(p, name, i)| {
-                let on = self.page == p;
-                v_flex()
-                    .id(name)
-                    .w_full()
-                    .items_center()
-                    .gap_1()
-                    .py_1p5()
-                    .cursor_pointer()
-                    .text_color(if on { k.text } else { k.muted })
-                    .hover(|d| d.text_color(k.text))
-                    .child(
-                        div()
-                            .px_4()
-                            .py(px(5.))
-                            .rounded_full()
-                            .when(on, |d| d.bg(k.accent.opacity(0.22)).text_color(k.accent))
-                            .child(icon(i).size(rems(1.15))),
-                    )
-                    .child(div().text_xs().font_weight(FontWeight::MEDIUM).child(name))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.page = p;
-                        this.arrange(window, cx);
-                        if p != Page::Home {
-                            hub::look_for_devices(cx);
-                        }
-                        cx.notify();
-                    }))
-                    .test_support()
-            },
-        ))
+        let narrow = self.room.narrow;
+        let all = if narrow {
+            h_flex().w_full().max_w(rems(30.)).mx_auto().pt_1()
+        } else {
+            v_flex().w(rems(4.75)).pt_2()
+        };
+        all.flex_none().items_center().gap_1().children(PAGES.map(|(p, name, i)| {
+            let on = self.page == p;
+            v_flex()
+                .id(name)
+                .map(|d| if narrow { d.flex_1().min_w_0() } else { d.w_full() })
+                .items_center()
+                .gap_1()
+                .py_1p5()
+                .cursor_pointer()
+                .text_color(if on { k.text } else { k.muted })
+                .hover(|d| d.text_color(k.text))
+                .child(
+                    div()
+                        .px_4()
+                        .py(px(5.))
+                        .rounded_full()
+                        .when(on, |d| d.bg(k.accent.opacity(0.22)).text_color(k.accent))
+                        .child(icon(i).size(rems(1.15))),
+                )
+                .child(div().text_xs().font_weight(FontWeight::MEDIUM).child(name))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.page = p;
+                    this.arrange(window, cx);
+                    if p != Page::Home {
+                        hub::look_for_devices(cx);
+                    }
+                    cx.notify();
+                }))
+                .test_support()
+        }))
     }
 
     // ---- Devices
@@ -410,7 +461,9 @@ impl Shell {
             })
     }
 
-    fn devices(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// At the side, or in a narrow window among the rest.
+    fn devices(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let aside = self.room.aside;
         let k = skin(cx);
         let h = self.hub.read(cx);
         let cable = h.cable.clone();
@@ -419,50 +472,17 @@ impl Shell {
         let nets = h.snap.nets.clone();
         let basic = level(cx) == Level::Basic;
         let none = !list.iter().any(|d| d.online);
-        v_flex()
-            .id("devices")
-            .w(rems(17.))
-            .flex_none()
-            .h_full()
+        let qr = self.qr.as_ref().map(|(_, q)| {
+            v_flex().p_3().gap_2().items_center().rounded(px(16.)).bg(k.surface).child(qr_code(q)).child(
+                div()
+                    .text_xs()
+                    .text_center()
+                    .text_color(k.muted)
+                    .child(their("Scan with the phone's camera to connect without a question", cx)),
+            )
+        });
+        let ways = v_flex()
             .gap_2()
-            .pr_1()
-            .overflow_y_scroll()
-            .children(list.iter().map(|d| {
-                let key = |what: &str| SharedString::from(format!("{what}-{}", d.id));
-                glide(key("place"), reveal(key("new"), div().w_full().child(self.device(d, cx)), cx), cx)
-            }))
-            .when(none, |d| {
-                d.child(
-                    h_flex()
-                        .p_3()
-                        .gap_3()
-                        .rounded(px(16.))
-                        .bg(k.surface)
-                        .text_color(k.muted)
-                        .child(icon(IconName::Radar).size(rems(1.4)))
-                        .child(div().text_xs().flex_1().min_w_0().child(
-                            "Looking for devices. Open zrStream there, on the same Wi-Fi, \
-                             its hotspot or a USB cable.",
-                        )),
-                )
-            })
-            .when_some(self.qr.as_ref(), |d, (_, q)| {
-                d.child(
-                    v_flex()
-                        .p_3()
-                        .gap_2()
-                        .items_center()
-                        .rounded(px(16.))
-                        .bg(k.surface)
-                        .child(qr_code(q))
-                        .child(
-                            div().text_xs().text_center().text_color(k.muted).child(their(
-                                "Scan with the phone's camera to connect without a question",
-                                cx,
-                            )),
-                        ),
-                )
-            })
             .child(
                 h_flex()
                     .id("cable")
@@ -488,12 +508,18 @@ impl Shell {
                     .gap_2()
                     .rounded(px(16.))
                     .bg(k.surface)
-                    .child(div().text_sm().child("By address"))
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(icon(IconName::Link).size(rems(1.)).text_color(k.accent))
+                            .child(div().text_sm().child("By address")),
+                    )
                     .child(
                         h_flex().gap_2().child(Input::new(&self.address).small()).child(
                             Button::new("open")
                                 .primary()
                                 .small()
+                                .icon(icon(IconName::ArrowRight))
                                 .label("Go")
                                 .on_click(cx.listener(|this, _, _, cx| this.open_address(cx))),
                         ),
@@ -509,7 +535,49 @@ impl Shell {
                                 .child(format!("{name}: {}:{port}", n.ip))
                         }))
                     }),
-            )
+            );
+        v_flex()
+            .id("devices")
+            .gap_2()
+            .map(|d| {
+                if aside {
+                    d.w(rems(17.)).flex_none().h_full().pr_1().overflow_y_scroll()
+                } else {
+                    d.w_full()
+                }
+            })
+            .children(list.iter().map(|d| {
+                let key = |what: &str| SharedString::from(format!("{what}-{}", d.id));
+                glide(key("place"), reveal(key("new"), div().w_full().child(self.device(d, cx)), cx), cx)
+            }))
+            .when(none, |d| {
+                d.child(
+                    h_flex()
+                        .p_3()
+                        .gap_3()
+                        .rounded(px(16.))
+                        .bg(k.surface)
+                        .text_color(k.muted)
+                        .child(icon(IconName::Radar).size(rems(1.4)))
+                        .child(div().text_xs().flex_1().min_w_0().child(
+                            "Looking for devices. Open zrStream there, on the same Wi-Fi, \
+                             its hotspot or a USB cable.",
+                        )),
+                )
+            })
+            .map(|d| match aside {
+                true => d.children(qr).child(ways),
+                // Beside each other as long as there is room.
+                false => d.child(
+                    h_flex()
+                        .w_full()
+                        .gap_2()
+                        .flex_wrap()
+                        .items_stretch()
+                        .children(qr.map(|q| q.flex_1().min_w(rems(13.)).justify_center()))
+                        .child(ways.flex_1().min_w(rems(13.))),
+                ),
+            })
     }
 
     // ---- Home
@@ -519,16 +587,18 @@ impl Shell {
         let link = self.hub.read(cx).link();
         let now = link.map_or(Some(look(cx).mode), Mode::of);
         let shown = MODES.into_iter().filter(|m| *m != Mode::Talk || level(cx) == Level::Power);
+        // As many beside each other as leave room for the words.
         h_flex()
             .w_full()
             .gap_2()
+            .flex_wrap()
             .items_stretch()
             .children(shown.map(|m| {
                 let on = now == Some(m);
                 v_flex()
                     .id(m.name())
                     .flex_1()
-                    .min_w_0()
+                    .min_w(rems(7.8))
                     .p_3()
                     .gap_1()
                     .rounded(px(18.))
@@ -550,7 +620,7 @@ impl Shell {
                 v_flex()
                     .id("video")
                     .flex_1()
-                    .min_w_0()
+                    .min_w(rems(7.8))
                     .p_3()
                     .gap_1()
                     .rounded(px(18.))
@@ -582,7 +652,9 @@ impl Shell {
                     format!("{bits} kbit/s")
                 }
             );
-            h_flex()
+            let own = id.starts_with(CUSTOM);
+            let (key, me) = (id.clone(), self.me.clone());
+            let chip = h_flex()
                 .id(SharedString::from(format!("preset-{id}")))
                 .flex_none()
                 .gap_2()
@@ -597,12 +669,28 @@ impl Shell {
                 .hover(|d| d.bg(if on { k.accent.opacity(0.22) } else { k.raised }))
                 .child(icon(preset_icon(&id)).size(rems(1.)).text_color(if on { k.accent } else { k.muted }))
                 .child(div().font_weight(FontWeight::MEDIUM).child(name))
-                .tip(tip)
                 .on_click(move |_, _, cx| {
                     let id = id.clone();
                     edit(cx, |c| if voice { c.voice = id } else { c.music = id })
-                })
-                .test_support()
+                });
+            if !own {
+                return chip.tip(tip).test_support().into_any_element();
+            }
+            // No hint on these: it would cover the menu.
+            let menu = chip.test_support().context_menu(move |m, _, _| {
+                let (me, id, gone) = (me.clone(), key.clone(), key.clone());
+                m.item(PopupMenuItem::new("Rename").icon(icon(IconName::UserPen)).on_click(
+                    move |_, window, cx| {
+                        let _ = me.update(cx, |s, cx| s.rename(&id, window, cx));
+                    },
+                ))
+                .item(
+                    PopupMenuItem::new("Remove")
+                        .icon(icon(IconName::Trash))
+                        .on_click(move |_, _, cx| edit(cx, |c| c.remove_own(&gone))),
+                )
+            });
+            div().flex_none().child(menu).into_any_element()
         }))
     }
 
@@ -624,7 +712,7 @@ impl Shell {
         let volume = |s: &Entity<SliderState>, i: IconName, name: &'static str, v: f32| {
             h_flex()
                 .flex_1()
-                .min_w(rems(9.))
+                .min_w(rems(13.5))
                 .gap_3()
                 .child(icon(i).size(rems(1.1)).text_color(k.muted))
                 .child(
@@ -706,14 +794,15 @@ impl Shell {
                         .test_support(),
                 )
             })
-            .when(hears, |d| d.child(volume(&self.here, IconName::Volume2, "Loudness here", l.volume)))
-            .when(l.give.is_some(), |d| {
-                let v = l.their_volume.unwrap_or(1.);
-                d.child(volume(&self.there, IconName::Smartphone, "Loudness over there", v))
-            })
+            // Before the sliders: what wraps then fills its row, rather than one button alone in it.
             .child(tool("stop", IconName::Unplug, "Disconnect", cx).on_click(move |_, _, cx| {
                 send(cx, Command::Disconnect { peer: stop.clone() });
             }))
+            .when(hears, |d| d.child(volume(&self.here, IconName::Volume2, "Loudness here", l.volume)))
+            .when(l.give.is_some(), |d| {
+                let v = l.their_volume.unwrap_or(1.);
+                d.child(volume(&self.there, kind_icon(l.kind), "Loudness over there", v))
+            })
             .when(l.recorded, |d| {
                 let text = format!("{} records this", l.name);
                 d.child(h_flex().w_full().child(chip(Some(IconName::CircleDot), text, k.bad)))
@@ -774,6 +863,7 @@ impl Shell {
                     d.child(
                         Button::new("instead")
                             .small()
+                            .icon(icon(if used { IconName::Volume2 } else { IconName::Mic }))
                             .label(if used { "Hear it here instead" } else { "Use it as a microphone" })
                             .on_click(move |_, _, cx| edit(cx, |c| c.mic_speaker = Some(to.clone()))),
                     )
@@ -782,6 +872,7 @@ impl Shell {
                     d.child(
                         Button::new("vb")
                             .small()
+                            .icon(icon(IconName::Download))
                             .label("Get VB-CABLE")
                             .on_click(|_, _, cx| cx.open_url("https://vb-audio.com/Cable/")),
                     )
@@ -803,13 +894,15 @@ impl Shell {
         let lane = l.take.as_ref().filter(|t| t.report.playing).or(l.give.as_ref()).or(l.take.as_ref());
         let r = lane.map(|l| l.report).unwrap_or_default();
         let rate = lane.map_or(0., |l| l.kbps);
-        let cell = |name: &'static str, v: String, tip: &'static str| {
+        let cell = |i: IconName, name: &'static str, v: String, tip: &'static str| {
             v_flex()
                 .id(name)
                 .flex_auto()
                 .min_w(rems(5.))
                 .whitespace_nowrap()
-                .child(div().text_xs().text_color(k.muted).child(name))
+                .child(
+                    h_flex().gap_1().text_xs().text_color(k.muted).child(icon(i).size(rems(0.8))).child(name),
+                )
                 .child(div().font_weight(FontWeight::SEMIBOLD).child(v))
                 .tip(tip)
         };
@@ -832,59 +925,108 @@ impl Shell {
             .flex_wrap()
             .rounded(px(20.))
             .bg(k.surface)
-            .child(cell("Held back", format!("{} ms", ms(r.held_ms)), "The buffer that hides the network"))
-            .child(cell("Jitter", format!("{} ms", ms(r.jitter_ms)), "How uneven packets arrive"))
-            .child(cell("Lost", format!("{:.1} %", r.loss), "Before repair, in the last second"))
-            .child(cell("Dropouts", r.glitches.to_string(), "Holes in the sound since connecting"))
-            .child(cell("Traffic", format!("{rate:.0} kbit/s"), "With headers and encryption"))
+            .child(cell(
+                part_icon("held"),
+                "Held back",
+                format!("{} ms", ms(r.held_ms)),
+                "The buffer that hides the network",
+            ))
+            .child(cell(
+                part_icon("jitter"),
+                "Jitter",
+                format!("{} ms", ms(r.jitter_ms)),
+                "How uneven packets arrive",
+            ))
+            .child(cell(
+                part_icon("lost"),
+                "Lost",
+                format!("{:.1} %", r.loss),
+                "Before repair, in the last second",
+            ))
+            .child(cell(
+                part_icon("glitches"),
+                "Dropouts",
+                r.glitches.to_string(),
+                "Holes in the sound since connecting, or since the preset was changed",
+            ))
+            .child(cell(
+                part_icon("rate"),
+                "Traffic",
+                format!("{rate:.0} kbit/s"),
+                "With headers and encryption",
+            ))
             .when(power, |d| {
-                d.child(cell("Round trip", format!("{} ms", ms(l.rtt_ms)), "There and back again"))
-                    .child(cell(
-                        "Codec",
-                        codec.unwrap_or_default(),
-                        "How the sound travels now, and how much of it is in a packet",
-                    ))
-                    .child(cell("Address", l.addr.clone(), "Where the other device is"))
+                d.child(cell(
+                    IconName::Repeat,
+                    "Round trip",
+                    format!("{} ms", ms(l.rtt_ms)),
+                    "There and back again",
+                ))
+                .child(cell(
+                    IconName::Disc,
+                    "Codec",
+                    codec.unwrap_or_default(),
+                    "How the sound travels now, and how much of it is in a packet",
+                ))
+                .child(cell(
+                    IconName::MapPin,
+                    "Address",
+                    l.addr.clone(),
+                    "Where the other device is",
+                ))
             })
             .when(l.past.len() > 2, |d| {
                 d.child(div().w_full().h(rems(2.6)).child(spark(l.past.clone(), k.accent)))
             })
     }
 
-    fn home(&self, cx: &mut Context<Self>) -> Div {
+    /// The page as cards, in as many columns as there is room for.
+    fn page(&self, window: &Window, cx: &App) -> Shelves {
+        shelves(self.room.columns, rems(self.room.page).to_pixels(window.rem_size()), cx)
+    }
+
+    fn home(&self, window: &Window, cx: &mut Context<Self>) -> Shelves {
         let link = self.hub.read(cx).link().cloned();
         let calling = self.hub.read(cx).snap.calling.is_some();
         let k = skin(cx);
-        v_flex()
-            .gap_3()
-            .child(v_flex().p_5().rounded(px(26.)).bg(k.surface.opacity(0.6)).child(self.stage.clone()).when(
-                calling,
-                |d| {
-                    d.child(
-                        h_flex().justify_center().pt_2().child(
-                            Button::new("cancel")
-                                .small()
-                                .label("Cancel")
-                                .on_click(|_, _, cx| send(cx, Command::Stop)),
-                        ),
-                    )
-                },
-            ))
-            .child(glide("modes", self.modes(cx), cx))
-            .children(self.mic_help(cx).map(|h| glide("help", reveal("help-in", div().child(h), cx), cx)))
-            .child(glide("presets", self.presets(hub::for_voice(cx), cx), cx))
+        let stage = v_flex()
+            .w_full()
+            .map(|d| if self.room.narrow { d.p_3() } else { d.p_5() })
+            .rounded(px(26.))
+            .bg(k.surface.opacity(0.6))
+            .child(self.stage.clone())
+            .when(calling, |d| {
+                d.child(
+                    h_flex().justify_center().pt_2().child(
+                        Button::new("cancel")
+                            .small()
+                            .icon(icon(IconName::X))
+                            .label("Cancel")
+                            .on_click(|_, _, cx| send(cx, Command::Stop)),
+                    ),
+                )
+            });
+        // Without a column of their own the devices come first until one is connected.
+        let mut devices = (!self.room.aside).then(|| self.devices(cx));
+        let first = if link.is_none() { devices.take() } else { None };
+        self.page(window, cx)
+            .across(stage)
+            .when_some(first, |d, el| d.put("devices", el))
+            .put("modes", self.modes(cx))
+            .when_some(self.mic_help(cx), |d, h| d.put("help", reveal("help-in", div().child(h), cx)))
+            .put("presets", self.presets(hub::for_voice(cx), cx))
             .when_some(link, |d, l| {
                 let controls = reveal("controls-in", div().child(self.controls(&l, cx)), cx);
-                d.child(glide("controls", controls, cx)).when(level(cx) >= Level::More, |d| {
-                    let numbers = reveal("numbers-in", div().child(self.numbers(&l, cx)), cx);
-                    d.child(glide("numbers", numbers, cx))
+                d.put("controls", controls).when(level(cx) >= Level::More, |d| {
+                    d.put("numbers", reveal("numbers-in", div().child(self.numbers(&l, cx)), cx))
                 })
             })
+            .when_some(devices, |d, el| d.put("devices", el))
     }
 
     // ---- Sound
 
-    fn sound(&self, cx: &mut Context<Self>) -> Div {
+    fn sound(&self, window: &Window, cx: &mut Context<Self>) -> Shelves {
         let c = config(cx).clone();
         // Of the device that plays, or changing it would do nothing.
         let (heard, there) = (hub::sound(cx), hub::sound_there(cx));
@@ -892,11 +1034,12 @@ impl Shell {
         let lv = level(cx);
         let knobs = self.knobs.read(cx);
         let d = self.hub.read(cx).devices.clone();
-        let eq = |name: &'static str, g: [f32; 10]| {
+        let eq = |i: IconName, name: &'static str, g: [f32; 10]| {
             let on = heard.eq_on && heard.eq == g;
             let on = on || (name == "Flat" && !heard.eq_on);
-            div()
+            h_flex()
                 .id(name)
+                .gap_1p5()
                 .px_3()
                 .py_1()
                 .rounded_full()
@@ -904,6 +1047,7 @@ impl Shell {
                 .cursor_pointer()
                 .bg(if on { k.accent } else { k.raised })
                 .text_color(if on { k.on_accent } else { k.text })
+                .child(icon(i).size(rems(0.95)))
                 .child(name)
                 .on_click(move |_, _, cx| {
                     hub::edit_sound(cx, |s| {
@@ -915,20 +1059,19 @@ impl Shell {
         let whose = |what: &str| -> SharedString {
             if there { their(&format!("{what} on the phone"), cx) } else { what.to_owned().into() }
         };
-        v_flex()
-            .gap_3()
+        self.page(window, cx)
             .child(
                 card("Equaliser", IconName::SlidersVertical, cx)
                     .child(
                         h_flex()
                             .gap_2()
                             .flex_wrap()
-                            .child(eq("Flat", [0.; 10]))
-                            .child(eq("Bass", [6., 5.5, 4., 2., 0., 0., 0., 0., 0., 0.]))
-                            .child(eq("Clear", [-1., -1., 0., 0., 0., 1., 2.5, 3.5, 4., 4.]))
-                            .child(eq("Voices", [-6., -4., -2., 1., 3., 4., 4., 2., 0., -2.]))
-                            .child(eq("Late night", [-5., -4., -2., 0., 1.5, 2., 2., 1., 0., -1.]))
-                            .child(eq("Small speaker", [-9., -5., 3., 4., 1., 0., 1., 2., 3., 2.])),
+                            .child(eq(IconName::Minus, "Flat", [0.; 10]))
+                            .child(eq(IconName::Drum, "Bass", [6., 5.5, 4., 2., 0., 0., 0., 0., 0., 0.]))
+                            .child(eq(IconName::Sparkles, "Clear", [-1., -1., 0., 0., 0., 1., 2.5, 3.5, 4., 4.]))
+                            .child(eq(IconName::Speech, "Voices", [-6., -4., -2., 1., 3., 4., 4., 2., 0., -2.]))
+                            .child(eq(IconName::Moon, "Late night", [-5., -4., -2., 0., 1.5, 2., 2., 1., 0., -1.]))
+                            .child(eq(IconName::Speaker, "Small speaker", [-9., -5., 3., 4., 1., 0., 1., 2., 3., 2.])),
                     )
                     .when(lv >= Level::More, |d| {
                         d.child(h_flex().w_full().h(rems(9.5)).gap_1().children((0..10).map(|i| {
@@ -962,7 +1105,7 @@ impl Shell {
             .child(
                 card("Where it plays", IconName::Speaker, cx)
                     .child(device_row(
-                        "Speaker",
+                        IconName::Speaker, "Speaker",
                         their("For the phone's sound", cx),
                         "speaker",
                         &d.speakers,
@@ -971,7 +1114,7 @@ impl Shell {
                         |c, v| c.speaker = v,
                     ))
                     .child(device_row(
-                        their("Phone's microphone", cx),
+                        IconName::Mic, their("Phone's microphone", cx),
                         "A virtual cable makes it a microphone for other apps",
                         "mic-speaker",
                         &d.speakers,
@@ -981,7 +1124,7 @@ impl Shell {
                     ))
                     .when(lv >= Level::More, |s| {
                         s.child(device_row(
-                            "Sound to send",
+                            IconName::AudioLines, "Sound to send",
                             if cfg!(windows) {
                                 "All programs, or what one speaker plays, with its effects".into()
                             } else {
@@ -994,7 +1137,7 @@ impl Shell {
                             |c, v| c.capture = v,
                         ))
                         .child(device_row(
-                            "Microphone here",
+                            IconName::MicVocal, "Microphone here",
                             their("For sending this room to the phone", cx),
                             "microphone",
                             &d.microphones,
@@ -1004,7 +1147,7 @@ impl Shell {
                         ))
                     })
                     .child(row(
-                        "Quiet here while sending",
+                        IconName::VolumeX, "Quiet here while sending",
                         if cfg!(windows) {
                             their("This computer's speakers stay silent. Its volume keys and slider set how loud the phone plays", cx)
                         } else {
@@ -1013,20 +1156,30 @@ impl Shell {
                         switch("mute", c.mute_here, |v, _, cx| edit(cx, |c| c.mute_here = v)),
                         cx,
                     ))
+                    .when(c.mute_here && lv >= Level::More, |d| {
+                        let after = row(
+                            IconName::BellOff, "Stay silent afterwards",
+                            "When sending ends or the connection breaks, nothing plays here until you turn the sound on again",
+                            switch("mute-after", c.mute_after, |v, _, cx| edit(cx, |c| c.mute_after = v)),
+                            cx,
+                        );
+                        d.child(reveal("mute-after-in", after, cx))
+                    })
                     .child(row(
-                        "Test sound",
+                        IconName::Bell, "Test sound",
                         "Two notes left, two right",
                         h_flex()
                             .gap_2()
                             .child(
                                 Button::new("chime")
                                     .small()
+                                    .icon(icon(IconName::Monitor))
                                     .label("Here")
                                     .on_click(|_, _, cx| send(cx, Command::Chime { peer: None })),
                             )
                             .children(self.hub.read(cx).link().map(|l| {
                                 let p = l.peer.clone();
-                                Button::new("chime-there").small().label(their("On the phone", cx)).on_click(
+                                Button::new("chime-there").small().icon(icon(kind_icon(l.kind))).label(their("On the phone", cx)).on_click(
                                     move |_, _, cx| send(cx, Command::Chime { peer: Some(p.clone()) }),
                                 )
                             })),
@@ -1034,13 +1187,13 @@ impl Shell {
                     ))
                     .when(lv >= Level::More, |d| {
                         d.child(row(
-                            whose("Balance"),
+                            IconName::MoveHorizontal, whose("Balance"),
                             "",
                             knobs.line("balance", 12., cx),
                             cx,
                         ))
                         .child(row(
-                            whose("One channel"),
+                            IconName::Merge, whose("One channel"),
                             "The same on both sides",
                             switch("mono", heard.mono, |v, _, cx| hub::edit_sound(cx, |s| s.mono = v)),
                             cx,
@@ -1049,9 +1202,9 @@ impl Shell {
             )
             .when(lv >= Level::More, |s| {
                 s.child(card("Recordings", IconName::CircleDot, cx).child(row(
-                    "In your music folder, under zrStream",
+                    IconName::FolderOpen, "In your music folder, under zrStream",
                     "What comes in and what goes out, each in a file of its own. The button is on Home",
-                    Button::new("recordings").small().label("Open folder").on_click(|_, _, cx| {
+                    Button::new("recordings").small().icon(icon(IconName::FolderOpen)).label("Open folder").on_click(|_, _, cx| {
                         if let Some(dir) = crate::sound::recordings()
                             && std::fs::create_dir_all(&dir).is_ok()
                         {
@@ -1065,19 +1218,19 @@ impl Shell {
                 s.child(
                     card("This computer's microphone", IconName::Mic, cx)
                         .child(row(
-                            "Take out noise",
+                            IconName::Wind, "Take out noise",
                             "Fans, keys and traffic. Adds 10 ms",
                             switch("denoise", c.mic.denoise, |v, _, cx| edit(cx, |c| c.mic.denoise = v)),
                             cx,
                         ))
                         .child(row(
-                            "Louder",
+                            IconName::Volume1, "Louder",
                             format!("{:+.0} dB", c.mic.gain_db),
                             knobs.line("mic_gain", 12., cx),
                             cx,
                         ))
                         .child(row(
-                            "Silence between words",
+                            IconName::MicOff, "Silence between words",
                             format!("Below {:.0} dB", c.mic.gate_db),
                             h_flex().gap_3().child(knobs.line("gate", 9., cx)).child(
                                 switch("gate", c.mic.gate_on, |v, _, cx| edit(cx, |c| c.mic.gate_on = v)),
@@ -1090,7 +1243,7 @@ impl Shell {
 
     // ---- Quality
 
-    fn quality(&self, cx: &mut Context<Self>) -> Div {
+    fn quality(&self, window: &Window, cx: &mut Context<Self>) -> Shelves {
         let k = skin(cx);
         let voice = self.knobs.read(cx).voice;
         let knobs = self.knobs.read(cx);
@@ -1106,20 +1259,22 @@ impl Shell {
         let this = cx.entity();
         let which = segmented(
             "which",
-            [(false, "Music and all".into()), (true, "Microphones".into())],
+            [(false, IconName::Music, "Music and all"), (true, IconName::Mic, "Microphones")].map(faced),
             voice,
             cx,
-            move |v, w, cx| {
+            move |v, _, cx| {
                 this.update(cx, |s, cx| {
                     s.knobs.update(cx, |k, _| k.voice = v);
-                    s.name_preset(w, cx);
                     cx.notify();
                 })
             },
         );
         let bits = t.network_kbps();
-        let bar = |name: &'static str, v: f32, color: Hsla| {
-            v_flex().flex_1().min_w_0().gap_1().child(div().text_xs().text_color(k.muted).child(name)).child(
+        let named = |i: IconName, name: &'static str| {
+            h_flex().gap_1().text_xs().text_color(k.muted).child(icon(i).size(rems(0.8))).child(name)
+        };
+        let bar = |i: IconName, name: &'static str, v: f32, color: Hsla| {
+            v_flex().flex_1().min_w(rems(6.)).gap_1().child(named(i, name)).child(
                 div()
                     .h(px(8.))
                     .w_full()
@@ -1140,20 +1295,25 @@ impl Shell {
             + (t.on_time as f32 - 950.) / 50. * 0.2
             + t.copies as f32 * 0.1
             + if t.resend { 0.1 } else { 0. };
-        v_flex()
-            .gap_3()
-            .child(h_flex().justify_between().child(which).child(div().text_xs().text_color(k.muted).child(
-                if own { "Your own preset" } else { "Change anything and it becomes your own preset" },
-            )))
-            .child(self.presets(voice, cx))
-            .child(
+        self.page(window, cx)
+            .across(h_flex().gap_2().flex_wrap().justify_between().child(which).child(
+                div().text_xs().text_color(k.muted).child(if own {
+                    "Your own preset. Right-click it to rename or remove it"
+                } else {
+                    "Change anything and it becomes your own preset"
+                }),
+            ))
+            .across(self.presets(voice, cx))
+            .across(
                 card("What to expect", IconName::Gauge, cx).child(
                     h_flex()
-                        .gap_6()
-                        .child(bar("Quick", quick, k.accent))
-                        .child(bar("Good sound", nice, k.incoming))
-                        .child(bar("Steady", steady, k.good))
-                        .child(v_flex().child(div().text_xs().text_color(k.muted).child("Traffic")).child(
+                        .gap_x_6()
+                        .gap_y_2()
+                        .flex_wrap()
+                        .child(bar(IconName::Zap, "Quick", quick, k.accent))
+                        .child(bar(IconName::Music, "Good sound", nice, k.incoming))
+                        .child(bar(IconName::ShieldCheck, "Steady", steady, k.good))
+                        .child(v_flex().child(named(part_icon("rate"), "Traffic")).child(
                             div().text_sm().font_weight(FontWeight::SEMIBOLD).child(if bits >= 1000 {
                                 format!("{:.1} Mbit/s", bits as f32 / 1000.)
                             } else {
@@ -1180,6 +1340,7 @@ impl Shell {
                         .child(
                             Button::new("more")
                                 .small()
+                                .icon(icon(IconName::SlidersHorizontal))
                                 .label("Show more")
                                 .on_click(|_, _, cx| edit(cx, |c| c.level = Level::More)),
                         ),
@@ -1189,15 +1350,17 @@ impl Shell {
                 d.child(
                     card("Sound", IconName::Music, cx)
                         .child(row(
+                            IconName::Disc,
                             "Kind",
                             "Opus is small and hard to tell from the original. PCM is the original",
                             segmented(
                                 "codec",
                                 [
-                                    (Codec::Opus, "Opus".into()),
-                                    (Codec::Pcm16, "PCM 16".into()),
-                                    (Codec::Pcm24, "PCM 24".into()),
-                                ],
+                                    (Codec::Opus, IconName::Feather, "Opus"),
+                                    (Codec::Pcm16, IconName::Disc, "PCM 16"),
+                                    (Codec::Pcm24, IconName::Gem, "PCM 24"),
+                                ]
+                                .map(faced),
                                 t.codec,
                                 cx,
                                 move |v, _, cx| edit(cx, |c| retune(c, voice, |t| t.codec = v)),
@@ -1205,11 +1368,24 @@ impl Shell {
                             cx,
                         ))
                         .when(t.codec == Codec::Opus, |d| {
-                            d.child(row("Bitrate", format!("{} kbit/s", t.kbps), slide("kbps"), cx))
+                            d.child(row(
+                                IconName::Binary,
+                                "Bitrate",
+                                format!("{} kbit/s", t.kbps),
+                                slide("kbps"),
+                                cx,
+                            ))
                         })
-                        .child(row("Stereo", "", switch("stereo", t.stereo, set(|t, v| t.stereo = v)), cx))
+                        .child(row(
+                            IconName::Headphones,
+                            "Stereo",
+                            "",
+                            switch("stereo", t.stereo, set(|t, v| t.stereo = v)),
+                            cx,
+                        ))
                         .when(!voice, |d| {
                             d.child(row(
+                                IconName::Sparkles,
                                 their("The phone's own sound effects", cx),
                                 "Dolby and its equaliser, as in other apps. Adds about 0.1 s",
                                 switch("effects", !t.fast_path, set(|t, v| t.fast_path = !v)),
@@ -1220,26 +1396,36 @@ impl Shell {
                 .child(
                     card("Delay", IconName::Timer, cx)
                         .child(row(
+                            IconName::Route,
                             "Follow the network",
                             "Holds back just enough, all the time",
                             switch("auto", t.auto_buffer, set(|t, v| t.auto_buffer = v)),
                             cx,
                         ))
                         .child(row(
+                            IconName::Hourglass,
                             if t.auto_buffer { "At least" } else { "Always" },
                             format!("{} ms", t.buffer_ms),
                             slide("buffer"),
                             cx,
                         ))
                         .when(t.auto_buffer, |d| {
-                            d.child(row("At most", format!("{} ms", t.max_ms), slide("max"), cx))
+                            d.child(row(
+                                IconName::Hourglass,
+                                "At most",
+                                format!("{} ms", t.max_ms),
+                                slide("max"),
+                                cx,
+                            ))
                         })
                         .when(lv == Level::Power, |d| {
                             let sizes = [(120, "2.5 ms"), (240, "5 ms"), (480, "10 ms"), (960, "20 ms")];
                             // What does not fit is not on offer, or a tap would do nothing.
                             let fit = sizes.into_iter().filter(|s| s.0 <= t.codec.longest());
-                            let fit: Vec<_> = fit.map(|(n, name)| (n, SharedString::from(name))).collect();
+                            let fit: Vec<_> =
+                                fit.map(|(n, name)| (n, None, SharedString::from(name))).collect();
                             d.child(row(
+                                IconName::Package,
                                 "Packet",
                                 match t.codec {
                                     Codec::Opus => "Short ones are quicker, long ones save power",
@@ -1254,12 +1440,14 @@ impl Shell {
                                 cx,
                             ))
                             .child(row(
+                                IconName::Clock,
                                 "In time",
                                 format!("{:.1} % of all packets", t.on_time as f32 / 10.),
                                 slide("on_time"),
                                 cx,
                             ))
                             .child(row(
+                                IconName::FastForward,
                                 "Catch up quickly",
                                 "Cuts tiny pieces after a hiccup. Off: only plays a little faster",
                                 switch("quick", t.quick, set(|t, v| t.quick = v)),
@@ -1272,6 +1460,7 @@ impl Shell {
                 d.child(
                     card("Bad networks", IconName::ShieldCheck, cx)
                         .child(row(
+                            IconName::Copy,
                             "Copies in every packet",
                             if t.codec == Codec::Opus {
                                 "Repairs losses at once, for more traffic"
@@ -1281,7 +1470,12 @@ impl Shell {
                             div().when(t.codec == Codec::Opus, |d| {
                                 d.child(segmented(
                                     "copies",
-                                    [(0, "None".into()), (1, "One".into()), (2, "Two".into())],
+                                    [
+                                        (0, IconName::Ban, "None"),
+                                        (1, IconName::Copy, "One"),
+                                        (2, IconName::Layers, "Two"),
+                                    ]
+                                    .map(faced),
                                     t.copies,
                                     cx,
                                     move |v, _, cx| edit(cx, |c| retune(c, voice, |t| t.copies = v)),
@@ -1290,12 +1484,14 @@ impl Shell {
                             cx,
                         ))
                         .child(row(
+                            IconName::Repeat,
                             "Ask again",
                             "Costs nothing until something is lost",
                             switch("resend", t.resend, set(|t, v| t.resend = v)),
                             cx,
                         ))
                         .child(row(
+                            IconName::TrendingDown,
                             "Give way",
                             "Less quality and more copies while the network struggles",
                             switch("adapt", t.adapt, set(|t, v| t.adapt = v)),
@@ -1305,48 +1501,106 @@ impl Shell {
                 .child(
                     card("Devices", IconName::Cpu, cx)
                         .child(row(
+                            IconName::Wifi,
                             their("Keep the phone's Wi-Fi awake", cx),
                             if t.wake_ms == 0 { "Never".into() } else { format!("Every {} ms", t.wake_ms) },
                             slide("wake"),
                             cx,
                         ))
-                        .child(row("Opus effort", t.effort.to_string(), slide("effort"), cx)),
+                        .child(row(
+                            IconName::Gauge,
+                            "Opus effort",
+                            t.effort.to_string(),
+                            slide("effort"),
+                            cx,
+                        )),
                 )
-            })
-            .when(own && lv >= Level::More, |d| {
-                let gone = id.clone();
-                d.child(card("This preset", IconName::UserPen, cx).child(
-                    h_flex().gap_2().child(Input::new(&self.preset_name)).child(
-                        Button::new("delete").icon(icon(IconName::Trash)).label("Remove").on_click(
-                            move |_, _, cx| {
-                                let gone = gone.clone();
-                                edit(cx, |c| {
-                                    c.own.retain(|o| o.id != gone);
-                                    if c.music == gone {
-                                        c.music = "auto".into();
-                                    }
-                                    if c.voice == gone {
-                                        c.voice = "voice".into();
-                                    }
-                                })
-                            },
-                        ),
-                    ),
-                ))
             })
     }
 
-    fn name_preset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let voice = self.knobs.read(cx).voice;
-        let c = config(cx);
-        let id = tuned(c, voice);
-        let name = c.own.iter().find(|o| o.id == *id).map(|o| o.name.clone()).unwrap_or_default();
-        self.preset_name.update(cx, |i, cx| i.set_value(name, window, cx));
+    fn rename(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(name) = config(cx).own.iter().find(|o| o.id == id).map(|o| o.name.clone()) else { return };
+        self.preset_name.update(cx, |i, cx| {
+            i.set_value(name, window, cx);
+            i.focus(window, cx);
+        });
+        self.renaming = Some(id.into());
+        cx.notify();
+    }
+
+    fn renamed(&mut self, cx: &mut Context<Self>) {
+        let name = self.preset_name.read(cx).value().trim().to_owned();
+        if let Some(id) = self.renaming.take().filter(|_| !name.is_empty()) {
+            cx.defer(move |cx| {
+                edit(cx, |c| {
+                    if let Some(o) = c.own.iter_mut().find(|o| o.id == id) {
+                        o.name = name;
+                    }
+                })
+            });
+        }
+        cx.notify();
+    }
+
+    fn name_card(&self, cx: &mut Context<Self>) -> AnyElement {
+        let k = skin(cx);
+        let card = v_flex()
+            .w(rems(22.))
+            .max_w_full()
+            .p_5()
+            .gap_3()
+            .rounded(px(24.))
+            .bg(k.surface)
+            .shadow_lg()
+            .child(div().font_weight(FontWeight::BOLD).child("What should it be called?"))
+            .child(Input::new(&self.preset_name))
+            .child(
+                h_flex()
+                    .justify_end()
+                    .gap_2()
+                    .child(Button::new("name-no").ghost().icon(icon(IconName::X)).label("Cancel").on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.renaming = None;
+                            cx.notify();
+                        }),
+                    ))
+                    .child(
+                        Button::new("name-yes")
+                            .primary()
+                            .icon(icon(IconName::Check))
+                            .label("Save")
+                            .on_click(cx.listener(|this, _, _, cx| this.renamed(cx))),
+                    ),
+            );
+        self.over("naming", div().child(card), cx)
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
+                if e.keystroke.key == "escape" {
+                    this.renaming = None;
+                    cx.notify();
+                }
+            }))
+            .into_any_element()
+    }
+
+    /// In the middle, over everything else.
+    fn over(&self, id: impl Into<SharedString>, el: Div, cx: &App) -> Stateful<Div> {
+        let id = id.into();
+        div()
+            .id(id.clone())
+            .absolute()
+            .inset_0()
+            .occlude()
+            .p_4()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(black().opacity(0.5))
+            .child(reveal(id, el.max_w_full(), cx))
     }
 
     // ---- Test
 
-    fn test(&self, cx: &mut Context<Self>) -> Div {
+    fn test(&self, window: &Window, cx: &mut Context<Self>) -> Shelves {
         let k = skin(cx);
         let h = self.hub.read(cx);
         let link = h.link().cloned();
@@ -1356,8 +1610,7 @@ impl Shell {
         let now = tuned(config(cx), hub::for_voice(cx)).clone();
         let seconds = self.seconds;
         let this = cx.entity();
-        v_flex()
-            .gap_3()
+        self.page(window, cx)
             .child(
                 card("Test the connection", IconName::Activity, cx)
                     .child(div().text_sm().text_color(k.muted).child(
@@ -1385,7 +1638,7 @@ impl Shell {
                                 .child(
                                     Button::new("test")
                                         .primary()
-                                        .icon(icon(IconName::Play))
+                                        .icon(icon(if done.is_some() { IconName::RotateCcw } else { IconName::Play }))
                                         .label(if done.is_some() { "Test again" } else { "Start" })
                                         .on_click(move |_, _, cx| {
                                             send(cx, Command::Test { peer: l.peer.clone(), seconds })
@@ -1393,7 +1646,7 @@ impl Shell {
                                 )
                                 .child(segmented(
                                     "seconds",
-                                    [(5, "Quick, 5 s".into()), (10, "10 s".into()), (45, "Thorough, 45 s".into())],
+                                    [(5, IconName::Zap, "Quick, 5 s"), (10, IconName::Timer, "10 s"), (45, IconName::Hourglass, "Long, 45 s")].map(faced),
                                     seconds,
                                     cx,
                                     move |v, _, cx| {
@@ -1430,15 +1683,21 @@ impl Shell {
         let way = |name: &'static str, m: &zrstream_core::linktest::Measured, c: Hsla| {
             v_flex()
                 .flex_1()
+                .min_w(rems(15.))
                 .gap_1()
-                .child(h_flex().justify_between().child(div().text_sm().child(name)).child(
-                    div().text_xs().text_color(k.muted).child(format!(
-                        "{:.1} % lost · 95 of 100 within {} ms · worst {} ms",
-                        m.loss,
-                        ms(m.most),
-                        ms(m.worst)
-                    )),
-                ))
+                .child(
+                    h_flex()
+                        .gap_x_2()
+                        .flex_wrap()
+                        .justify_between()
+                        .child(div().text_sm().child(name))
+                        .child(div().text_xs().text_color(k.muted).child(format!(
+                            "{:.1} % lost · 95 of 100 within {} ms · worst {} ms",
+                            m.loss,
+                            ms(m.most),
+                            ms(m.worst)
+                        ))),
+                )
                 .child(div().h(rems(4.5)).w_full().rounded(px(12.)).bg(k.well).p_2().child(trace(
                     m.line.clone(),
                     c,
@@ -1450,10 +1709,12 @@ impl Shell {
             .child(
                 h_flex()
                     .gap_3()
+                    .flex_wrap()
                     .items_stretch()
                     .child(
                         v_flex()
                             .w(rems(13.))
+                            .flex_grow(1.)
                             .p_4()
                             .items_center()
                             .justify_center()
@@ -1473,6 +1734,7 @@ impl Shell {
                                         Button::new("take")
                                             .primary()
                                             .small()
+                                            .icon(icon(preset_icon(&best)))
                                             .label(format!("Use {best_name}"))
                                             .on_click(move |_, _, cx| {
                                                 let id = id.clone();
@@ -1483,8 +1745,12 @@ impl Shell {
                             }),
                     )
                     .child(
-                        card("Every preset on this connection", IconName::ListChecks, cx).flex_1().children(
-                            r.presets.iter().map(|v| {
+                        card("Every preset on this connection", IconName::ListChecks, cx)
+                            .flex_grow(8.)
+                            .flex_shrink(1.)
+                            .flex_basis(relative(0.6))
+                            .min_w(rems(20.))
+                            .children(r.presets.iter().map(|v| {
                                 h_flex()
                                     .gap_3()
                                     .text_sm()
@@ -1520,8 +1786,7 @@ impl Shell {
                                                 .child(format!("{:.1} holes/min", v.dropouts)),
                                         )
                                     })
-                            }),
-                        ),
+                            })),
                     ),
             )
             .child(
@@ -1531,7 +1796,7 @@ impl Shell {
                     cx,
                 )
                 .child(
-                    h_flex().gap_4().child(way("To here", &r.down, k.incoming)).child(way(
+                    h_flex().gap_4().flex_wrap().child(way("To here", &r.down, k.incoming)).child(way(
                         "From here",
                         &r.up,
                         k.accent,
@@ -1542,7 +1807,7 @@ impl Shell {
 
     // ---- Settings
 
-    fn settings(&self, cx: &mut Context<Self>) -> Div {
+    fn settings(&self, window: &Window, cx: &mut Context<Self>) -> Shelves {
         let c = config(cx).clone();
         let l = look(cx).clone();
         let k = skin(cx);
@@ -1551,37 +1816,40 @@ impl Shell {
                         all: Vec<(&'static str, Hsla)>,
                         now: String,
                         set: fn(&mut hub::Look, String)| {
-            h_flex().gap_2().children(all.into_iter().enumerate().map(move |(i, (name, color))| {
-                let on = now == name;
-                div()
-                    .id((id, i))
-                    .p(px(3.))
-                    .rounded_full()
-                    .border_2()
-                    .border_color(if on { k.accent } else { k.accent.opacity(0.) })
-                    .cursor_pointer()
-                    .child(
-                        div()
-                            .size(rems(1.5))
-                            .rounded_full()
-                            .bg(color)
-                            .border_1()
-                            .border_color(k.muted.opacity(0.35)),
-                    )
-                    .tip(name)
-                    .on_click(move |_, _, cx| edit_look(cx, |l| set(l, name.into())))
-            }))
+            h_flex().gap_2().flex_wrap().children(all.into_iter().enumerate().map(
+                move |(i, (name, color))| {
+                    let on = now == name;
+                    div()
+                        .id((id, i))
+                        .p(px(3.))
+                        .rounded_full()
+                        .border_2()
+                        .border_color(if on { k.accent } else { k.accent.opacity(0.) })
+                        .cursor_pointer()
+                        .child(
+                            div()
+                                .size(rems(1.5))
+                                .rounded_full()
+                                .bg(color)
+                                .border_1()
+                                .border_color(k.muted.opacity(0.35)),
+                        )
+                        .tip(name)
+                        .on_click(move |_, _, cx| edit_look(cx, |l| set(l, name.into())))
+                },
+            ))
         };
         let tone = |a: &(&'static str, u32, u32)| (a.0, rgb(if k.dark { a.1 } else { a.2 }).into());
-        v_flex()
-            .gap_3()
+        self.page(window, cx)
             .when_some(self.hub.read(cx).snap.update.clone(), |d, v| {
                 let new = row(
+                    IconName::Download,
                     format!("Version {v} is out"),
                     "Save it over the old one. All settings stay",
                     Button::new("update")
                         .small()
                         .primary()
+                        .icon(icon(IconName::Download))
                         .label("Get it")
                         .on_click(|_, _, cx| cx.open_url(zrstream_core::news::GET)),
                     cx,
@@ -1591,15 +1859,17 @@ impl Shell {
             .child(
                 card("Look", IconName::Palette, cx)
                     .child(row(
+                        IconName::SunMoon,
                         "Light or dark",
                         "",
                         segmented(
                             "mood",
                             [
-                                (Mood::System, "System".into()),
-                                (Mood::Light, "Light".into()),
-                                (Mood::Dark, "Dark".into()),
-                            ],
+                                (Mood::System, IconName::Monitor, "System"),
+                                (Mood::Light, IconName::Sun, "Light"),
+                                (Mood::Dark, IconName::Moon, "Dark"),
+                            ]
+                            .map(faced),
                             l.mood,
                             cx,
                             |v, _, cx| edit_look(cx, |l| l.mood = v),
@@ -1607,6 +1877,7 @@ impl Shell {
                         cx,
                     ))
                     .child(row(
+                        IconName::Palette,
                         "Colour",
                         "",
                         swatches("accent", ACCENTS.iter().map(tone).collect(), l.accent.clone(), |l, v| {
@@ -1615,18 +1886,18 @@ impl Shell {
                         cx,
                     ))
                     .child(row(
+                        IconName::AudioWaveform,
                         "Sound as",
                         "In the picture on Home",
                         segmented(
                             "visual",
                             VISUALS.map(|v| {
-                                let name = match v {
-                                    Visual::Waves => "Waves",
-                                    Visual::Bars => "Bars",
-                                    Visual::Dots => "Dots",
-                                    Visual::Calm => "Still",
-                                };
-                                (v, name.into())
+                                faced(match v {
+                                    Visual::Waves => (v, IconName::AudioWaveform, "Waves"),
+                                    Visual::Bars => (v, IconName::ChartNoAxesColumn, "Bars"),
+                                    Visual::Dots => (v, IconName::Grip, "Dots"),
+                                    Visual::Calm => (v, IconName::Minus, "Still"),
+                                })
                             }),
                             l.visual,
                             cx,
@@ -1636,6 +1907,7 @@ impl Shell {
                     ))
                     .when(lv >= Level::More, |d| {
                         d.child(row(
+                            IconName::PaintBucket,
                             "Background",
                             "",
                             swatches("base", BASES.iter().map(tone).collect(), l.base.clone(), |l, v| {
@@ -1644,11 +1916,13 @@ impl Shell {
                             cx,
                         ))
                         .child(row(
+                            IconName::AppWindow,
                             "Window",
                             "",
                             segmented(
                                 "window",
-                                [(false, "Solid".into()), (true, "Frosted".into())],
+                                [(false, IconName::Square, "Solid"), (true, IconName::Snowflake, "Frosted")]
+                                    .map(faced),
                                 l.frosted,
                                 cx,
                                 |v, _, cx| edit_look(cx, |l| l.frosted = v),
@@ -1656,6 +1930,7 @@ impl Shell {
                             cx,
                         ))
                         .child(row(
+                            IconName::Scaling,
                             "Size",
                             format!("{:.0} %", l.scale * 100.),
                             h_flex()
@@ -1671,6 +1946,7 @@ impl Shell {
                             cx,
                         ))
                         .child(row(
+                            IconName::Activity,
                             "Motion",
                             "Off saves a little power",
                             switch("motion", l.animations, |v, _, cx| edit_look(cx, |l| l.animations = v)),
@@ -1681,18 +1957,21 @@ impl Shell {
             .child(
                 card("This computer", IconName::Monitor, cx)
                     .child(row(
+                        IconName::Tag,
                         "Name",
                         "What other devices see",
                         div().w(rems(14.)).child(Input::new(&self.name)),
                         cx,
                     ))
                     .child(row(
+                        IconName::Eye,
                         "Let others find it",
                         "Off: only by address or code",
                         switch("visible", c.visible, |v, _, cx| edit(cx, |c| c.visible = v)),
                         cx,
                     ))
                     .child(row(
+                        IconName::RefreshCw,
                         "Reconnect",
                         "When the connection breaks",
                         switch("reconnect", c.reconnect, |v, _, cx| edit(cx, |c| c.reconnect = v)),
@@ -1700,12 +1979,14 @@ impl Shell {
                     ))
                     .when(crate::tray::THERE, |d| {
                         d.child(row(
+                            IconName::Moon,
                             "Go on in the background",
                             "Closing the window leaves an icon beside the clock",
                             switch("tray", l.tray, |v, _, cx| edit_look(cx, |l| l.tray = v)),
                             cx,
                         ))
                         .child(row(
+                            IconName::Power,
                             "Start with Windows",
                             "Out of sight, as the icon beside the clock",
                             // Without the icon it would come up with its window every time.
@@ -1718,6 +1999,7 @@ impl Shell {
                     }),
             )
             .when(lv >= Level::More && float::THERE, |d| d.child(self.floating(cx)))
+            .when(lv >= Level::More && osd::THERE, |d| d.child(self.volume_panel(cx)))
             .when(lv >= Level::More && keys::THERE, |d| d.child(self.shortcuts(cx)))
             .when(!c.friends.is_empty(), |d| {
                 d.child(card("Known devices", IconName::ShieldCheck, cx).children(c.friends.iter().map(
@@ -1746,6 +2028,7 @@ impl Shell {
                                 Button::new(SharedString::from(format!("forget-{}", f.id)))
                                     .small()
                                     .ghost()
+                                    .icon(icon(IconName::Trash))
                                     .label("Forget")
                                     .on_click(move |_, _, cx| {
                                         send(cx, Command::Forget { id: forget.clone() })
@@ -1757,6 +2040,7 @@ impl Shell {
             .child(
                 card("About", IconName::Info, cx)
                     .child(row(
+                        IconName::Info,
                         "zrStream",
                         format!(
                             "Version {}. Free, no account, no ads, your sound never leaves your network",
@@ -1764,26 +2048,32 @@ impl Shell {
                         ),
                         Button::new("page")
                             .small()
+                            .icon(icon(IconName::ExternalLink))
                             .label("Project page")
                             .on_click(|_, _, cx| cx.open_url(env!("CARGO_PKG_REPOSITORY"))),
                         cx,
                     ))
                     .child(row(
+                        IconName::BellRing,
                         "Say when there is a new version",
                         "Asks GitHub once a day, and tells it nothing about you",
                         switch("updates", c.updates, |v, _, cx| edit(cx, |c| c.updates = v)),
                         cx,
                     ))
                     .child(row(
+                        IconName::Footprints,
                         "First steps",
                         "The welcome from the start",
-                        Button::new("steps").small().label("Show").on_click(cx.listener(|this, _, _, cx| {
-                            this.step = 0;
-                            cx.defer(|cx| edit_look(cx, |l| l.seen_welcome = false));
-                        })),
+                        Button::new("steps").small().icon(icon(IconName::Play)).label("Show").on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.step = 0;
+                                cx.defer(|cx| edit_look(cx, |l| l.seen_welcome = false));
+                            }),
+                        ),
                         cx,
                     ))
                     .child(row(
+                        IconName::Video,
                         "Video",
                         "Not there yet, it is on the roadmap",
                         Switch::new("video").checked(false).disabled(true),
@@ -1796,8 +2086,10 @@ impl Shell {
     fn floating(&self, cx: &mut Context<Self>) -> Div {
         let k = skin(cx);
         let f = look(cx).float.clone();
-        let chip = |id: String, name: SharedString, on: bool, set: Rc<dyn Fn(&mut float::Float)>| {
-            div()
+        type Set = Rc<dyn Fn(&mut float::Float)>;
+        let chip = |id: String, i: Option<IconName>, name: SharedString, on: bool, set: Set| {
+            h_flex()
+                .gap_1p5()
                 .id(SharedString::from(format!("float-{id}")))
                 .px_3()
                 .py(px(4.))
@@ -1807,101 +2099,97 @@ impl Shell {
                 .bg(if on { k.accent } else { k.raised })
                 .text_color(if on { k.on_accent } else { k.muted })
                 .when(!on, |d| d.hover(|d| d.text_color(k.text)))
+                .children(i.map(|i| icon(i).size(rems(0.95))))
                 .child(name)
                 .on_click(move |_, _, cx| edit_look(cx, |l| set(&mut l.float)))
                 .test_support()
                 .into_any_element()
         };
         let parts = PARTS.map(|(id, name)| {
-            chip(id.into(), name.into(), f.has(id), Rc::new(move |f| float::flip(&mut f.parts, id)))
+            chip(
+                id.into(),
+                Some(part_icon(id)),
+                name.into(),
+                f.has(id),
+                Rc::new(move |f| float::flip(&mut f.parts, id)),
+            )
         });
         let quick: Vec<_> = float::presets(config(cx))
             .into_iter()
             .map(|(id, name)| {
                 let on = f.quick.contains(&id);
                 let key = format!("quick-{id}");
-                chip(key, name.into(), on, Rc::new(move |f| float::flip(&mut f.quick, &id)))
+                chip(
+                    key,
+                    Some(preset_icon(&id)),
+                    name.into(),
+                    on,
+                    Rc::new(move |f| float::flip(&mut f.quick, &id)),
+                )
             })
             .collect();
-        let several = |name: &'static str, help: &'static str, all: Vec<AnyElement>| {
-            v_flex()
-                .gap_2()
-                .child(
-                    v_flex()
-                        .child(div().text_sm().child(name))
-                        .when(!help.is_empty(), |d| d.child(div().text_xs().text_color(k.muted).child(help))),
-                )
-                .child(h_flex().flex_wrap().gap_2().children(all))
-        };
-        // A small screen with six places to click.
-        let places = div().p(px(3.)).rounded(px(10.)).bg(k.raised).child(v_flex().gap(px(3.)).children(
-            (0..2).map(|y| {
-                h_flex().gap(px(3.)).children((0..3).map(|x| {
-                    let (at, now) = (y * 3 + x, f.place);
-                    div()
-                        .id(("float-place", at))
-                        .w(rems(2.6))
-                        .h(rems(1.5))
-                        .rounded(px(7.))
-                        .cursor_pointer()
-                        .map(
-                            |d| {
-                                if at == now {
-                                    d.bg(k.accent)
-                                } else {
-                                    d.hover(|d| d.bg(k.muted.opacity(0.3)))
-                                }
-                            },
-                        )
-                        .tip(["Top left", "Top", "Top right", "Bottom left", "Bottom", "Bottom right"][at])
-                        .on_click(move |_, _, cx| edit_look(cx, |l| l.float.place = at))
-                        .test_support()
-                }))
-            }),
-        ));
+        let several =
+            |i: IconName, name: &'static str, help: &'static str, all: Vec<AnyElement>| {
+                v_flex()
+                    .gap_2()
+                    .child(h_flex().gap_3().child(icon(i).size(rems(1.05)).text_color(k.muted)).child(
+                        v_flex().child(div().text_sm().child(name)).when(!help.is_empty(), |d| {
+                            d.child(div().text_xs().text_color(k.muted).child(help))
+                        }),
+                    ))
+                    .child(h_flex().flex_wrap().gap_2().children(all))
+            };
         let usual = float::Float::default();
-        let slider = |id: &'static str, s: &Entity<SliderState>, now: f32, usual: f32| {
-            let state = s.clone();
-            h_flex()
-                .gap_2()
-                .child(reset(id, (now - usual).abs() > 1e-3, cx, move |window, cx| {
-                    state.update(cx, |s, cx| s.set_value(usual * 100., window, cx));
-                    edit_look(cx, |l| {
-                        let f = &mut l.float;
-                        *(if id == "float-size" { &mut f.size } else { &mut f.back }) = usual;
-                    });
-                }))
-                .child(div().w(rems(12.)).child(Slider::new(s)))
-        };
         let rows = v_flex()
             .gap_3()
-            .child(several("Also show", "", parts.into()))
+            .child(several(IconName::ListChecks, "Also show", "", parts.into()))
             .child(several(
+                IconName::Zap,
                 "Quick presets",
                 "Go through these with the shortcut Next preset, also in a game",
                 quick,
             ))
             .child(row(
+                IconName::MousePointerClick,
                 "Click it for the next preset",
                 "Off: clicks go to what is below",
                 switch("float-clicks", f.clicks, |v, _, cx| edit_look(cx, |l| l.float.clicks = v)),
                 cx,
             ))
-            .child(row("Place", "On the screen of the window in front", places, cx))
             .child(row(
-                "Colour",
-                "",
-                segmented("float-tint", TINTS.map(|(t, n)| (t, n.into())), f.tint, cx, |v, _, cx| {
-                    edit_look(cx, |l| l.float.tint = v)
-                }),
+                IconName::MapPin,
+                "Place",
+                "On the screen of the window in front",
+                places("float-place", f.place, |l, at| l.float.place = at, cx),
                 cx,
             ))
             .child(row(
+                IconName::Palette,
+                "Colour",
+                "",
+                segmented(
+                    "float-tint",
+                    TINTS.map(|(t, n)| {
+                        let i = match t {
+                            float::Tint::Delay => IconName::Gauge,
+                            float::Tint::Accent => IconName::Palette,
+                            float::Tint::White => IconName::Circle,
+                        };
+                        faced((t, i, n))
+                    }),
+                    f.tint,
+                    cx,
+                    |v, _, cx| edit_look(cx, |l| l.float.tint = v),
+                ),
+                cx,
+            ))
+            .child(row(
+                IconName::Shapes,
                 "Shape",
                 "",
                 segmented(
                     "float-shape",
-                    [(false, "Stacked".into()), (true, "One line".into())],
+                    [(false, IconName::Rows3, "Stacked"), (true, IconName::Minus, "One line")].map(faced),
                     f.flat,
                     cx,
                     |v, _, cx| edit_look(cx, |l| l.float.flat = v),
@@ -1909,25 +2197,114 @@ impl Shell {
                 cx,
             ))
             .child(row(
+                IconName::Scaling,
                 "Size",
                 format!("{:.0} %", f.size * 100.),
-                slider("float-size", &self.float_size, f.size, usual.size),
+                measure("float-size", &self.float_size, f.size, usual.size, cx),
                 cx,
             ))
             .child(row(
+                IconName::Contrast,
                 "Dark behind it",
                 format!("{:.0} %", f.back * 100.),
-                slider("float-back", &self.float_back, f.back, usual.back),
+                measure("float-back", &self.float_back, f.back, usual.back, cx),
                 cx,
             ));
         card("Floating numbers", IconName::Gauge, cx)
             .child(row(
+                IconName::PictureInPicture2,
                 "Show the delay on top",
                 "Over every program, also games. If a game hides it, set that game to borderless",
                 switch("float", f.on, |v, _, cx| edit_look(cx, |l| l.float.on = v)),
                 cx,
             ))
             .when(f.on, |d| d.child(reveal("float-rows", rows, cx)))
+    }
+
+    /// How loud it is now, over everything else, when that changes.
+    fn volume_panel(&self, cx: &mut Context<Self>) -> Div {
+        let (o, usual) = (look(cx).osd.clone(), osd::Osd::default());
+        let rows = v_flex()
+            .gap_3()
+            .child(row(
+                IconName::Shapes,
+                "Shape",
+                "",
+                segmented(
+                    "osd-shape",
+                    SHAPES.map(|(s, n)| {
+                        let i = match s {
+                            osd::Shape::Bar => IconName::RectangleHorizontal,
+                            osd::Shape::Tall => IconName::RectangleVertical,
+                            osd::Shape::Ring => IconName::Circle,
+                        };
+                        faced((s, i, n))
+                    }),
+                    o.shape,
+                    cx,
+                    |v, _, cx| edit_look(cx, |l| l.osd.shape = v),
+                ),
+                cx,
+            ))
+            .child(row(
+                IconName::MapPin,
+                "Place",
+                "On the screen of the window in front",
+                places("osd-place", o.place, |l, at| l.osd.place = at, cx),
+                cx,
+            ))
+            .child(row(
+                IconName::Palette,
+                "Colour",
+                "",
+                segmented(
+                    "osd-tint",
+                    [(true, IconName::Palette, "Accent"), (false, IconName::Circle, "White")].map(faced),
+                    o.accent,
+                    cx,
+                    |v, _, cx| edit_look(cx, |l| l.osd.accent = v),
+                ),
+                cx,
+            ))
+            .when(o.shape != osd::Shape::Tall, |d| {
+                d.child(row(
+                    IconName::Tag,
+                    "Say whose volume it is",
+                    "This computer, or the device that plays its sound",
+                    switch("osd-name", o.name, |v, _, cx| edit_look(cx, |l| l.osd.name = v)),
+                    cx,
+                ))
+            })
+            .child(row(
+                IconName::Scaling,
+                "Size",
+                format!("{:.0} %", o.size * 100.),
+                measure("osd-size", &self.osd_size, o.size, usual.size, cx),
+                cx,
+            ))
+            .child(row(
+                IconName::Contrast,
+                "Dark behind it",
+                format!("{:.0} %", o.back * 100.),
+                measure("osd-back", &self.osd_back, o.back, usual.back, cx),
+                cx,
+            ))
+            .child(row(
+                IconName::Timer,
+                "Stays for",
+                format!("{} s", (o.stays * 100.).round() / 100.),
+                measure("osd-stays", &self.osd_stays, o.stays, usual.stays, cx),
+                cx,
+            ));
+        card("Volume panel", IconName::Volume2, cx)
+            .child(row(
+                IconName::PictureInPicture2,
+                "Show the volume when it changes",
+                "Over every program. The one of Windows may show up as well",
+                switch("osd", o.on, |v, _, cx| edit_look(cx, |l| l.osd.on = v)),
+                cx,
+            ))
+            .when(o.on, |d| d.child(reveal("osd-rows", rows, cx)))
     }
 
     /// Keys that work while another program is in front.
@@ -1938,7 +2315,15 @@ impl Shell {
         let set = look(cx).keys.clone();
         let rows: Vec<Div> = keys::ACTS
             .into_iter()
-            .map(|(_, id, name, help)| {
+            .map(|(act, id, name, help)| {
+                let i = match act {
+                    keys::Act::Pause => IconName::Pause,
+                    keys::Act::Mic => IconName::MicOff,
+                    keys::Act::Record => IconName::CircleDot,
+                    keys::Act::Float => IconName::Gauge,
+                    keys::Act::Preset => IconName::SlidersHorizontal,
+                    keys::Act::Window => IconName::AppWindow,
+                };
                 let now = set.get(id).cloned();
                 let help = match &now {
                     _ if pressing == Some(id) => "Esc leaves it as it is",
@@ -1983,10 +2368,14 @@ impl Shell {
                     let focus = self.press.clone();
                     h_flex()
                         .gap_1()
-                        .child(Button::new(choose).small().label(label).on_click(move |_, window, cx| {
-                            press_keys(Some(id), cx);
-                            focus.focus(window, cx);
-                        }))
+                        .child(
+                            Button::new(choose).small().icon(icon(IconName::Keyboard)).label(label).on_click(
+                                move |_, window, cx| {
+                                    press_keys(Some(id), cx);
+                                    focus.focus(window, cx);
+                                },
+                            ),
+                        )
                         .when(now.is_some(), |d| {
                             let clear = SharedString::from(format!("no-keys-{id}"));
                             d.child(Button::new(clear).small().ghost().icon(icon(IconName::X)).on_click(
@@ -1999,7 +2388,7 @@ impl Shell {
                         })
                         .into_any_element()
                 };
-                row(name, help, control, cx)
+                row(i, name, help, control, cx)
             })
             .collect();
         card("Shortcuts", IconName::Keyboard, cx)
@@ -2024,6 +2413,7 @@ impl Shell {
         };
         let card = v_flex()
             .w(rems(25.))
+            .max_w_full()
             .p_6()
             .gap_3()
             .items_center()
@@ -2065,24 +2455,70 @@ impl Shell {
                 h_flex()
                     .pt_2()
                     .gap_2()
-                    .child(Button::new("no").label("No").on_click(answer(false, false)))
+                    .child(
+                        Button::new("no").icon(icon(IconName::X)).label("No").on_click(answer(false, false)),
+                    )
                     .when(a.source.is_some(), |d| {
-                        d.child(Button::new("always").label("Always").on_click(answer(true, true)))
+                        d.child(
+                            Button::new("always")
+                                .icon(icon(IconName::CheckCheck))
+                                .label("Always")
+                                .on_click(answer(true, true)),
+                        )
                     })
-                    .child(Button::new("yes").primary().label("Yes").on_click(answer(true, false))),
+                    .child(
+                        Button::new("yes")
+                            .primary()
+                            .icon(icon(IconName::Check))
+                            .label("Yes")
+                            .on_click(answer(true, false)),
+                    ),
             );
-        div()
-            .id("question")
-            .absolute()
-            .inset_0()
-            .occlude()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(black().opacity(0.5))
-            .child(reveal(SharedString::from(format!("ask-{id}")), div().child(card), cx))
-            .into_any_element()
+        self.over(format!("ask-{id}"), div().child(card), cx).into_any_element()
     }
+}
+
+/// A small screen with six places to click.
+fn places(id: &'static str, now: usize, set: fn(&mut hub::Look, usize), cx: &App) -> Div {
+    let k = skin(cx);
+    div().p(px(3.)).rounded(px(10.)).bg(k.raised).child(v_flex().gap(px(3.)).children((0..2).map(|y| {
+        h_flex().gap(px(3.)).children((0..3).map(|x| {
+            let at = y * 3 + x;
+            div()
+                .id((id, at))
+                .w(rems(2.6))
+                .h(rems(1.5))
+                .rounded(px(7.))
+                .cursor_pointer()
+                .map(|d| match at == now {
+                    true => d.bg(k.accent),
+                    false => d.hover(|d| d.bg(k.muted.opacity(0.3))),
+                })
+                .tip(["Top left", "Top", "Top right", "Bottom left", "Bottom", "Bottom right"][at])
+                .on_click(move |_, _, cx| edit_look(cx, |l| set(l, at)))
+                .test_support()
+        }))
+    })))
+}
+
+/// A slider for how something looks, in hundredths, and before it a way back once it was moved.
+fn measure(id: &'static str, s: &Entity<SliderState>, now: f32, usual: f32, cx: &App) -> Div {
+    let state = s.clone();
+    h_flex()
+        .gap_2()
+        .child(reset(id, (now - usual).abs() > 1e-3, cx, move |window, cx| {
+            state.update(cx, |s, cx| s.set_value(usual * 100., window, cx));
+            edit_look(cx, |l| {
+                *match id {
+                    "float-size" => &mut l.float.size,
+                    "float-back" => &mut l.float.back,
+                    "osd-size" => &mut l.osd.size,
+                    "osd-back" => &mut l.osd.back,
+                    _ => &mut l.osd.stays,
+                } = usual;
+            });
+        }))
+        .child(div().w(rems(12.)).child(Slider::new(s)))
 }
 
 /// Wait for the keys of this shortcut, or for none.
@@ -2246,7 +2682,9 @@ fn ring(share: f32, color: Hsla, rest: Hsla, score: u32) -> impl IntoElement {
 }
 
 /// Choose a speaker or microphone from a menu.
+#[allow(clippy::too_many_arguments)]
 fn device_row(
+    i: IconName,
     name: impl Into<SharedString>,
     help: impl Into<SharedString>,
     id: &'static str,
@@ -2281,23 +2719,30 @@ fn device_row(
         }
         m
     });
-    row(name, help, div().max_w(rems(18.)).child(button), cx)
+    row(i, name, help, div().max_w(rems(18.)).child(button), cx)
 }
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let k = skin(cx);
         window.set_rem_size(px(16. * look(cx).scale));
+        self.room = Room::of(window.viewport_size().width / window.rem_size(), self.page == Page::Home);
+        let (room, seen) = (self.room, look(cx).seen_welcome);
+        self.stage.update(cx, |s, _| {
+            let pad = if room.narrow { 1.5 } else { 2.5 };
+            s.room = if seen { room.page - pad } else { (room.page + 3.).min(56.) - pad };
+        });
         let ask = self.hub.read(cx).snap.asks.first().cloned();
         let page = match self.page {
-            Page::Home => self.home(cx),
-            Page::Sound => self.sound(cx),
-            Page::Quality => self.quality(cx),
-            Page::Test => self.test(cx),
-            Page::Settings => self.settings(cx),
+            Page::Home => self.home(window, cx),
+            Page::Sound => self.sound(window, cx),
+            Page::Quality => self.quality(window, cx),
+            Page::Test => self.test(window, cx),
+            Page::Settings => self.settings(window, cx),
         };
         let key = SharedString::from(format!("{:?}", self.page));
         // At another level a page is another page. The first one shows its changes piece by piece.
+        let naming = self.renaming.is_some().then(|| self.name_card(cx));
         let shown = match self.page {
             Page::Home => key.clone(),
             _ => SharedString::from(format!("{key}-{:?}", level(cx))),
@@ -2328,16 +2773,14 @@ impl Render for Shell {
                     .gap_3()
                     .px_3()
                     .pb_3()
-                    .child(self.rail(cx))
-                    .when(self.page == Page::Home, |d| d.child(self.devices(cx)))
-                    .child(
-                        div().id(key.clone()).flex_1().min_w_0().h_full().overflow_y_scroll().child(reveal(
-                            shown,
-                            div().w_full().max_w(rems(66.)).mx_auto().child(page),
-                            cx,
-                        )),
-                    ),
+                    .when(!room.narrow, |d| d.child(self.rail(cx)))
+                    .when(room.aside, |d| d.child(self.devices(cx)))
+                    .child(div().id(key.clone()).flex_1().min_w_0().h_full().overflow_y_scroll().child(
+                        reveal(shown, div().w_full().max_w(rems(room.page)).mx_auto().child(page), cx),
+                    )),
             )
+            .when(room.narrow, |d| d.child(div().px_3().pb_2().child(self.rail(cx))))
+            .children(naming)
             .children(ask.map(|a| self.question(&a, cx)))
     }
 }

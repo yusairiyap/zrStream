@@ -82,7 +82,7 @@ data class Config(
     val name: String = "", val level: Level = Level.BASIC, val music: String = "auto", val voice: String = "voice",
     val own: List<Own> = emptyList(), val sound: SoundConfig = SoundConfig(), val mic: MicConfig = MicConfig(),
     val speaker: String? = null, val microphone: String? = null, val capture: String? = null,
-    val micSpeaker: String? = null, val muteHere: Boolean = false, val visible: Boolean = true,
+    val micSpeaker: String? = null, val muteHere: Boolean = false, val muteAfter: Boolean = false, val visible: Boolean = true,
     val reconnect: Boolean = true, val port: Int = 47801, val friends: List<Friend> = emptyList(),
     val updates: Boolean = true, val told: String = "",
     val look: Map<String, JsonElement> = emptyMap(),
@@ -200,6 +200,8 @@ data class Look(
     val mood: Mood = Mood.SYSTEM,
     /** An accent's name, or "You" for the colours of the wallpaper. */
     val accent: String = "Ember",
+    /** What the greys lean towards, by name, or "You". Nothing: what goes with the accent. */
+    val base: String = "",
     val visual: Visual = Visual.WAVES, val motion: Boolean = true, val haptics: Boolean = true,
     val mode: Mode = Mode.HEAR,
     /** Stay in the notifications, so others can connect while the app is closed. */

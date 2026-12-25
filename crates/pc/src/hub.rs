@@ -1,6 +1,7 @@
 //! What the whole window looks at: the engine, a fresh picture of it, and the settings.
 
 use crate::float::Float;
+use crate::osd::Osd;
 use crate::ui::*;
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -153,6 +154,7 @@ pub struct Look {
     /// Shortcuts that work everywhere, by what they do. See keys.rs.
     pub keys: BTreeMap<String, String>,
     pub float: Float,
+    pub osd: Osd,
 }
 
 impl Default for Look {
@@ -170,6 +172,7 @@ impl Default for Look {
             seen_welcome: false,
             keys: BTreeMap::new(),
             float: Float::default(),
+            osd: Osd::default(),
         }
     }
 }
@@ -187,7 +190,7 @@ impl Look {
             "visual": at(VISUALS.iter().position(|m| *m == self.visual)),
             "mode": at(MODES.iter().position(|m| *m == self.mode)),
             "seen_welcome": self.seen_welcome, "keys": self.keys,
-            "float": self.float.to_json(),
+            "float": self.float.to_json(), "osd": self.osd.to_json(),
         })
     }
 
@@ -205,6 +208,7 @@ impl Look {
         flag("seen_welcome", &mut l.seen_welcome);
         l.keys = serde_json::from_value(v["keys"].clone()).unwrap_or_default();
         l.float = Float::of(&v["float"]);
+        l.osd = Osd::of(&v["osd"]);
         l.scale = v["scale"].as_f64().map_or(1., |s| (s as f32).clamp(0.8, 1.6));
         l.mood = MOODS.get(index("mood")).copied().unwrap_or_default();
         l.visual = VISUALS.get(index("visual")).copied().unwrap_or_default();
@@ -399,7 +403,10 @@ pub fn follow(cx: &mut App) {
                         cx.notify();
                     }
                     #[cfg(windows)]
+                    crate::quiet::STAY.store(h.config.mute_after, std::sync::atomic::Ordering::Relaxed);
+                    #[cfg(windows)]
                     if let Some(l) = h.hearer() {
+                        crate::osd::other(&l.name);
                         crate::quiet::show(l.their_volume.unwrap_or(1.));
                     }
                 })

@@ -59,6 +59,8 @@ pub struct Config {
     pub mic_speaker: Option<String>,
     /// Silence the speakers here while their sound goes elsewhere.
     pub mute_here: bool,
+    /// And leave them silent afterwards.
+    pub mute_after: bool,
     pub visible: bool,
     /// Try again when the connection breaks.
     pub reconnect: bool,
@@ -88,6 +90,7 @@ impl Default for Config {
             capture: None,
             mic_speaker: None,
             mute_here: false,
+            mute_after: false,
             visible: true,
             reconnect: true,
             port: crate::wire::PORT,
@@ -142,6 +145,11 @@ impl Config {
                 }
             } else if self.own.len() < 50 {
                 let name = if name.is_empty() { "Mine".into() } else { name };
+                // Both devices made one out of the same preset. The newer one takes its place.
+                if let Some(old) = self.own.iter().rposition(|o| o.name == name && is_usual(&name)) {
+                    let old = self.own.remove(old).id;
+                    self.instead(&old, id);
+                }
                 self.own.push(Own { id: id.clone(), name, tuning: lane.tuning });
             } else {
                 return;
@@ -151,18 +159,34 @@ impl Config {
         mine.clone_from(id);
     }
 
+    /// Whatever used the first preset uses the second.
+    fn instead(&mut self, old: &str, new: &str) {
+        for used in [&mut self.music, &mut self.voice] {
+            if used == old {
+                *used = new.into();
+            }
+        }
+    }
+
+    /// Without this preset, which may be in use.
+    pub fn remove_own(&mut self, id: &str) {
+        self.own.retain(|o| o.id != id);
+        for (used, usual) in [(&mut self.music, "auto"), (&mut self.voice, "voice")] {
+            if used == id {
+                *used = usual.into();
+            }
+        }
+    }
+
     /// Names that count up are the same on two devices, but mean something else on each.
     fn name_apart(&mut self) {
-        for o in &mut self.own {
+        for i in 0..self.own.len() {
+            let o = &mut self.own[i];
             let n = o.id.strip_prefix(CUSTOM).and_then(|n| n.strip_prefix('-')).unwrap_or_default();
             if n.len() < 4 && n.parse::<u32>().is_ok() {
                 let new = new_id();
-                for used in [&mut self.music, &mut self.voice] {
-                    if *used == o.id {
-                        used.clone_from(&new);
-                    }
-                }
-                o.id = new;
+                let old = std::mem::replace(&mut o.id, new.clone());
+                self.instead(&old, &new);
             }
         }
     }
@@ -175,17 +199,31 @@ impl Config {
         self.friends.iter_mut().find(|f| f.id == id)
     }
 
-    /// The person's own version of a preset, made when there is none yet.
+    /// The person's own version of a preset, starting out the same. There is one of each: starting
+    /// anew from a preset takes the place of the last one, unless that got a name of its own.
     pub fn make_own(&mut self, from: &str) -> String {
         if let Some(o) = self.own.iter().find(|o| o.id == from) {
             return o.id.clone();
         }
         let tuning = self.tuning(from);
+        let name = preset(from).map_or("Mine".into(), |p| usual_name(p.name));
+        if let Some(o) = self.own.iter_mut().rfind(|o| o.name == name) {
+            o.tuning = tuning;
+            return o.id.clone();
+        }
         let id = new_id();
-        let name = preset(from).map_or("Mine".into(), |p| format!("My {}", p.name.to_lowercase()));
         self.own.push(Own { id: id.clone(), name, tuning });
         id
     }
+}
+
+/// What someone's version of a preset is called at first.
+fn usual_name(of: &str) -> String {
+    format!("My {}", of.to_lowercase())
+}
+
+fn is_usual(name: &str) -> bool {
+    PRESETS.iter().any(|p| usual_name(p.name) == name)
 }
 
 /// For a preset someone made. No other device has the same one.
@@ -268,6 +306,18 @@ mod tests {
         assert_eq!(other.own[0].name, "My gaming");
         other.adopt(&Config::default().lane(Source::System));
         assert_eq!((&*other.music, other.own.len()), ("auto", 1));
+        // One of each, whichever device it was made on, until it gets a name.
+        let mut c = Config::default();
+        c.music = c.make_own("game");
+        c.own[0].tuning.buffer_ms = 9;
+        c.voice = c.music.clone();
+        assert_eq!((c.make_own("game"), c.own[0].tuning), (c.own[0].id.clone(), from("game")));
+        c.adopt(&again.lane(Source::System));
+        assert_eq!((c.own.len(), &c.music, &c.voice), (1, &again.music, &again.music));
+        c.own[0].name = "For the car".into();
+        assert!(c.make_own("game") != c.music && c.own.len() == 2);
+        c.remove_own(&again.music);
+        assert_eq!((&*c.music, &*c.voice, c.own.len()), ("auto", "voice", 1));
         // Two devices counted up on their own.
         let mut old = Config { music: "custom-1".into(), ..Config::default() };
         old.own.push(Own { id: "custom-1".into(), name: "x".into(), tuning: Tuning::default() });

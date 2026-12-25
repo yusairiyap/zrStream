@@ -9,8 +9,8 @@ The first one. Sound between your PCs, phones and tablets, both ways and in any 
 - **Hear the PC on the phone**, use the phone as the PC's microphone, play the phone's sound on the PC, or both at once as a headset.
 - **Between phones and tablets too**, without a PC. Each shows a code the other can scan, and always asks before it lets others hear it.
 - **Little delay, few dropouts.** The buffer follows your network, clocks that differ are evened out, and what gets lost is asked for again or hidden. It learns from each hole, and only Gaming and Voice ever cut something out to catch up.
-- **Seven presets**: Auto, Gaming, Movies, Hi-Fi (24 bit, uncompressed), Voice, Rock solid and Battery saver. Change anything and it becomes your own.
-- **Sounds as in other apps**: Hi-Fi goes through the phone's own sound effects, such as Dolby, and any preset can. From Windows 11 the sound is taken before the effects of the PC's speaker. It is taken at the rate that speaker runs at, as Windows' own way of changing it adds a soft crackle.
+- **Seven presets**: Auto, Gaming, Movies, Hi-Fi (24 bit, uncompressed), Voice, Rock solid and Battery saver. Change anything and it becomes your own: right click it, or hold it on Android, to rename or remove it.
+- **Sounds as in other apps**: Hi-Fi goes through the phone's own sound effects, such as Dolby, and any preset can. From Windows 11 the sound is taken before the effects of the PC's speaker. It is taken at the rate that speaker runs at, as Windows' own way of changing it adds a soft crackle. Tiny holes that Windows itself leaves in it are filled before it is sent.
 - **Set it from either end**: a preset, the equaliser or balance changed on one device changes on the other.
 - **A connection test** that plays your network back against every preset, then says which one to use. Nothing needs to play for it.
 - **Connect any way**: same Wi-Fi, the phone's hotspot, a Wi-Fi the phone makes just for this, USB tethering, a USB cable with debugging, LAN or VPN. Devices find each other, or scan a code.
@@ -19,13 +19,17 @@ The first one. Sound between your PCs, phones and tablets, both ways and in any 
 - **Equaliser, balance, noise removal** for the microphone, and a noise gate.
 - **Basic, More or Power**: from one button to every knob there is.
 - **Controls in the notifications**, on the lock screen, on headphones and in the quick settings.
-- **Phones and tablets**, light, dark or black, in seven colours or those of your wallpaper.
+- **Phones and tablets**, light, dark or black, in seven colours or those of your wallpaper, on a background you choose.
 - **Records to a file**: what comes in and what goes out, in your music folder. The other side sees that it is recorded.
 - **Shortcuts on the PC** that work in any program: pause, mute the microphone, record, next preset, floating numbers, open or hide the window. You choose the keys.
-- **Floating numbers**: the delay on top of every program or app, also games, with dropouts, jitter, a graph and more if you like. Choose the place, size and colours. A tap, a click or a shortcut goes to the next of your quick presets.
+- **Floating numbers**: the delay on top of every program or app, also games, with dropouts, jitter, a graph and more if you like. Choose the place, colours and size, down to very small. A tap, a click or a shortcut goes to the next of your quick presets.
 - **Starts with Windows** if you like, as an icon beside the clock.
 - **Mute the microphone** from Home, whether it is yours or the one you hear.
-- **Quiet here while sending**: the PC's speakers stay silent, and its volume keys and slider set how loud the other device plays, as if that was its speaker.
+- **Quiet here while sending**: the PC's speakers stay silent, and its volume keys and slider set how loud the other device plays, as if that was its speaker. *Stay silent afterwards* keeps it that way when the connection ends.
+- **A volume panel on the PC**, if you like: whenever the volume changes, a bar, a column or a ring fades in where you want it.
+- **Fits any window**: one narrow column with the pages below, or two columns side by side on a big screen.
+- **Dropouts count from zero** with each preset, so you see what the new one does.
+- **An icon with every setting and button**, the same ones in both apps.
 - **Sliders have a way back**: a small button appears once one is moved.
 - **Says when there is a new version.** It asks GitHub once a day, and can be switched off.
 - **It says why there is no sound**, on both screens: an app that does not let itself be heard (Spotify, most video services), a speaker that does not open, a question that waits for a yes. And it tries again by itself.

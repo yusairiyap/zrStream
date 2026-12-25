@@ -15,8 +15,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material.icons.rounded.HourglassFull
 import androidx.compose.material.icons.rounded.NetworkCheck
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Replay
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearWavyProgressIndicator
@@ -69,8 +74,8 @@ fun Test() {
         }
         Show(running == null && link == null) { Text("Connect to a device first.", style = MaterialTheme.typography.titleSmall) }
         Show(link.takeIf { running == null }) { l ->
-            Choice(listOf(5 to "Quick, 5 s", 10 to "10 s", 45 to "Long, 45 s"), seconds) { seconds = it }
-            Button({ Hub.test(l.peer, seconds) }, Modifier.fillMaxWidth().height(56.dp)) { Text(if (test?.done != null) "Test again" else "Start", style = MaterialTheme.typography.titleMedium) }
+            Choice(listOf(5 to "Quick, 5 s", 10 to "10 s", 45 to "Long, 45 s"), seconds, icon = { when (it) { 5 -> Icons.Rounded.Bolt; 10 -> Icons.Rounded.Timer; else -> Icons.Rounded.HourglassFull } }) { seconds = it }
+            Button({ Hub.test(l.peer, seconds) }, Modifier.fillMaxWidth().height(56.dp)) { Icon(if (test?.done != null) Icons.Rounded.Replay else Icons.Rounded.PlayArrow, null, Modifier.padding(end = 8.dp).size(24.dp)); Text(if (test?.done != null) "Test again" else "Start", style = MaterialTheme.typography.titleMedium) }
         }
     }
     val done = test?.done
@@ -108,7 +113,7 @@ private fun Verdict(r: TestResult) {
                 Text(word, style = MaterialTheme.typography.headlineSmall)
                 Text("${mine.name}, about ${ms(mine.delayMs)} ms", style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant)
                 Show(best?.takeIf { it.preset != now }) { b ->
-                    Button({ Hub.choose(b.preset, voice) }, Modifier.padding(top = 6.dp)) { Text("Use ${b.name}") }
+                    Button({ Hub.choose(b.preset, voice) }, Modifier.padding(top = 6.dp)) { ButtonFace(iconOfPreset(b.preset), "Use ${b.name}") }
                 }
             }
         }

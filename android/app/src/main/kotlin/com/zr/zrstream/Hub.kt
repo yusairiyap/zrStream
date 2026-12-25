@@ -248,10 +248,20 @@ object Hub {
         if (mine != null) {
             copy(own = own.map { if (it.id == id) it.copy(tuning = it.tuning.f()) else it })
         } else {
+            // There is one of each: the last one made of this preset, unless it got a name of its own.
+            val name = "My ${nameOf(id).lowercase()}"
+            val old = own.lastOrNull { it.name == name }
             // No other device has the same one, as they give each other theirs.
-            val new = "custom-%08x".format(Random.nextInt())
-            val made = Own(new, "My ${nameOf(id).lowercase()}", tuning(id).f())
-            copy(own = own + made).let { if (voice) it.copy(voice = new) else it.copy(music = new) }
+            val made = Own(old?.id ?: "custom-%08x".format(Random.nextInt()), name, tuning(id).f())
+            copy(own = if (old == null) own + made else own.map { if (it.id == old.id) made else it })
+                .let { if (voice) it.copy(voice = made.id) else it.copy(music = made.id) }
         }
+    }
+
+    fun rename(id: String, name: String) = edit { copy(own = own.map { if (it.id == id) it.copy(name = name) else it }) }
+
+    /** Without this preset, which may be in use. */
+    fun remove(id: String) = edit {
+        copy(own = own.filter { it.id != id }, music = if (music == id) "auto" else music, voice = if (voice == id) "voice" else voice)
     }
 }

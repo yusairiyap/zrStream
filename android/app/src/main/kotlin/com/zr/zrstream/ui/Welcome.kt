@@ -21,11 +21,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -65,7 +68,7 @@ fun Welcome(gate: Gate, first: Int = 0) {
     Column(Modifier.fillMaxSize().safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.fillMaxWidth().padding(20.dp, 20.dp, 20.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             Dots(step)
-            Box(Modifier.height(48.dp)) { Beside(step < 3) { TextButton(done) { Text("Skip") } } }
+            Box(Modifier.height(48.dp)) { Beside(step < 3) { TextButton(done) { ButtonFace(Icons.Rounded.SkipNext, "Skip") } } }
         }
         Steps(step, { step-- }, Modifier.weight(1f)) { s ->
             Box(Modifier.fillMaxSize().padding(20.dp, 0.dp, 20.dp, 20.dp), Alignment.TopCenter) { Box(Modifier.widthIn(max = 560.dp)) { when (s) {
@@ -105,7 +108,7 @@ private fun Step(title: String, text: String, button: String?, onNext: () -> Uni
             Text(text, Modifier.padding(bottom = 10.dp), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             content()
         }
-        if (button != null) Button(onNext, Modifier.fillMaxWidth().height(60.dp)) { Text(button, style = MaterialTheme.typography.titleMedium) }
+        if (button != null) Button(onNext, Modifier.fillMaxWidth().height(60.dp)) { Text(button, style = MaterialTheme.typography.titleMedium); Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, Modifier.padding(start = 10.dp).size(22.dp)) }
     }
 }
 
@@ -155,7 +158,7 @@ private fun Find(gate: Gate) {
                         LoadingIndicator(Modifier.size(64.dp))
                         Text("${calling.step} ${calling.name}…")
                     }
-                    TextButton({ Hub.send("stop") }) { Text("Stop") }
+                    TextButton({ Hub.send("stop") }) { ButtonFace(Icons.Rounded.Close, "Stop") }
                 }
             }
             Show(calling == null && here.isEmpty()) {

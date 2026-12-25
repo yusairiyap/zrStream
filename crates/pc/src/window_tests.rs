@@ -251,3 +251,89 @@ fn floating_numbers_are_arranged_as_one_likes(cx: &mut TestAppContext) {
     cx.update_window(w, |_, window, cx| crate::keys::run(crate::keys::Act::Float, window, cx)).unwrap();
     cx.read(|cx| assert!(!look(cx).float.on));
 }
+
+#[gpui_kit::test]
+fn an_own_preset_is_renamed_and_removed_with_a_right_click(cx: &mut TestAppContext) {
+    let (w, shell) = open("own", cx);
+    let id = cx.update(|cx| {
+        hub::edit(cx, |c| crate::knobs::retune(c, false, |t| t.kbps = 96));
+        config(cx).own[0].id.clone()
+    });
+    let chip = gpui_kit::SharedString::from(format!("preset-{id}"));
+    let menu = |key: &str, cx: &mut TestAppContext| {
+        cx.update_window(w, |_, window, cx| {
+            window.render_frame(cx);
+            window.right_click(chip.clone(), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        // Down to it, and then this one.
+        for k in key.split(' ') {
+            cx.update_window(w, |_, window, cx| {
+                window.render_frame(cx);
+                window.press(k, cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+        }
+    };
+    menu("down enter", cx);
+    cx.read(|cx| assert_eq!(shell.read(cx).renaming.as_ref(), Some(&id)));
+    for k in ["ctrl-a", "C", "a", "r", "enter"] {
+        cx.update_window(w, |_, window, cx| {
+            window.render_frame(cx);
+            if k.len() == 1 { window.input(k, cx) } else { window.press(k, cx) }
+        })
+        .unwrap();
+        cx.run_until_parked();
+    }
+    cx.read(|cx| {
+        assert_eq!((config(cx).own[0].name.as_str(), shell.read(cx).renaming.is_none()), ("Car", true));
+    });
+    menu("down down enter", cx);
+    cx.read(|cx| assert_eq!((config(cx).own.len(), config(cx).music.as_str()), (0, "auto")));
+}
+
+/// From a small one at the edge of the screen to a large screen.
+#[gpui_kit::test]
+fn it_fits_any_size(cx: &mut TestAppContext) {
+    let (w, shell) = open("sizes", cx);
+    cx.update(|cx| {
+        hub::edit(cx, |c| {
+            c.level = Level::Power;
+            c.mute_here = true;
+        });
+        hub::edit_look(cx, |l| (l.float.on, l.osd.on) = (true, true));
+    });
+    let mut seen = vec![];
+    for (wide, high) in [(400., 460.), (640., 900.), (860., 560.), (1240., 840.), (1920., 1080.)] {
+        cx.simulate_window_resize(w, size(px(wide), px(high)));
+        for page in ["Sound", "Quality", "Test", "Settings", "Home"] {
+            click(w, page, cx);
+            let inside = |id: &'static str, cx: &mut TestAppContext| {
+                let b = cx.update_window(w, |_, window, _| window.find(id).bounds()).unwrap();
+                let fits = b.left() >= px(0.) && b.right() <= px(wide) && b.size.width > px(20.);
+                assert!(fits, "{id} at {wide}: {b:?}");
+                b
+            };
+            for other in ["Home", "Settings"] {
+                inside(other, cx);
+            }
+            if page == "Home" {
+                let all = ["Play there", "Use its mic", "Listen here", "Headset", "Be its mic"];
+                let tiles = all.map(|id| inside(id, cx));
+                // Wide enough for the longest word on them.
+                assert!(tiles.iter().all(|t| t.size.width >= px(120.)), "{tiles:?}");
+            }
+            if page == "Settings" {
+                inside("float", cx);
+            }
+        }
+        let r = cx.read(|cx| shell.read(cx).room);
+        seen.push((r.narrow, r.aside, r.columns));
+    }
+    assert_eq!(
+        seen,
+        [(true, false, 1), (true, false, 1), (false, false, 1), (false, true, 1), (false, true, 2)]
+    );
+}

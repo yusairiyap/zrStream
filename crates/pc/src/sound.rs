@@ -367,20 +367,20 @@ impl Host for Computer {
         said("curl", &["-fsSL", "-m", "20", "-A", "zrStream", url])
     }
 
-    fn mute(&self, on: bool) -> Result<()> {
+    fn mute(&self, on: bool, stay: bool) -> Result<()> {
         #[cfg(windows)]
         {
             // All of them: with sound effects of its own, such as THX, a computer has a speaker that
             // is not real and passes the sound on to another one. Not a cable, which is no speaker.
             let all: Vec<_> = host().output_devices()?.filter(|d| !is_cable(&name(d))).collect();
             let ids: Vec<_> = all.iter().filter_map(|d| Some(d.id().ok()?.id().to_owned())).collect();
-            let refused = crate::quiet::mute(on, &ids);
+            let refused = crate::quiet::mute(on, stay, &ids);
             if let Some(d) = all.iter().find(|d| d.id().is_ok_and(|i| refused.iter().any(|r| r == i.id()))) {
                 return Err(anyhow!("{} does not let itself be muted", name(d)));
             }
         }
         #[cfg(not(windows))]
-        let _ = on;
+        let _ = (on, stay);
         Ok(())
     }
 }
@@ -439,7 +439,7 @@ pub fn try_out() -> (bool, String) {
         let quiet = round % 2 == 0;
         let cable = cable.clone().filter(|_| !quiet);
         let t = std::thread::spawn(move || -> Result<Vec<(String, f32, u32, u64)>> {
-            Computer.mute(quiet)?;
+            Computer.mute(quiet, false)?;
             let speaker = Computer.speaker(None, true, &mut tone)?;
             let its_name = name(&pick(true, None)?.0);
             // How loud it was, how many ms of it came in 900, and how often some was missing.
@@ -471,7 +471,7 @@ pub fn try_out() -> (bool, String) {
         let r = t.join().unwrap_or_else(|_| Err(anyhow!("it panicked")));
         good &= r.as_ref().is_ok_and(|all| all.iter().all(|a| a.1 > 0.05 && a.3 == 0));
         said += &format!("{round}: {r:?}\n");
-        let _ = Computer.mute(false);
+        let _ = Computer.mute(false, false);
         std::thread::sleep(Duration::from_millis(200));
     }
     #[cfg(windows)]
@@ -584,7 +584,7 @@ fn try_quiet() -> Result<(bool, String)> {
     rest(300);
     let before = level(&id)?;
     show(0.5);
-    mute(true, std::slice::from_ref(&id));
+    mute(true, false, std::slice::from_ref(&id));
     rest(500);
     look();
     let start = level(&id)?;
@@ -619,10 +619,18 @@ fn try_quiet() -> Result<(bool, String)> {
         &format!("With the slider: silent after {} ms, at most {}, told {told:?}\n", waits[20], waits[39]);
 
     let went = look();
-    mute(false, &[]);
+    mute(false, false, &[]);
     rest(300);
     let after = level(&id)?;
+    // Left silent, if one wants that, but at its own loudness again.
+    mute(true, true, std::slice::from_ref(&id));
+    rest(200);
+    mute(false, true, &[]);
+    let left = level(&id)?;
+    turn(&id, before.0)?;
+    good &= near(left.0, before.0) && left.1;
     good &= near(after.0, before.0) && after.1 == before.1 && went.1 > 100_000;
-    said += &format!("Afterwards: {after:?}\nSent meanwhile: {went:?}\n");
+    said +=
+        &format!("Afterwards: {after:?}, or if it is to stay silent {left:?}\nSent meanwhile: {went:?}\n");
     Ok((good, said))
 }
