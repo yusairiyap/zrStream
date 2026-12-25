@@ -92,6 +92,46 @@ jobs:
           "Floating numbers:"; Get-Content float.txt
           if ($f.ExitCode) { exit $f.ExitCode }
           exit $p.ExitCode
+      # Computers have speakers at all kinds of rates, and Windows crackles when it has to change that.
+      - name: Listen for soft ticks, at every rate a speaker may have
+        shell: pwsh
+        run: |
+          Add-Type @'
+          using System; using System.Runtime.InteropServices;
+          [ComImport, Guid("f8679f50-850a-41cf-9c72-430f290290c8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+          public interface IPolicyConfig {
+            [PreserveSig] int GetMixFormat([MarshalAs(UnmanagedType.LPWStr)] string id, out IntPtr f);
+            [PreserveSig] int GetDeviceFormat([MarshalAs(UnmanagedType.LPWStr)] string id, int usual, out IntPtr f);
+            [PreserveSig] int ResetDeviceFormat([MarshalAs(UnmanagedType.LPWStr)] string id);
+            [PreserveSig] int SetDeviceFormat([MarshalAs(UnmanagedType.LPWStr)] string id, IntPtr device, IntPtr mix);
+          }
+          public static class Speaker {
+            static IntPtr At(IntPtr f, int rate) {
+              Marshal.WriteInt32(f, 4, rate); Marshal.WriteInt32(f, 8, rate * Marshal.ReadInt16(f, 12)); return f;
+            }
+            public static string Set(string id, int rate) {
+              var p = (IPolicyConfig)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("870af99c-171d-4f9e-af0d-e63df40c2bc9")));
+              IntPtr d, m;
+              int a = p.GetDeviceFormat(id, 0, out d), b = p.GetMixFormat(id, out m);
+              return a.ToString("x") + " " + b.ToString("x") + " " + p.SetDeviceFormat(id, At(d, rate), At(m, rate)).ToString("x");
+            }
+          }
+          '@
+          $id = (Get-PnpDevice -Class AudioEndpoint | Where-Object FriendlyName -Like 'Speakers (VB-Audio*' | Select-Object -First 1).InstanceId -replace '.*MMDEVAPI\\', ''
+          $bad = 0
+          # The speaker's rate, and that of the program that plays.
+          foreach ($r in @(48000, 48000), @(48000, 44100), @(44100, 44100), @(44100, 48000), @(96000, 96000), @(96000, 44100), @(192000, 192000)) {
+            "--- speaker at $($r[0]), program at $($r[1]): $([Speaker]::Set($id.ToLower(), $r[0]))"
+            Start-Sleep 1
+            $hum = Start-Process target/release/zrstream.exe -ArgumentList '--hum', $r[1] -PassThru
+            Start-Sleep 1
+            $t = Start-Process target/release/zrstream.exe -ArgumentList '--try-ticks','ticks.txt' -PassThru -Wait
+            if (-not $hum.HasExited) { Stop-Process $hum }
+            Get-Content ticks.txt
+            # A program at another rate goes through Windows' changing for everyone.
+            if ($t.ExitCode -and $r[0] -eq $r[1]) { $bad = 1 }
+          }
+          exit $bad
 
   android:
     runs-on: ubuntu-latest

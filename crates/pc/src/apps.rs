@@ -11,10 +11,10 @@ use std::sync::{Arc, mpsc};
 use std::thread::JoinHandle;
 use std::time::Duration;
 use windows::Win32::Media::Audio::*;
-use windows::Win32::System::Com::BLOB;
 use windows::Win32::System::Com::StructuredStorage::{
     PROPVARIANT, PROPVARIANT_0, PROPVARIANT_0_0, PROPVARIANT_0_0_0,
 };
+use windows::Win32::System::Com::{BLOB, CLSCTX_ALL, CoCreateInstance, STGM_READ};
 use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 use windows::Win32::System::Variant::VT_BLOB;
 use windows::core::{IUnknown, Interface, Owned, Ref, implement};
@@ -37,7 +37,28 @@ impl Drop for Apps {
     }
 }
 
-pub const RATE: u32 = 48_000;
+/// How many samples a second the speaker plays that programs play on by default.
+///
+/// Sound has to be asked for just like that. Windows gives it at any other rate too, but then its way
+/// of changing it adds a crackle: soft, but there all the time, and quiet music does not hide it.
+/// Ours does not, see resample.rs.
+pub fn rate() -> u32 {
+    let ask = || -> windows::core::Result<Option<u32>> {
+        // SAFETY: COM calls. The property is kept until the end, and only read when it is a whole
+        // WAVEFORMATEX.
+        unsafe {
+            let all: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+            let d = all.GetDefaultAudioEndpoint(eRender, eConsole)?;
+            let v = d.OpenPropertyStore(STGM_READ)?.GetValue(&PKEY_AudioEngine_DeviceFormat)?;
+            let v = &v.Anonymous.Anonymous;
+            let b = &v.Anonymous.blob;
+            let whole = v.vt == VT_BLOB && b.cbSize as usize >= size_of::<WAVEFORMATEX>();
+            Ok(whole.then(|| b.pBlobData.cast::<WAVEFORMATEX>().read_unaligned().nSamplesPerSec))
+        }
+    };
+    crate::win::com();
+    ask().ok().flatten().filter(|r| (8_000..=384_000).contains(r)).unwrap_or(48_000)
+}
 
 /// Needs Windows 11, or a late Windows 10. Before that it says no.
 pub fn listen(rate: u32, make: MakeListen) -> Result<Apps> {

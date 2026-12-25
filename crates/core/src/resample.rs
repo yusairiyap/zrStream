@@ -101,24 +101,78 @@ impl Resampler {
     }
 }
 
+/// Every second sample of a fast device, after taking out what fewer samples cannot hold. It would
+/// come back as a wrong tone.
+struct Half {
+    taps: [f32; Self::TAPS],
+    /// Twice the same, so that there is always a whole piece without a seam.
+    past: [[f32; 2]; Self::TAPS * 2],
+    at: usize,
+    odd: bool,
+}
+
+impl Half {
+    const TAPS: usize = 63;
+
+    fn new() -> Self {
+        use std::f64::consts::PI;
+        let half = Self::TAPS as f64 / 2.;
+        let taps: [f64; Self::TAPS] = std::array::from_fn(|i| {
+            let x = i as f64 - (Self::TAPS / 2) as f64;
+            let sinc = if x == 0. { 0.5 } else { (PI * x / 2.).sin() / (PI * x) };
+            sinc * bessel(8. * (1. - (x / half).powi(2)).sqrt()) / bessel(8.)
+        });
+        let sum: f64 = taps.iter().sum();
+        Self { taps: taps.map(|t| (t / sum) as f32), past: [[0.; 2]; Self::TAPS * 2], at: 0, odd: false }
+    }
+
+    fn run(&mut self, f: [f32; 2]) -> Option<[f32; 2]> {
+        (self.past[self.at], self.past[self.at + Self::TAPS]) = (f, f);
+        self.at = (self.at + 1) % Self::TAPS;
+        self.odd = !self.odd;
+        self.odd.then(|| {
+            let near = &self.past[self.at..self.at + Self::TAPS];
+            let mut out = [0f32; 2];
+            for (n, t) in near.iter().zip(&self.taps) {
+                out[0] += n[0] * t;
+                out[1] += n[1] * t;
+            }
+            out
+        })
+    }
+}
+
 /// From a device's own rate to ours.
 pub struct ToOurs {
+    halves: Vec<Half>,
     inner: Resampler,
     step: f64,
 }
 
 impl ToOurs {
     pub fn new(rate: u32) -> Self {
-        Self { inner: Resampler::new(rate as usize / 2), step: rate as f64 / crate::model::RATE as f64 }
+        let mut left = rate as f64;
+        let mut halves = vec![];
+        while left > 80_000. {
+            left /= 2.;
+            halves.push(Half::new());
+        }
+        Self { halves, inner: Resampler::new(48_000), step: left / crate::model::RATE as f64 }
     }
 
     pub fn run(&mut self, stereo: &[f32], mut on: impl FnMut([f32; 2])) {
         let frames = stereo.as_chunks::<2>().0;
-        if self.step == 1. {
-            return frames.iter().for_each(|f| on(*f));
-        }
-        for part in frames.chunks(1024) {
-            self.inner.push(part);
+        for f in frames {
+            let mut now = Some(*f);
+            for h in &mut self.halves {
+                now = now.and_then(|f| h.run(f));
+            }
+            let Some(f) = now else { continue };
+            if self.step == 1. {
+                on(f);
+                continue;
+            }
+            self.inner.push(&[f]);
             while let Some(f) = self.inner.next(self.step) {
                 on(f);
             }
@@ -130,6 +184,30 @@ impl ToOurs {
 mod tests {
     use super::*;
     use std::f64::consts::TAU;
+
+    /// Whatever a sound card runs at, and what is too high to be heard does not come back as something
+    /// that is.
+    #[test]
+    fn any_rate_becomes_ours() {
+        for rate in [44_100, 48_000, 88_200, 96_000, 176_400, 192_000] {
+            let hear = |hz: f64| {
+                let mut to = ToOurs::new(rate);
+                let tone = |i| (i as f64 * hz * TAU / rate as f64).sin() as f32;
+                let x: Vec<f32> = (0..rate).flat_map(|i| [tone(i); 2]).collect();
+                let mut all = vec![];
+                x.chunks(882).for_each(|x| to.run(x, |f| all.push(f[0])));
+                assert!(all.len().abs_diff(48_000) < 40, "{} from {rate}", all.len());
+                all.split_off(200)
+            };
+            let x = hear(440.);
+            assert!(crate::dsp::ticks(&x, 440., 48_000, 3e-4).is_empty(), "{rate}");
+            assert!((x.iter().fold(0f32, |a, v| a.max(*v)) - 1.).abs() < 1e-3, "{rate}");
+            if rate > 80_000 {
+                let loud = hear(30_000.).iter().fold(0f32, |a, v| a.max(v.abs()));
+                assert!(loud < 1e-3, "{loud} at {rate}");
+            }
+        }
+    }
 
     #[test]
     fn a_tone_stays_a_tone() {

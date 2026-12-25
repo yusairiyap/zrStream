@@ -133,11 +133,19 @@ fn main() {
     let first = args.next();
     let hidden = first.as_ref().is_some_and(|a| a == tray::HIDDEN);
     if first.as_ref().is_some_and(|a| a == "--hum") {
-        std::process::exit(sound::hum(120).is_err() as i32);
+        std::process::exit(
+            sound::hum(120, args.next().and_then(|a| a.to_str()?.parse().ok())).is_err() as i32
+        );
     }
     if first.as_ref().is_some_and(|a| a == "--try-sound") {
         let (good, said) = sound::try_out();
         let _ = std::fs::write(args.next().unwrap_or("zrstream-sound.txt".into()), said);
+        std::process::exit(!good as i32);
+    }
+    #[cfg(windows)]
+    if first.as_ref().is_some_and(|a| a == "--try-ticks") {
+        let (good, said) = sound::try_ticks().unwrap_or_else(|e| (false, format!("{e:#}\n")));
+        let _ = std::fs::write(args.next().unwrap_or("zrstream-ticks.txt".into()), said);
         std::process::exit(!good as i32);
     }
     #[cfg(windows)]
