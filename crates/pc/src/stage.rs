@@ -3,6 +3,7 @@
 use crate::hub::{Hub, Mode, Visual, hub, kind_icon, look};
 use crate::ui::*;
 use std::f32::consts::{PI, TAU};
+use std::time::Instant;
 use zrstream_core::engine::LinkView;
 use zrstream_core::find::Road;
 use zrstream_core::model::{Kind, Level};
@@ -23,6 +24,9 @@ pub struct Stage {
     awake: f32,
     /// The delay as shown, on its way to the real one.
     ms: Option<f32>,
+    /// For a picture that stands still: when sound was last there, and whether it says so.
+    heard: Option<Instant>,
+    sound: bool,
     _tick: Task<()>,
 }
 
@@ -57,6 +61,8 @@ impl Stage {
             room: 50.,
             awake: 0.,
             ms: None,
+            heard: None,
+            sound: false,
             _tick: tick,
         }
     }
@@ -86,6 +92,7 @@ impl Stage {
                 cx.notify();
             }
             self.bands = [0.; BANDS];
+            (self.heard, self.sound) = (None, false);
             return moving;
         };
         let live = !link.paused;
@@ -97,6 +104,14 @@ impl Stage {
             *b = if n > *b { *b + (n - *b) * 0.7 } else { (*b - 0.045).max(n) };
         }
         self.time += 0.033;
+        // A pause between two words is no silence yet.
+        if live && new.iter().any(|b| *b > 0.04) {
+            self.heard = Some(Instant::now());
+        }
+        let sound = live && self.heard.is_some_and(|h| h.elapsed() < Duration::from_millis(1500));
+        if std::mem::replace(&mut self.sound, sound) != sound {
+            cx.notify();
+        }
         let settled = self.settle(live, delay, l.animations);
         // Paused, there is nothing to see move once the lines lie still.
         let on = l.animations && (!settled || live && (l.visual != Visual::Calm || delay.is_none()));
@@ -124,12 +139,6 @@ impl Stage {
         });
         self.awake == to && self.ms == ms
     }
-}
-
-fn mix(a: Hsla, b: Hsla, t: f32) -> Hsla {
-    let (a, b) = (Rgba::from(a), Rgba::from(b));
-    let m = |a: f32, b: f32| a + (b - a) * t;
-    Rgba { r: m(a.r, b.r), g: m(a.g, b.g), b: m(a.b, b.b), a: m(a.a, b.a) }.into()
 }
 
 /// The lane that plays, or the one that is sent.
@@ -191,6 +200,22 @@ fn screen(bands: [f32; BANDS], v: Visual, time: f32, color: Hsla, faint: Hsla) -
     .size_full()
 }
 
+/// Instead of that when nothing is to move: lit as long as there is sound.
+fn sign(i: IconName, lit: bool, grow: f32, cx: &App) -> impl IntoElement + use<> {
+    let k = skin(cx);
+    let (size, on, off) = (3.4 * grow, k.accent, k.muted);
+    let el = div()
+        .size(rems(size))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .child(icon(i).size(rems(size * 0.52)));
+    div().size_full().flex().items_center().justify_center().child(turn("sign", lit, el, cx, move |d, t| {
+        d.bg(mix(off.opacity(0.10), on.opacity(0.22), t)).text_color(mix(off.opacity(0.6), on, t))
+    }))
+}
+
 /// Strands of sound on their way. `flow` 1 goes right, -1 left.
 fn stream(level: f32, time: f32, flow: f32, color: Hsla, awake: f32, still: bool) -> impl IntoElement {
     canvas(
@@ -218,6 +243,22 @@ fn stream(level: f32, time: f32, flow: f32, color: Hsla, awake: f32, still: bool
                 }
                 if let Ok(path) = p.build() {
                     window.paint_path(path, color.opacity([1., 0.55, 0.3][s as usize]));
+                }
+                if still {
+                    break;
+                }
+            }
+            if still && awake > 0.02 {
+                // Which way it goes.
+                for i in [-1., 0., 1.] {
+                    let (x, r) = (b.center().x + px(i * 13. + 3. * flow), px(6.));
+                    let mut p = PathBuilder::stroke(px(3.));
+                    p.move_to(point(x - r * flow, mid - r));
+                    p.line_to(point(x, mid));
+                    p.line_to(point(x - r * flow, mid + r));
+                    if let Ok(path) = p.build() {
+                        window.paint_path(path, color.opacity(awake));
+                    }
                 }
             }
             // An arrow head of dots that travel along.
@@ -289,6 +330,22 @@ impl Render for Stage {
         let into = way.take.is_some();
         let color = if live { k.accent } else { k.muted.opacity(0.45) };
         let v = l.visual;
+        // A picture that only changes now and then must not look like one that got stuck.
+        let calm = v == Visual::Calm || !l.animations;
+        let sound = self.show || self.sound;
+        // Where the sound is made, and where it is heard.
+        let made =
+            if way.give.or(way.take).is_some_and(|s| s.has_mic()) { IconName::Mic } else { IconName::Music };
+        let (mine, theirs) = match (out, into) {
+            (true, true) => (IconName::Headphones, IconName::Headphones),
+            (true, _) => (made, IconName::Volume2),
+            _ => (IconName::Volume2, made),
+        };
+        let part = |i: IconName| match calm {
+            true if live => sign(i, sound, grow, cx).into_any_element(),
+            true => div().into_any_element(),
+            false => screen(bands, v, self.time, color, faint).into_any_element(),
+        };
 
         // ---- the computer
         let pc = v_flex()
@@ -305,7 +362,7 @@ impl Render for Stage {
                             .rounded(px(16. * grow.min(1.)))
                             .border_color(k.border)
                             .bg(k.well)
-                            .child(screen(bands, v, self.time, color, faint)),
+                            .child(part(mine)),
                     )
                     .child(stand(14.5, here, grow, k.border)),
             )
@@ -332,7 +389,7 @@ impl Render for Stage {
                         )
                     })
                     .child(if live {
-                        div().flex_1().w_full().child(screen(bands, v, self.time, color, faint))
+                        div().flex_1().w_full().child(part(theirs))
                     } else {
                         div().flex_1().w_full().flex().items_center().justify_center().child(
                             icon(kind_icon(kind, laptop))
@@ -366,7 +423,11 @@ impl Render for Stage {
             (Some(l), _) if l.paused => "Paused".to_owned(),
             (Some(l), _) if l.trouble.is_some() => l.trouble.clone().unwrap_or_default(),
             (Some(_), _) if mode.is_none() => "Connected. Choose what to do".into(),
-            (Some(_), _) if report.is_some_and(|r| r.playing) => String::new(),
+            (Some(_), _) if report.is_some_and(|r| r.playing) => match (calm, sound) {
+                (false, _) => String::new(),
+                (_, true) => "There is sound".into(),
+                (_, false) => "Quiet right now".into(),
+            },
             (Some(_), _) => "Waiting for sound".into(),
             (None, Some(c)) => match &c.code {
                 Some(_) => format!("{} on {name}", c.step),
@@ -386,8 +447,8 @@ impl Render for Stage {
         };
         let still = !live && calling.is_none() && self.awake < 0.02;
         let level = if calling.is_some() { 0.5 } else { level };
-        let calm = v == Visual::Calm;
         let strands = |flow: f32, c: Hsla| {
+            let c = if calm && !sound && live { k.muted.opacity(0.5) } else { c };
             let c = mix(k.border, c, self.awake);
             div().flex_1().min_h(rems(if fine { 1.7 } else { 2.4 })).w_full().child(stream(
                 level,

@@ -161,5 +161,6 @@ until_says "^loud" 20
 sleep 3
 tail -n +"$since" "$OUT/pc.log" | tac | sed "/^hears/q" | grep -q "^trouble" && fail "it still complains"
 echo "ok: it says when an app keeps its sound to itself"
-adb logcat -d | grep -E "FATAL EXCEPTION|JNI DETECTED|ANR in com.zr.zrstream" && fail "it crashed"
+# In Kotlin, in Rust, or stuck. Only ours: apps that come with the emulator crash now and then.
+adb logcat -d | grep -E "Process: com\.zr\.zrstream,|>>> com\.zr\.zrstream <<<|ANR in com\.zr\.zrstream" && fail "it crashed"
 exit 0

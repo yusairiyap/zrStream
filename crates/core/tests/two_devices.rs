@@ -523,7 +523,8 @@ fn both_directions_are_recorded_and_a_muted_microphone_is_not() {
 #[test]
 fn a_new_version_is_told_once() {
     let pc = device("pc", Kind::Pc, 41_816);
-    *pc.room.news.lock().unwrap() = Some(r#"{"tag_name":"v99.1.0"}"#.into());
+    let files = r#"[{"name":"zrStream.exe"},{"name":"zrStream.apk"}]"#;
+    *pc.room.news.lock().unwrap() = Some(format!(r#"{{"tag_name":"v99.1.0","assets":{files}}}"#));
     let v = wait("the news", &pc, |s| s.update.clone());
     assert_eq!(v, "99.1.0");
     assert_eq!(pc.e.snapshot().notices.len(), 1);

@@ -5,6 +5,7 @@
 mod adb;
 #[cfg(windows)]
 mod apps;
+mod effects;
 mod float;
 mod frost;
 mod hub;
@@ -94,6 +95,8 @@ icon_assets!(
         Package,
         PaintBucket,
         Palette,
+        PanelLeftClose,
+        PanelLeftOpen,
         Pause,
         PictureInPicture2,
         Play,

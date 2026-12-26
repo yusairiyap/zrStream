@@ -57,6 +57,7 @@ Wi-Fi delivers packets unevenly, and no two devices count seconds alike. zrStrea
 
 - **The phone as a microphone in Discord, Teams or OBS** needs a virtual cable on Windows, such as the free [VB-CABLE](https://vb-audio.com/Cable/). zrStream finds it and says what to choose.
 - **Bluetooth headphones on the phone add their own delay**, often 100 to 200 ms. For games use wired ones or the phone's speaker.
+- **A soft crackle in quiet music from the PC?** Set *Audio enhancements* to Off for its speaker: Windows Settings, *System*, *Sound*, then the speaker. They can add one.
 - **Playing the phone on the PC** needs Android's yes each time, and some apps, such as Spotify and those with protected video, do not allow it. The app says so when that happens. For Spotify, play it on the PC and use the phone as the remote.
 - **Your sound never leaves your network.** The one thing that asks the internet is the notice about new versions: once a day, GitHub, and nothing about you. It can be switched off.
 - **The exe is not signed yet**, so Windows may ask whether you trust it: *More info*, then *Run anyway*. A virus scanner may be wary of it for the same reason. Every build is scanned with Microsoft Defender, and the result stands in its log. Windows' firewall may ask too: allow private networks, and public ones if you use a hotspot, as Windows often takes that for one.
