@@ -54,6 +54,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LookaheadScope
@@ -86,30 +87,32 @@ fun App(gate: Gate, first: Page = Page.HOME) {
                 Questions(gate)
                 return@Surface
             }
-            BoxWithConstraints {
-                val wide = maxWidth >= 640.dp
-                if (wide) {
-                    Row(Modifier.safeDrawingPadding()) {
-                        NavigationRail(containerColor = MaterialTheme.colorScheme.background) {
-                            Spacer(Modifier.weight(1f))
-                            for (p in Page.entries) {
-                                NavigationRailItem(p == page, { page = p }, { Icon(p.icon, null) }, label = { Text(p.title) })
+            CompositionLocalProvider(LocalOpening provides rememberOpening()) {
+                BoxWithConstraints {
+                    val wide = maxWidth >= 640.dp
+                    if (wide) {
+                        Row(Modifier.safeDrawingPadding()) {
+                            NavigationRail(containerColor = MaterialTheme.colorScheme.background) {
+                                Spacer(Modifier.weight(1f))
+                                for (p in Page.entries) {
+                                    NavigationRailItem(p == page, { page = p }, { Icon(p.icon, null) }, label = { Text(p.title) })
+                                }
+                                Spacer(Modifier.weight(1f))
                             }
-                            Spacer(Modifier.weight(1f))
+                            Pages(page, gate, Modifier.weight(1f))
                         }
-                        Pages(page, gate, Modifier.weight(1f))
-                    }
-                } else {
-                    Column {
-                        Pages(page, gate, Modifier.weight(1f).statusBarsPadding())
-                        ShortNavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
-                            for (p in Page.entries) {
-                                ShortNavigationBarItem(p == page, { page = p }, { Icon(p.icon, null) }, { Text(p.title) })
+                    } else {
+                        Column {
+                            Pages(page, gate, Modifier.weight(1f).statusBarsPadding())
+                            ShortNavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+                                for (p in Page.entries) {
+                                    ShortNavigationBarItem(p == page, { page = p }, { Icon(p.icon, null) }, { Text(p.title) })
+                                }
                             }
                         }
                     }
+                    SnackbarHost(Talk.host, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = if (wide) 8.dp else 72.dp))
                 }
-                SnackbarHost(Talk.host, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = if (wide) 8.dp else 72.dp))
             }
             Questions(gate)
         }
@@ -135,9 +138,10 @@ private fun SnackHost() = Box(Modifier.fillMaxSize().safeDrawingPadding(), Align
 @Composable
 private fun Pages(page: Page, gate: Gate, modifier: Modifier) {
     val m = MaterialTheme.motionScheme
+    val opening = LocalOpening.current
     // Pages are beside each other, not on top: going back leaves the app from any of them.
     AnimatedContent(
-        page, modifier,
+        page, modifier.graphicsLayer { translationY = 28.dp.toPx() * (1 - opening.of(1)) },
         transitionSpec = {
             (fadeIn(m.defaultEffectsSpec()) + slideInVertically(m.defaultSpatialSpec()) { it / 24 }) togetherWith fadeOut(m.fastEffectsSpec())
         },
@@ -206,6 +210,7 @@ const val ACROSS = "across"
 /** Panes below each other, or in two columns: each goes where there is more room. */
 @Composable
 fun Shelves(columns: Int, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val opening = LocalOpening.current
     Layout(content, modifier.fillMaxWidth()) { all, room ->
         val gap = 12.dp.roundToPx()
         val narrow = (room.maxWidth - gap * (columns - 1)) / columns
@@ -221,7 +226,9 @@ fun Shelves(columns: Int, modifier: Modifier = Modifier, content: @Composable ()
             if (across) ends.fill(end) else ends[column] = end
             Triple(placed, column * (narrow + gap), y)
         }
-        layout(room.maxWidth, (ends.max() - gap).coerceAtLeast(0)) { for ((p, x, y) in spots) p.placeRelative(x, y) }
+        layout(room.maxWidth, (ends.max() - gap).coerceAtLeast(0)) {
+            spots.forEachIndexed { i, (p, x, y) -> p.placeRelativeWithLayer(x, y) { alpha = opening.of(i + 1) } }
+        }
     }
 }
 

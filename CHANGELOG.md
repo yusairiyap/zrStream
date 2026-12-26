@@ -6,6 +6,12 @@ Versions are `major.minor.patch`: patch for fixes, minor for new things, major w
 
 - **Says when Windows' audio enhancements may be heard**: they can add a soft crackle to what is sent, as one PC showed. While they are on for the speaker and *All programs* is sent, Home and Sound say so, with a button to the right page of Windows' settings. The app never changes them itself, and once dismissed it does not say it again.
 - **Clearer words about updates**: "zrStream 0.3.0 is out" with *Update* beside it, which opens the download page as before. The switch is called *Updates of zrStream*.
+- **Opens in one smooth wave**, also when it comes back from the icon beside the clock, where it now fades out before it hides.
+- **The devices on the PC can be put away**: the button beside the name hides the pane with the list, the code, the cable and the address, and the rest takes its room. It is remembered.
+- **Everything glides on the PC**: the mark moves from one preset, mode or option to the next, cards unfold when there is more in them, and the others make room.
+- **Motion off is calm, not jerky**: instead of a picture that seems to be stuck, a sign on both devices is lit while there is sound. *Sound as* rests until motion is on again. *Still* shows the same sign.
+- **The connection test tells more**: how quick each preset is and what that is good for, and how long packets take to arrive. On the PC the result has the whole width below the test, in three columns on a very wide screen.
+- **Volume** is what the sliders on Home are called now.
 - **A new version is only announced once it can be downloaded**, for the PC and for Android.
 
 ## 0.1.0

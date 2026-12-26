@@ -10,6 +10,7 @@ import androidx.compose.animation.animateBounds
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.EaseOutCubic
+import androidx.compose.animation.core.EaseOutQuint
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.LinearEasing
@@ -42,6 +43,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -79,6 +81,32 @@ object Still : MotionScheme {
 @Composable
 private fun <T> sizing(): FiniteAnimationSpec<T> =
     if (MaterialTheme.motionScheme === Still) snap() else tween(380, easing = EaseOutCubic)
+
+/** How far the app is with opening, in ms. Only read while drawing. */
+class Opening(private val at: Animatable<Float, *>?) {
+    /** How much the one at [place] is there, 0 to 1: one after another, as a wave. */
+    fun of(place: Int): Float {
+        val now = at?.value ?: return 1f
+        return EaseOutQuint.transform(((now - 40 - minOf(place, 12) * 55) / 460f).coerceIn(0f, 1f))
+    }
+}
+
+val LocalOpening = staticCompositionLocalOf { Opening(null) }
+
+/** Plays once when the app opens, and not again when the phone is turned. */
+@Composable
+fun rememberOpening(): Opening {
+    var done by rememberSaveable { mutableStateOf(false) }
+    val still = MaterialTheme.motionScheme === Still
+    val at = remember { if (done || still) null else Animatable(0f) }
+    LaunchedEffect(Unit) {
+        at?.animateTo(OPENS.toFloat(), tween(OPENS, easing = LinearEasing))
+        done = true
+    }
+    return remember { Opening(at) }
+}
+
+private const val OPENS = 1200
 
 /** The page something is on. */
 class Room(val scope: LookaheadScope) {

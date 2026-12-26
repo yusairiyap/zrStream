@@ -30,7 +30,7 @@ crates/pc       the Windows app
   effects.rs      whether Windows' audio enhancements are on, for the notice that they can crackle
   keys.rs         shortcuts that work in any program
   float.rs osd.rs   the floating numbers and the volume panel, over games. pane.rs: the small windows they are, drawn without GPUI
-  theme.rs ui.rs frost.rs   Skin has all colours; small helpers, `Shelves` puts cards in one or two columns
+  theme.rs ui.rs frost.rs   Skin has all colours; small helpers and all that moves, `Shelves` puts cards in columns
 crates/android  the same engine for the phone: lib.rs is JNI (JSON in and out), sound.rs is AAudio
 android         the Kotlin app
   Core.kt Model.kt   the JNI side, and Kotlin copies of the core's JSON shapes
@@ -73,7 +73,7 @@ CI does these, builds the exe on Windows, and runs the finished APK on an emulat
 - Texts are short, plain and say what happens. On Android, words about this device go through `.mine`, words about the other one say "the PC" and go through `.about(kind)` or `Mode.line()`; on the PC they say "the phone" and go through `their()`. Until one is connected both make that "the other device": nothing takes for granted what it is. Names of modes fit any device. Never "phone" on a tablet.
 - Every setting, choice and button has an icon, the same meaning in both apps. On the PC a new `IconName` also goes into `icon_assets!` in `main.rs`. Leave it out only where there is no room.
 - The PC window may have any size: `Room` in `shell.rs` decides what goes where, `it_fits_any_size` checks it.
-- Nothing jumps. Android: `Show`, `Each`, `Swap`, `Beside` and `Modifier.glide()` from `Motion.kt` instead of a bare `if`, and `Steps` for one screen after another, where back slides to the one before. The pages of the app are beside each other: no back handler there, Android closes the app. PC: `reveal` and `glide` from `ui.rs`. Sizes never on a spring: it overshoots below zero and crashes. All of it obeys the Motion switch.
+- Nothing jumps. Android: `Show`, `Each`, `Swap`, `Beside` and `Modifier.glide()` from `Motion.kt` instead of a bare `if`, and `Steps` for one screen after another, where back slides to the one before. The pages of the app are beside each other: no back handler there, Android closes the app. PC, from `ui.rs`: a page is `Shelves` of keyed `card`s, which come, glide and unfold by themselves, as `row`s do. A choice has `Spots` with one `mark` that moves, not a background of its own; `turn` for colours, `reveal` and `glide` for the rest. The app opens in a wave: `arrive` there, `rememberOpening` on Android. Sizes never on a spring: it overshoots below zero and crashes. All of it obeys the Motion switch, and without it the picture on Home is a still sign.
 - Windows: `sound.rs` opens devices through `host()` and `opened()`, never cpal directly. Drivers with effects are picky about threads. What is clickable in the title bar needs `.occlude()`, or Windows takes the click.
 - When there is no sound, the app says why, on both sides: `Engine::unheard`, `Ctl::Trouble`.
 - GPUI: text in a flex row needs `.flex_1().min_w_0()` or it is cut off instead of wrapped.

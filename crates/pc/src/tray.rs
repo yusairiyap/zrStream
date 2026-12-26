@@ -29,6 +29,7 @@ pub fn install(window: &mut Window, cx: &mut App, hidden: bool, keep: impl Fn(&m
     sys::listen(window, tx);
     if hidden {
         sys::unseen(window);
+        cx.set_global(Away);
     }
     // The file may be somewhere else now than when this was switched on.
     if starts() {
@@ -38,7 +39,7 @@ pub fn install(window: &mut Window, cx: &mut App, hidden: bool, keep: impl Fn(&m
         .spawn(cx, async move |cx| {
             while let Some(ask) = rx.recv().await {
                 let _ = cx.update(|window, cx| match ask {
-                    Ask::Show => sys::show(window),
+                    Ask::Show => show(window, cx),
                     Ask::Menu => cx.defer(open_menu),
                     Ask::Quit => cx.quit(),
                 });
@@ -66,17 +67,58 @@ pub fn install(window: &mut Window, cx: &mut App, hidden: bool, keep: impl Fn(&m
             return true;
         }
         keep(cx);
-        sys::hide(window);
+        hide(window, cx);
         false
     });
+}
+
+/// The window is hidden.
+struct Away;
+impl Global for Away {}
+
+/// Fades out, then hides. The last picture it leaves is an empty one, so nothing old flashes up
+/// when it opens again.
+fn hide(window: &mut Window, cx: &mut App) {
+    if !look(cx).animations {
+        cx.set_global(Away);
+        return sys::hide(window);
+    }
+    cx.set_global(Scene { leaving: true, ..scene(cx) });
+    window.refresh();
+    window
+        .spawn(cx, async move |cx| {
+            cx.background_executor().timer(Duration::from_millis(200)).await;
+            let _ = cx.update(|window, cx| {
+                // Asked for again meanwhile.
+                if scene(cx).leaving {
+                    cx.set_global(Away);
+                    sys::hide(window);
+                }
+            });
+        })
+        .detach();
+}
+
+/// Shows it, and what is in it comes in as on the first start.
+fn show(window: &mut Window, cx: &mut App) {
+    let was = scene(cx);
+    if cx.has_global::<Away>() {
+        cx.remove_global::<Away>();
+        cx.set_global(Scene { opened: was.opened + 1, leaving: false });
+        window.refresh();
+    } else if was.leaving {
+        cx.set_global(Scene { leaving: false, ..was });
+        window.refresh();
+    }
+    sys::show(window);
 }
 
 /// Show the window, or put it away when it is in front.
 pub fn toggle(window: &mut Window, cx: &mut App) {
     if !sys::in_front(window) {
-        sys::show(window);
+        show(window, cx);
     } else if look(cx).tray {
-        sys::hide(window);
+        hide(window, cx);
     } else {
         window.minimize_window();
     }
@@ -273,6 +315,37 @@ mod tests {
             })
             .detach();
         });
+    }
+
+    #[gpui_kit::test]
+    fn what_it_shows_comes_in_anew_when_it_is_opened_again(cx: &mut TestAppContext) {
+        let (w, _) = crate::window_tests::open("again", cx);
+        cx.update(|cx| crate::hub::edit_look(cx, |l| l.animations = true));
+        let now = |cx: &mut TestAppContext| {
+            let s = cx.read(crate::ui::scene);
+            (s.opened, s.leaving)
+        };
+        let wait = std::time::Duration::from_secs(1);
+        // In front of it all, asked for once more: nothing happens.
+        cx.update_window(w, |_, window, cx| super::show(window, cx)).unwrap();
+        assert_eq!(now(cx), (0, false));
+        cx.update_window(w, |_, window, cx| super::hide(window, cx)).unwrap();
+        assert_eq!(now(cx), (0, true));
+        cx.executor().advance_clock(wait);
+        cx.run_until_parked();
+        cx.update_window(w, |_, window, cx| super::show(window, cx)).unwrap();
+        assert_eq!(now(cx), (1, false));
+        // Changed one's mind while it was leaving: it stays, and is not hidden after all.
+        cx.update_window(w, |_, window, cx| (super::hide(window, cx), super::show(window, cx))).unwrap();
+        cx.executor().advance_clock(wait);
+        cx.run_until_parked();
+        assert_eq!(now(cx), (1, false));
+        assert!(!cx.read(|cx| cx.has_global::<super::Away>()));
+        // Without motion it just goes, and comes back.
+        cx.update(|cx| crate::hub::edit_look(cx, |l| l.animations = false));
+        cx.update_window(w, |_, window, cx| super::hide(window, cx)).unwrap();
+        assert_eq!(now(cx), (1, false));
+        assert!(cx.read(|cx| cx.has_global::<super::Away>()));
     }
 
     static PICKED: Mutex<Vec<Ask>> = Mutex::new(vec![]);

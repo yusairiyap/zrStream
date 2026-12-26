@@ -191,6 +191,36 @@ class ScreensTest {
 
     @Test fun test() = page(Page.TEST, Level.MORE, "test") { copy(mood = Mood.DARK) }
 
+    /** The rest of it, further down. */
+    @Test fun testBelow() {
+        page(Page.TEST, Level.MORE, "test-top")
+        rule.onNodeWithText("How packets arrived").performScrollTo()
+        shot("test-below")
+    }
+
+    /** Without motion there is nothing to draw it as, and what was chosen is kept. */
+    @Test fun soundAsNeedsMotion() {
+        look { copy(welcomed = true, motion = false) }
+        rule.setContent { App(Gate.Open, Page.SETTINGS) }
+        rule.onNodeWithText("Bars").performScrollTo().performClick()
+        assertEquals(Visual.WAVES, Hub.look.visual)
+        look { copy(welcomed = true, motion = true) }
+        rule.onNodeWithText("Bars").performClick()
+        assertEquals(Visual.BARS, Hub.look.visual)
+    }
+
+    /** Opening, all is there in the end, and in between not yet. */
+    @Test fun opening() {
+        look { copy(welcomed = true, motion = true) }
+        rule.mainClock.autoAdvance = false
+        rule.setContent { App(Gate.Open, Page.HOME) }
+        fun picture() = rule.onRoot().captureToImage().asAndroidBitmap().let { b -> IntArray(b.width) { b.getPixel(it, b.height * 3 / 4) }.toSet().size }
+        rule.mainClock.advanceTimeBy(100)
+        val early = picture()
+        rule.mainClock.advanceTimeBy(2000)
+        assertTrue(picture() > early)
+    }
+
     @Test fun settings() = page(Page.SETTINGS, Level.POWER, "settings") { copy(mood = Mood.BLACK, accent = "Orchid") }
 
     /** All of it, and that it says what was chosen. */

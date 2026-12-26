@@ -151,6 +151,8 @@ pub struct Look {
     pub visual: Visual,
     pub mode: Mode,
     pub seen_welcome: bool,
+    /// The devices are to be seen on Home.
+    pub pane: bool,
     /// Do not say again that the enhancements of Windows can add a crackle.
     pub crackle_known: bool,
     /// Shortcuts that work everywhere, by what they do. See keys.rs.
@@ -172,6 +174,7 @@ impl Default for Look {
             visual: Visual::Waves,
             mode: Mode::Play,
             seen_welcome: false,
+            pane: true,
             crackle_known: false,
             keys: BTreeMap::new(),
             float: Float::default(),
@@ -192,7 +195,8 @@ impl Look {
             "animations": self.animations, "scale": self.scale, "tray": self.tray,
             "visual": at(VISUALS.iter().position(|m| *m == self.visual)),
             "mode": at(MODES.iter().position(|m| *m == self.mode)),
-            "seen_welcome": self.seen_welcome, "crackle_known": self.crackle_known, "keys": self.keys,
+            "seen_welcome": self.seen_welcome, "pane": self.pane,
+            "crackle_known": self.crackle_known, "keys": self.keys,
             "float": self.float.to_json(), "osd": self.osd.to_json(),
         })
     }
@@ -209,6 +213,7 @@ impl Look {
         flag("animations", &mut l.animations);
         flag("tray", &mut l.tray);
         flag("seen_welcome", &mut l.seen_welcome);
+        flag("pane", &mut l.pane);
         flag("crackle_known", &mut l.crackle_known);
         l.keys = serde_json::from_value(v["keys"].clone()).unwrap_or_default();
         l.float = Float::of(&v["float"]);

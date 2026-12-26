@@ -95,6 +95,8 @@ icon_assets!(
         Package,
         PaintBucket,
         Palette,
+        PanelLeftClose,
+        PanelLeftOpen,
         Pause,
         PictureInPicture2,
         Play,
