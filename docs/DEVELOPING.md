@@ -48,6 +48,7 @@ It plays a quiet tone six times, listens to what the PC plays, and writes down w
 - `crates/pc/src/window_tests.rs` clicks through the real window without showing it.
 - `android/app/src/test` opens every screen on a phone, a tiny phone and a tablet, and changes things while they are still moving. `SHOTS=folder` saves pictures.
 - `tools/phone-test.sh` runs the finished APK on an emulator. `android/tone` is an app for it that only hums, so there is something to send, with or without permission to be heard. CI keeps its pictures under *Artifacts*, `phone-test`.
+- `tools/release-test.sh` tries what publishes a release, with a stand-in for GitHub.
 
 ## Signing the APK
 

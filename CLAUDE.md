@@ -41,7 +41,7 @@ android         the Kotlin app
   ui/             one file per page, Parts.kt for shared pieces, Stage.kt for the picture, Motion.kt for all that moves
   ../tone         a test app that only hums, for tools/phone-test.sh
 vendor/gpui_renderer_d3d11   gpui's Windows renderer, changed to use less memory (see its README)
-tools           setup.sh, gw (Gradle, short output), phone-test.sh, pictures.sh
+tools           setup.sh, gw (Gradle, short output), phone-test.sh, pictures.sh, release.sh (publishes, for CI) and release-test.sh
 docs            HOW-IT-WORKS (why it is built so), DEVELOPING (trying it without devices), ROADMAP
 ```
 
@@ -51,6 +51,7 @@ docs            HOW-IT-WORKS (why it is built so), DEVELOPING (trying it without
 tools/setup.sh                        once in a new cloud session. Needs dl.google.com allowed
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
+tools/release-test.sh                 publishing, with a stand-in for GitHub
 cargo test --workspace                about 10 s once built
 cargo clippy -p zrstream --target x86_64-pc-windows-gnu -- -D warnings     the Windows parts, from Linux
 tools/gw -PnoCore :app:testDebugUnitTest    Kotlin and every screen, without building Rust
@@ -86,7 +87,7 @@ CI does these, builds the exe on Windows, and runs the finished APK on an emulat
 - **A new preset:** one entry in `PRESETS`, an icon in both apps. The test includes it by itself.
 - **A new kind of connection:** a `Road` in `model.rs`, how to recognise it in `find.rs`, name and icon in both apps.
 - **Pull requests:** titled `GIT#n - <changes>`, with `.github/pull_request_template.md` filled in, and a line in `CHANGELOG.md`.
-- **A release:** version in the root `Cargo.toml` (the Android app reads it from there), a `## x.y.z` part in `CHANGELOG.md`, merge, then push the tag `vx.y.z`. CI publishes `zrStream.exe` and `zrStream.apk`. The welcome's code and the README link to those names.
+- **A release:** version in the root `Cargo.toml` (the Android app reads it from there), a `## x.y.z` part in `CHANGELOG.md`, merge, then push the tag `vx.y.z`, or make a release with that new tag on GitHub's release page. CI adds `zrStream.exe` and `zrStream.apk`, and the changelog's part if the release has no text. Until both files are there the apps do not announce it (`news.rs`). The welcome's code and the README link to those names.
 
 ## Not there yet
 
