@@ -100,7 +100,7 @@ fun SettingsPage(gate: Gate) {
     Show(Hub.update) { v ->
         Pane {
             val web = LocalUriHandler.current
-            Line("Version $v is out", "Install it over the old one. All settings stay", icon = Icons.Rounded.NewReleases) { Button({ web.openUri("$PROJECT/releases/latest") }) { ButtonFace(Icons.Rounded.Download, "Get it") } }
+            Line("zrStream $v is out", "Install it over the old one. All settings stay", icon = Icons.Rounded.NewReleases) { Button({ web.openUri("$PROJECT/releases/latest") }) { ButtonFace(Icons.Rounded.Download, "Update") } }
         }
     }
     Pane("Look", Icons.Rounded.Palette) {
@@ -148,7 +148,7 @@ fun SettingsPage(gate: Gate) {
     Pane("About", Icons.Rounded.Info) {
         val web = LocalUriHandler.current
         Line("zrStream ${BuildConfig.VERSION_NAME}", "Free, no account, no ads. Your sound never leaves your network", icon = Icons.Rounded.Info) { FilledTonalButton({ web.openUri(PROJECT) }) { ButtonFace(Icons.AutoMirrored.Rounded.OpenInNew, "Project") } }
-        Flip("Say when there is a new version", "Asks GitHub once a day, and tells it nothing about you", c.updates, icon = Icons.Rounded.Update) { Hub.edit { copy(updates = it) } }
+        Flip("Updates of zrStream", "Releases only. Asks GitHub once a day, and tells it nothing about you", c.updates, icon = Icons.Rounded.Update) { Hub.edit { copy(updates = it) } }
         Line("First steps", "The welcome from the start", icon = Icons.Rounded.Flag) { FilledTonalButton({ Hub.editLook { copy(welcomed = false) } }) { ButtonFace(Icons.Rounded.PlayArrow, "Show") } }
     }
 }

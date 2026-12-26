@@ -111,7 +111,9 @@ class ScreensTest {
     @Test fun aNewVersion() {
         Hub.snap = Hub.snap.copy(update = "0.2.0")
         page(Page.SETTINGS, Level.BASIC, "update")
-        rule.onNodeWithText("Version 0.2.0 is out").assertExists()
+        rule.onNodeWithText("zrStream 0.2.0 is out").assertExists()
+        rule.onNodeWithText("Update").assertExists()
+        rule.onNodeWithText("Updates of zrStream").assertExists()
     }
 
     @Test fun sound() = page(Page.SOUND, Level.POWER, "sound")

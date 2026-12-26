@@ -1893,13 +1893,13 @@ impl Shell {
             .when_some(self.hub.read(cx).snap.update.clone(), |d, v| {
                 let new = row(
                     IconName::Download,
-                    format!("Version {v} is out"),
+                    format!("zrStream {v} is out"),
                     "Save it over the old one. All settings stay",
                     Button::new("update")
                         .small()
                         .primary()
                         .icon(icon(IconName::Download))
-                        .label("Get it")
+                        .label("Update")
                         .on_click(|_, _, cx| cx.open_url(zrstream_core::news::GET)),
                     cx,
                 );
@@ -2104,8 +2104,8 @@ impl Shell {
                     ))
                     .child(row(
                         IconName::BellRing,
-                        "Say when there is a new version",
-                        "Asks GitHub once a day, and tells it nothing about you",
+                        "Updates of zrStream",
+                        "Releases only. Asks GitHub once a day, and tells it nothing about you",
                         switch("updates", c.updates, |v, _, cx| edit(cx, |c| c.updates = v)),
                         cx,
                     ))
