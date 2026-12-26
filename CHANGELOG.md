@@ -5,6 +5,8 @@ Versions are `major.minor.patch`: patch for fixes, minor for new things, major w
 ## 0.2.0
 
 - **Says when Windows' audio enhancements may be heard**: they can add a soft crackle to what is sent, as one PC showed. While they are on for the speaker and *All programs* is sent, Home and Sound say so, with a button to the right page of Windows' settings. The app never changes them itself, and once dismissed it does not say it again.
+- **Clearer words about updates**: "zrStream 0.3.0 is out" with *Update* beside it, which opens the download page as before. The switch is called *Updates of zrStream*.
+- **A new version is only announced once it can be downloaded**, for the PC and for Android.
 
 ## 0.1.0
 
