@@ -3107,11 +3107,11 @@ impl Render for Shell {
         // Opened again it is new, and comes in anew.
         let shown = SharedString::from(format!("{key}-{}", scene.opened));
         let opened = |what: &str| SharedString::from(format!("{what}-{}", scene.opened));
-        // It leaves before the window does, and comes back with it.
-        let curtain = |el: Div, cx: &App| turn("curtain", !scene.leaving, el, cx, |d, t| d.opacity(t));
+        let bar = div().flex_none().child(self.title_bar(cx));
+        let bar = arrive(opened("bar"), bar, 0., Point::default(), cx);
         if !look(cx).seen_welcome {
             let welcome = div().flex_1().min_h_0().child(self.welcome(cx));
-            let all = v_flex().size_full().child(self.title_bar(cx)).child(arrive(
+            let all = v_flex().size_full().child(bar).child(arrive(
                 opened("welcome"),
                 welcome,
                 0.03,
@@ -3124,7 +3124,7 @@ impl Render for Shell {
                 .bg(k.backdrop())
                 .text_color(k.text)
                 .font_family(UI_FONT)
-                .child(curtain(all, cx))
+                .child(all.when(scene.away, |d| d.opacity(0.)))
                 .children(ask.map(|a| self.question(&a, cx)));
         }
         let side = point(px(-18.), px(0.));
@@ -3152,7 +3152,7 @@ impl Render for Shell {
         let all = if room.narrow {
             v_flex()
                 .size_full()
-                .child(self.title_bar(cx))
+                .child(bar)
                 .child(
                     div()
                         .flex_1()
@@ -3163,7 +3163,7 @@ impl Render for Shell {
                 )
                 .child(div().px_3().pb_2().child(rail))
         } else {
-            v_flex().size_full().child(self.title_bar(cx)).child(
+            v_flex().size_full().child(bar).child(
                 h_flex()
                     .flex_1()
                     .min_h_0()
@@ -3182,7 +3182,7 @@ impl Render for Shell {
             .bg(k.backdrop())
             .text_color(k.text)
             .font_family(UI_FONT)
-            .child(curtain(all, cx))
+            .child(all.when(scene.away, |d| d.opacity(0.)))
             .children(naming)
             .children(ask.map(|a| self.question(&a, cx)))
     }

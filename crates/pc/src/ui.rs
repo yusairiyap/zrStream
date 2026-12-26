@@ -119,8 +119,8 @@ pub fn mix(a: Hsla, b: Hsla, t: f32) -> Hsla {
 pub struct Scene {
     /// How often it was opened: what it shows comes in anew each time.
     pub opened: u32,
-    /// It fades out and is then hidden.
-    pub leaving: bool,
+    /// It is hidden, and shows nothing.
+    pub away: bool,
 }
 impl Global for Scene {}
 

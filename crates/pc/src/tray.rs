@@ -29,7 +29,7 @@ pub fn install(window: &mut Window, cx: &mut App, hidden: bool, keep: impl Fn(&m
     sys::listen(window, tx);
     if hidden {
         sys::unseen(window);
-        cx.set_global(Away);
+        cx.set_global(Scene { away: true, ..scene(cx) });
     }
     // The file may be somewhere else now than when this was switched on.
     if starts() {
@@ -72,27 +72,18 @@ pub fn install(window: &mut Window, cx: &mut App, hidden: bool, keep: impl Fn(&m
     });
 }
 
-/// The window is hidden.
-struct Away;
-impl Global for Away {}
-
-/// Fades out, then hides. The last picture it leaves is an empty one, so nothing old flashes up
-/// when it opens again.
+/// Gone at once: whoever closes it is done with it. Only then it draws an empty picture, unseen,
+/// or the old one would flash up when it opens again.
 fn hide(window: &mut Window, cx: &mut App) {
-    if !look(cx).animations {
-        cx.set_global(Away);
-        return sys::hide(window);
-    }
-    cx.set_global(Scene { leaving: true, ..scene(cx) });
+    sys::hide(window);
+    cx.set_global(Scene { away: true, ..scene(cx) });
     window.refresh();
     window
         .spawn(cx, async move |cx| {
-            cx.background_executor().timer(Duration::from_millis(200)).await;
+            cx.background_executor().timer(Duration::from_millis(100)).await;
             let _ = cx.update(|window, cx| {
-                // Asked for again meanwhile.
-                if scene(cx).leaving {
-                    cx.set_global(Away);
-                    sys::hide(window);
+                if scene(cx).away {
+                    sys::draw(window);
                 }
             });
         })
@@ -102,12 +93,8 @@ fn hide(window: &mut Window, cx: &mut App) {
 /// Shows it, and what is in it comes in as on the first start.
 fn show(window: &mut Window, cx: &mut App) {
     let was = scene(cx);
-    if cx.has_global::<Away>() {
-        cx.remove_global::<Away>();
-        cx.set_global(Scene { opened: was.opened + 1, leaving: false });
-        window.refresh();
-    } else if was.leaving {
-        cx.set_global(Scene { leaving: false, ..was });
+    if was.away {
+        cx.set_global(Scene { opened: was.opened + 1, away: false });
         window.refresh();
     }
     sys::show(window);
@@ -323,29 +310,26 @@ mod tests {
         cx.update(|cx| crate::hub::edit_look(cx, |l| l.animations = true));
         let now = |cx: &mut TestAppContext| {
             let s = cx.read(crate::ui::scene);
-            (s.opened, s.leaving)
+            (s.opened, s.away)
         };
-        let wait = std::time::Duration::from_secs(1);
         // In front of it all, asked for once more: nothing happens.
         cx.update_window(w, |_, window, cx| super::show(window, cx)).unwrap();
         assert_eq!(now(cx), (0, false));
-        cx.update_window(w, |_, window, cx| super::hide(window, cx)).unwrap();
-        assert_eq!(now(cx), (0, true));
-        cx.executor().advance_clock(wait);
-        cx.run_until_parked();
-        cx.update_window(w, |_, window, cx| super::show(window, cx)).unwrap();
-        assert_eq!(now(cx), (1, false));
-        // Changed one's mind while it was leaving: it stays, and is not hidden after all.
-        cx.update_window(w, |_, window, cx| (super::hide(window, cx), super::show(window, cx))).unwrap();
-        cx.executor().advance_clock(wait);
-        cx.run_until_parked();
-        assert_eq!(now(cx), (1, false));
-        assert!(!cx.read(|cx| cx.has_global::<super::Away>()));
-        // Without motion it just goes, and comes back.
-        cx.update(|cx| crate::hub::edit_look(cx, |l| l.animations = false));
-        cx.update_window(w, |_, window, cx| super::hide(window, cx)).unwrap();
-        assert_eq!(now(cx), (1, false));
-        assert!(cx.read(|cx| cx.has_global::<super::Away>()));
+        for n in 1..3 {
+            // Gone at once, and what it then draws is empty.
+            cx.update_window(w, |_, window, cx| {
+                super::hide(window, cx);
+                window.render_frame(cx);
+            })
+            .unwrap();
+            assert_eq!(now(cx), (n - 1, true));
+            cx.update_window(w, |_, window, cx| {
+                super::show(window, cx);
+                window.render_frame(cx);
+            })
+            .unwrap();
+            assert_eq!(now(cx), (n, false));
+        }
     }
 
     static PICKED: Mutex<Vec<Ask>> = Mutex::new(vec![]);
@@ -386,6 +370,7 @@ mod sys {
     pub fn show(_: &Window) {}
     pub fn unseen(_: &Window) {}
     pub fn hide(_: &Window) {}
+    pub fn draw(_: &Window) {}
     pub fn gone() {}
     pub fn beside_pointer(_: &Window, _: Size<Pixels>) {}
     pub fn in_front(_: &Window) -> bool {
@@ -538,6 +523,13 @@ mod sys {
                 Shell_NotifyIconW(NIM_MODIFY, &d);
             }
         }
+    }
+
+    /// Windows asks no hidden window to draw, so this does.
+    pub fn draw(window: &Window) {
+        let Some(h) = handle(window) else { return };
+        // SAFETY: a live window of this thread. Posted, as it cannot draw while it is in use here.
+        unsafe { PostMessageW(h, WM_PAINT, 0, 0) };
     }
 
     pub fn listen(window: &Window, tx: UnboundedSender<Ask>) {
