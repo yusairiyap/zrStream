@@ -889,6 +889,49 @@ impl Shell {
         )
     }
 
+    /// The enhancements of Windows can be heard in what is sent. Only said, never changed.
+    fn crackle(&self, cx: &App) -> Option<AnyElement> {
+        if !self.hub.read(cx).may_crackle() {
+            return None;
+        }
+        let k = skin(cx);
+        let text = "Audio enhancements are on for this computer's speaker. They can add a soft crackle to \
+                    what you send. If you hear one, set them to Off in Windows.";
+        let el = h_flex()
+            .w_full()
+            .p_3()
+            .gap_3()
+            .flex_wrap()
+            .rounded(px(16.))
+            .bg(k.warn.opacity(0.12))
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w(rems(13.))
+                    .gap_3()
+                    .child(icon(IconName::Info).size(rems(1.2)).flex_none().text_color(k.warn))
+                    .child(div().flex_1().min_w_0().text_sm().child(text)),
+            )
+            .child(
+                h_flex()
+                    .flex_none()
+                    .gap_1()
+                    .child(
+                        Button::new("enhancements")
+                            .small()
+                            .icon(icon(IconName::Settings))
+                            .label("Open sound settings")
+                            .on_click(|_, _, cx| cx.open_url(crate::effects::page())),
+                    )
+                    .child(
+                        tool("crackle-known", IconName::X, "Do not say this again", cx)
+                            .on_click(|_, _, cx| edit_look(cx, |l| l.crackle_known = true))
+                            .test_support(),
+                    ),
+            );
+        Some(reveal("crackle-in", div().w_full().child(el), cx))
+    }
+
     fn numbers(&self, l: &LinkView, cx: &App) -> impl IntoElement + use<> {
         let k = skin(cx);
         let lane = l.take.as_ref().filter(|t| t.report.playing).or(l.give.as_ref()).or(l.take.as_ref());
@@ -1014,6 +1057,7 @@ impl Shell {
             .when_some(first, |d, el| d.put("devices", el))
             .put("modes", self.modes(cx))
             .when_some(self.mic_help(cx), |d, h| d.put("help", reveal("help-in", div().child(h), cx)))
+            .when_some(self.crackle(cx), |d, c| d.put("crackle", c))
             .put("presets", self.presets(hub::for_voice(cx), cx))
             .when_some(link, |d, l| {
                 let controls = reveal("controls-in", div().child(self.controls(&l, cx)), cx);
@@ -1136,7 +1180,12 @@ impl Shell {
                             cx,
                             |c, v| c.capture = v,
                         ))
-                        .child(device_row(
+                    })
+                    .children(self.crackle(cx))
+                    // One piece, so that it glides when the notice above it comes and goes.
+                    .child(glide("below-crackle", v_flex().gap_3()
+                    .when(lv >= Level::More, |s| {
+                        s.child(device_row(
                             IconName::MicVocal, "Microphone here",
                             their("For sending this room to the phone", cx),
                             "microphone",
@@ -1198,7 +1247,7 @@ impl Shell {
                             switch("mono", heard.mono, |v, _, cx| hub::edit_sound(cx, |s| s.mono = v)),
                             cx,
                         ))
-                    }),
+                    }), cx)),
             )
             .when(lv >= Level::More, |s| {
                 s.child(card("Recordings", IconName::CircleDot, cx).child(row(

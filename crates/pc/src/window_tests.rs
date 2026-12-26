@@ -7,7 +7,7 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext, px, size};
 use std::sync::Arc;
 use zrstream_core::demo::Demo;
-use zrstream_core::engine::{Command, Engine};
+use zrstream_core::engine::{Command, Engine, Snapshot};
 use zrstream_core::model::{Kind, Level};
 
 /// A window on its own data folder, on a computer that does not really make sound.
@@ -294,6 +294,92 @@ fn an_own_preset_is_renamed_and_removed_with_a_right_click(cx: &mut TestAppConte
     cx.read(|cx| assert_eq!((config(cx).own.len(), config(cx).music.as_str()), (0, "auto")));
 }
 
+/// A phone that hears this computer, for as long as it is kept.
+fn listener(name: &str, cx: &mut TestAppContext) -> Arc<Engine> {
+    let engine = cx.read(|cx| hub(cx).read(cx).engine.clone());
+    let dir = std::env::temp_dir().join(format!("zrstream-window-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let host = Demo { name: "Phone".into(), kind: Kind::Phone, os: "Test".into() };
+    let phone = Engine::start_at(&dir, Arc::new(host), 0).unwrap();
+    let at = engine.snapshot().me.link.replace("?h=", "?h=127.0.0.1,");
+    phone.send(Command::Open { at, way: Mode::Play.way().turned() });
+    refreshed(cx, |s| s.links.first().is_some_and(|l| l.give.is_some()));
+    phone
+}
+
+/// Waits until the engine is so, and shows it.
+fn refreshed(cx: &mut TestAppContext, so: impl Fn(&Snapshot) -> bool) {
+    let engine = cx.read(|cx| hub(cx).read(cx).engine.clone());
+    for _ in 0..200 {
+        let s = engine.snapshot();
+        if so(&s) {
+            cx.update(|cx| {
+                hub(cx).update(cx, |h, cx| {
+                    h.snap = s;
+                    cx.notify();
+                })
+            });
+            return cx.run_until_parked();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    panic!("waited too long");
+}
+
+fn enhanced(on: bool, cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        hub(cx).update(cx, |h, cx| {
+            h.enhanced = on;
+            cx.notify();
+        })
+    });
+}
+
+#[gpui_kit::test]
+fn a_crackle_is_told_about_only_when_there_can_be_one(cx: &mut TestAppContext) {
+    let (w, _) = open("crackle", cx);
+    // On both pages the same.
+    let shown = |cx: &mut TestAppContext| {
+        let [home, sound] = ["Home", "Sound"].map(|page| {
+            click(w, page, cx);
+            let find = |window: &mut gpui_kit::Window| window.try_find("crackle-known").is_some();
+            cx.update_window(w, |_, window, cx| (window.render_frame(cx), find(window)).1).unwrap()
+        });
+        assert_eq!(home, sound);
+        home
+    };
+    enhanced(true, cx);
+    assert!(!shown(cx), "nobody hears this computer");
+    let phone = listener("crackle-phone", cx);
+    for level in [Level::Basic, Level::More, Level::Power] {
+        cx.update(|cx| hub::edit(cx, |c| c.level = level));
+        assert!(shown(cx), "{level:?}");
+    }
+    // It leaves by itself, and comes with another speaker.
+    enhanced(false, cx);
+    assert!(!shown(cx), "off, none there, or not known");
+    enhanced(true, cx);
+    assert!(shown(cx));
+    cx.update(|cx| hub::edit(cx, |c| c.capture = Some("Speakers (Realtek Audio)".into())));
+    assert!(!shown(cx), "one speaker was chosen");
+    cx.update(|cx| hub::edit(cx, |c| c.capture = None));
+    let peer = cx.read(|cx| hub(cx).read(cx).snap.links[0].peer.clone());
+    for on in [true, false] {
+        cx.update(|cx| hub::send(cx, Command::Pause { peer: peer.clone(), on }));
+        refreshed(cx, |s| s.links.first().is_some_and(|l| l.paused == on && (on || l.give.is_some())));
+        assert_eq!(shown(cx), !on, "paused: {on}");
+    }
+    click(w, "enhancements", cx);
+    assert!(cx.opened_url().unwrap().starts_with("ms-settings:sound"));
+    assert!(shown(cx), "looking there is no answer yet");
+
+    click(w, "crackle-known", cx);
+    assert!(!shown(cx));
+    // As it will be read at the next start.
+    cx.read(|cx| assert!(hub::Look::of(&hub(cx).read(cx).engine.config()).crackle_known));
+    phone.shut();
+}
+
 /// From a small one at the edge of the screen to a large screen.
 #[gpui_kit::test]
 fn it_fits_any_size(cx: &mut TestAppContext) {
@@ -305,6 +391,9 @@ fn it_fits_any_size(cx: &mut TestAppContext) {
         });
         hub::edit_look(cx, |l| (l.float.on, l.osd.on) = (true, true));
     });
+    // With all there can be: a phone that listens, and the notice about a crackle.
+    let phone = listener("sizes-phone", cx);
+    enhanced(true, cx);
     let mut seen = vec![];
     for (wide, high) in [(400., 460.), (640., 900.), (860., 560.), (1240., 840.), (1920., 1080.)] {
         cx.simulate_window_resize(w, size(px(wide), px(high)));
@@ -325,6 +414,10 @@ fn it_fits_any_size(cx: &mut TestAppContext) {
                 // Wide enough for the longest word on them.
                 assert!(tiles.iter().all(|t| t.size.width >= px(120.)), "{tiles:?}");
             }
+            if ["Home", "Sound"].contains(&page) {
+                inside("enhancements", cx);
+                inside("crackle-known", cx);
+            }
             if page == "Settings" {
                 inside("float", cx);
             }
@@ -332,6 +425,7 @@ fn it_fits_any_size(cx: &mut TestAppContext) {
         let r = cx.read(|cx| shell.read(cx).room);
         seen.push((r.narrow, r.aside, r.columns));
     }
+    phone.shut();
     assert_eq!(
         seen,
         [(true, false, 1), (true, false, 1), (false, false, 1), (false, true, 1), (false, true, 2)]

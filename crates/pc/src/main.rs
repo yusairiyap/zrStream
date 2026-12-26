@@ -5,6 +5,7 @@
 mod adb;
 #[cfg(windows)]
 mod apps;
+mod effects;
 mod float;
 mod frost;
 mod hub;

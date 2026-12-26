@@ -151,6 +151,8 @@ pub struct Look {
     pub visual: Visual,
     pub mode: Mode,
     pub seen_welcome: bool,
+    /// Do not say again that the enhancements of Windows can add a crackle.
+    pub crackle_known: bool,
     /// Shortcuts that work everywhere, by what they do. See keys.rs.
     pub keys: BTreeMap<String, String>,
     pub float: Float,
@@ -170,6 +172,7 @@ impl Default for Look {
             visual: Visual::Waves,
             mode: Mode::Play,
             seen_welcome: false,
+            crackle_known: false,
             keys: BTreeMap::new(),
             float: Float::default(),
             osd: Osd::default(),
@@ -189,7 +192,7 @@ impl Look {
             "animations": self.animations, "scale": self.scale, "tray": self.tray,
             "visual": at(VISUALS.iter().position(|m| *m == self.visual)),
             "mode": at(MODES.iter().position(|m| *m == self.mode)),
-            "seen_welcome": self.seen_welcome, "keys": self.keys,
+            "seen_welcome": self.seen_welcome, "crackle_known": self.crackle_known, "keys": self.keys,
             "float": self.float.to_json(), "osd": self.osd.to_json(),
         })
     }
@@ -206,6 +209,7 @@ impl Look {
         flag("animations", &mut l.animations);
         flag("tray", &mut l.tray);
         flag("seen_welcome", &mut l.seen_welcome);
+        flag("crackle_known", &mut l.crackle_known);
         l.keys = serde_json::from_value(v["keys"].clone()).unwrap_or_default();
         l.float = Float::of(&v["float"]);
         l.osd = Osd::of(&v["osd"]);
@@ -308,6 +312,8 @@ pub struct Hub {
     pub config: Config,
     pub look: Look,
     pub devices: Devices,
+    /// The system works on what programs play, see effects.rs.
+    pub enhanced: bool,
     /// The device on the stage, when more than one is connected.
     pub picked: Option<String>,
     /// Looking for a phone on the cable, and what came of it.
@@ -324,6 +330,16 @@ impl Hub {
     pub fn link(&self) -> Option<&LinkView> {
         let all = &self.snap.links;
         all.iter().find(|l| Some(&l.peer) == self.picked.as_ref()).or(all.first())
+    }
+
+    /// What all programs play is on its way to someone, so what the system does to it matters.
+    fn sends_programs(&self) -> bool {
+        self.config.capture.is_none() && self.snap.links.iter().any(|l| !l.paused && hears_us(l))
+    }
+
+    /// Worth saying that the enhancements of Windows can add a crackle.
+    pub fn may_crackle(&self) -> bool {
+        self.enhanced && !self.look.crackle_known && self.sends_programs()
     }
 
     /// The device whose loudness this computer's volume shows while it is quiet here.
@@ -353,6 +369,7 @@ pub fn init(engine: Arc<Engine>, cx: &mut App) {
         snap: engine.snapshot(),
         seen: String::new(),
         devices: Devices::default(),
+        enhanced: false,
         engine,
         config,
         look,
@@ -392,7 +409,6 @@ fn pass_on_volume(cx: &mut App) {
     .detach();
 }
 
-#[cfg(windows)]
 fn hears_us(l: &LinkView) -> bool {
     l.give.as_ref().is_some_and(|g| g.lane.source.has_system())
 }
@@ -422,6 +438,32 @@ pub fn follow(cx: &mut App) {
     })
     .detach();
     look_for_devices(cx);
+    look_for_enhancements(cx);
+}
+
+/// Every now and then, and only while the answer matters. Someone may be changing it right now.
+fn look_for_enhancements(cx: &mut App) {
+    cx.spawn(async move |cx| {
+        loop {
+            let ask = cx.update(|cx| {
+                let h = hub(cx).read(cx);
+                (h.sends_programs() && !h.look.crackle_known).then(|| h.engine.clone())
+            });
+            if let Some(e) = ask {
+                let on = cx.background_executor().spawn(async move { e.enhanced() }).await;
+                cx.update(|cx| {
+                    hub(cx).update(cx, |h, cx| {
+                        if h.enhanced != on {
+                            h.enhanced = on;
+                            cx.notify();
+                        }
+                    })
+                });
+            }
+            cx.background_executor().timer(Duration::from_secs(2)).await;
+        }
+    })
+    .detach();
 }
 
 /// Asking for speakers takes a while on some computers.

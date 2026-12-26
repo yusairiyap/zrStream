@@ -599,6 +599,11 @@ impl Engine {
         self.host.devices()
     }
 
+    /// See `Host::enhanced`. May take a moment.
+    pub fn enhanced(&self) -> bool {
+        self.host.enhanced()
+    }
+
     fn volume_of(&self, id: &str, c: &Config) -> f32 {
         c.friend(id).and_then(|f| f.volume).unwrap_or(1.)
     }

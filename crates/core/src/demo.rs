@@ -81,6 +81,10 @@ impl Host for Demo {
         }
     }
 
+    fn enhanced(&self) -> bool {
+        self.kind == Kind::Pc && std::env::var_os("ZRSTREAM_ENHANCED").is_some()
+    }
+
     fn speaker(&self, _: Option<&str>, _: bool, make: MakeRender) -> Result<Box<dyn Running>> {
         let mut render = make(48_000)?;
         let mut b = [0f32; 480];
