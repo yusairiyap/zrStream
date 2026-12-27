@@ -27,9 +27,10 @@ crates/pc       the Windows app
   hub.rs          Hub: engine + Snapshot + Look. Views read it and call `send`, `edit`, `edit_look`. Mode = the big choices.
   shell.rs        the window and all pages; stage.rs the picture; welcome.rs the first start; knobs.rs sliders
   sound.rs apps.rs quiet.rs win.rs adb.rs tray.rs   cpal and loopback; what programs play, before the speaker's effects; silent speakers whose volume is the other device's; Windows only parts; USB debugging; the icon by the clock, starting with Windows
+  effects.rs      whether Windows' audio enhancements are on, for the notice that they can crackle
   keys.rs         shortcuts that work in any program
   float.rs osd.rs   the floating numbers and the volume panel, over games. pane.rs: the small windows they are, drawn without GPUI
-  theme.rs ui.rs frost.rs   Skin has all colours; small helpers, `Shelves` puts cards in one or two columns
+  theme.rs ui.rs frost.rs   Skin has all colours; small helpers and all that moves, `Shelves` puts cards in columns
 crates/android  the same engine for the phone: lib.rs is JNI (JSON in and out), sound.rs is AAudio
 android         the Kotlin app
   Core.kt Model.kt   the JNI side, and Kotlin copies of the core's JSON shapes
@@ -40,7 +41,7 @@ android         the Kotlin app
   ui/             one file per page, Parts.kt for shared pieces, Stage.kt for the picture, Motion.kt for all that moves
   ../tone         a test app that only hums, for tools/phone-test.sh
 vendor/gpui_renderer_d3d11   gpui's Windows renderer, changed to use less memory (see its README)
-tools           setup.sh, gw (Gradle, short output), phone-test.sh, pictures.sh
+tools           setup.sh, gw (Gradle, short output), phone-test.sh, pictures.sh, release.sh (publishes, for CI) and release-test.sh
 docs            HOW-IT-WORKS (why it is built so), DEVELOPING (trying it without devices), ROADMAP
 ```
 
@@ -50,6 +51,7 @@ docs            HOW-IT-WORKS (why it is built so), DEVELOPING (trying it without
 tools/setup.sh                        once in a new cloud session. Needs dl.google.com allowed
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
+tools/release-test.sh                 publishing, with a stand-in for GitHub
 cargo test --workspace                about 10 s once built
 cargo clippy -p zrstream --target x86_64-pc-windows-gnu -- -D warnings     the Windows parts, from Linux
 tools/gw -PnoCore :app:testDebugUnitTest    Kotlin and every screen, without building Rust
@@ -71,7 +73,7 @@ CI does these, builds the exe on Windows, and runs the finished APK on an emulat
 - Texts are short, plain and say what happens. On Android, words about this device go through `.mine`, words about the other one say "the PC" and go through `.about(kind)` or `Mode.line()`; on the PC they say "the phone" and go through `their()`. Until one is connected both make that "the other device": nothing takes for granted what it is. Names of modes fit any device. Never "phone" on a tablet.
 - Every setting, choice and button has an icon, the same meaning in both apps. On the PC a new `IconName` also goes into `icon_assets!` in `main.rs`. Leave it out only where there is no room.
 - The PC window may have any size: `Room` in `shell.rs` decides what goes where, `it_fits_any_size` checks it.
-- Nothing jumps. Android: `Show`, `Each`, `Swap`, `Beside` and `Modifier.glide()` from `Motion.kt` instead of a bare `if`, and `Steps` for one screen after another, where back slides to the one before. The pages of the app are beside each other: no back handler there, Android closes the app. PC: `reveal` and `glide` from `ui.rs`. Sizes never on a spring: it overshoots below zero and crashes. All of it obeys the Motion switch.
+- Nothing jumps. Android: `Show`, `Each`, `Swap`, `Beside` and `Modifier.glide()` from `Motion.kt` instead of a bare `if`, and `Steps` for one screen after another, where back slides to the one before. The pages of the app are beside each other: no back handler there, Android closes the app. PC, from `ui.rs`: a page is `Shelves` of keyed `card`s, which come, glide and unfold by themselves, as `row`s do. A choice has `Spots` with one `mark` that moves, not a background of its own; `turn` for colours, `reveal` and `glide` for the rest. The app opens in a wave: `arrive` there, `rememberOpening` on Android. Sizes never on a spring: it overshoots below zero and crashes. All of it obeys the Motion switch, and without it the picture on Home is a still sign.
 - Windows: `sound.rs` opens devices through `host()` and `opened()`, never cpal directly. Drivers with effects are picky about threads. What is clickable in the title bar needs `.occlude()`, or Windows takes the click.
 - When there is no sound, the app says why, on both sides: `Engine::unheard`, `Ctl::Trouble`.
 - GPUI: text in a flex row needs `.flex_1().min_w_0()` or it is cut off instead of wrapped.
@@ -85,7 +87,7 @@ CI does these, builds the exe on Windows, and runs the finished APK on an emulat
 - **A new preset:** one entry in `PRESETS`, an icon in both apps. The test includes it by itself.
 - **A new kind of connection:** a `Road` in `model.rs`, how to recognise it in `find.rs`, name and icon in both apps.
 - **Pull requests:** titled `GIT#n - <changes>`, with `.github/pull_request_template.md` filled in, and a line in `CHANGELOG.md`.
-- **A release:** version in the root `Cargo.toml` (the Android app reads it from there), a `## x.y.z` part in `CHANGELOG.md`, merge, then push the tag `vx.y.z`. CI publishes `zrStream.exe` and `zrStream.apk`. The welcome's code and the README link to those names.
+- **A release:** version in the root `Cargo.toml` (the Android app reads it from there), a `## x.y.z` part in `CHANGELOG.md`, merge, then push the tag `vx.y.z`, or make a release with that new tag on GitHub's release page. CI adds `zrStream.exe` and `zrStream.apk`, and the changelog's part if the release has no text. Until both files are there the apps do not announce it (`news.rs`). The welcome's code and the README link to those names.
 
 ## Not there yet
 

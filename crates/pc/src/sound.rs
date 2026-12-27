@@ -289,6 +289,11 @@ impl Host for Computer {
         }
     }
 
+    #[cfg(windows)]
+    fn enhanced(&self) -> bool {
+        crate::effects::on()
+    }
+
     fn speaker(&self, device: Option<&str>, fast: bool, make: MakeRender) -> Result<Box<dyn Running>> {
         let (d, default) = pick(true, device)?;
         let lost = Arc::new(AtomicBool::new(false));
@@ -310,11 +315,15 @@ impl Host for Computer {
             let rate = crate::apps::rate();
             match crate::apps::listen(rate, &mut *make) {
                 Ok(apps) => {
+                    crate::effects::TAKEN.store(true, Relaxed);
                     let speaker = host().default_output_device().map(|d| name(&d)).unwrap_or_default();
                     return Ok(Box::new(Programs { apps, speaker, rate }));
                 }
                 // An older Windows. What the speaker plays is nearly the same.
-                Err(e) => eprintln!("zrstream: {e:#}"),
+                Err(e) => {
+                    crate::effects::TAKEN.store(false, Relaxed);
+                    eprintln!("zrstream: {e:#}");
+                }
             }
         }
         let (d, default) = if system { monitor(device)? } else { pick(false, device)? };
@@ -439,6 +448,10 @@ pub fn try_out() -> (bool, String) {
     use std::sync::atomic::AtomicU32;
     use std::time::Duration;
     let mut said = format!("{:#?}\n", Computer.devices());
+    #[cfg(windows)]
+    if let Ok(f) = crate::effects::facts() {
+        said += &format!("Audio enhancements on: {}, {f:?}\n", f.on());
+    }
     let mut good = true;
     let cable = Computer.devices().microphones.into_iter().find(|d| d.cable).map(|d| d.id);
     for round in 1..=6 {

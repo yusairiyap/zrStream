@@ -16,7 +16,8 @@ use windows_sys::Win32::System::Power::{
     PlatformRoleUnspecified, PowerDeterminePlatformRoleEx, SYSTEM_POWER_CAPABILITIES,
 };
 use windows_sys::Win32::System::Registry::{
-    HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
+    HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW,
+    RegSetKeyValueW,
 };
 use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
@@ -141,6 +142,18 @@ pub fn stamp() -> String {
 
 const RUN: windows_sys::core::PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 const NAME: windows_sys::core::PCWSTR = w!("zrStream");
+
+/// Which Windows this is. 11 starts at 22000. Asked in another way, it says what suits the program.
+pub fn build() -> u32 {
+    let mut b = [0u16; 16];
+    let mut size = size_of_val(&b) as u32;
+    let (at, name) = (w!("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"), w!("CurrentBuildNumber"));
+    // SAFETY: Windows writes no more than `size` bytes.
+    unsafe {
+        RegGetValueW(HKEY_LOCAL_MACHINE, at, name, RRF_RT_REG_SZ, null_mut(), b.as_mut_ptr() as _, &mut size)
+    };
+    String::from_utf16_lossy(&b).trim_end_matches('\0').parse().unwrap_or(0)
+}
 
 /// What Windows starts for this person after signing in, if that is us.
 pub fn started() -> Option<String> {

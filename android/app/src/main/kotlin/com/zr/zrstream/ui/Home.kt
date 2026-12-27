@@ -34,9 +34,8 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CloudUpload
-import androidx.compose.material.icons.rounded.DesktopWindows
-import androidx.compose.material.icons.rounded.LaptopWindows
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Edit
@@ -47,6 +46,7 @@ import androidx.compose.material.icons.rounded.HeadsetMic
 import androidx.compose.material.icons.rounded.HeartBroken
 import androidx.compose.material.icons.rounded.HourglassBottom
 import androidx.compose.material.icons.rounded.Keyboard
+import androidx.compose.material.icons.rounded.LaptopWindows
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Mic
@@ -314,8 +314,8 @@ private fun Controls(l: LinkView) {
             }
         }
         Show(l.recorded) { Tag("${l.name} records this", MaterialTheme.colorScheme.error, Icons.Rounded.FiberManualRecord) }
-        Show(hears) { Loudness(Icons.Rounded.VolumeUp, "Loudness here", l.volume, 1.5f) { Hub.volume(l.peer, it) } }
-        Show(l.give != null) { Loudness(iconOf(l.kind, l.laptop), "Loudness over there", l.theirVolume ?: 1f, 1f) { Hub.theirVolume(l.peer, it) } }
+        Show(hears) { Loudness(Icons.Rounded.VolumeUp, if (l.give != null) "Volume here" else "Volume", l.volume, 1.5f) { Hub.volume(l.peer, it) } }
+        Show(l.give != null) { Loudness(iconOf(l.kind, l.laptop), if (hears) "Volume there" else "Volume", l.theirVolume ?: 1f, 1f) { Hub.theirVolume(l.peer, it) } }
     }
 }
 

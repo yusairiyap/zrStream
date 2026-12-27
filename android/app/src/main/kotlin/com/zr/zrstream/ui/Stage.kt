@@ -21,7 +21,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Cable
+import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material.icons.rounded.Wifi
@@ -31,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -43,12 +48,17 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.VectorPainter
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -61,6 +71,7 @@ import com.zr.zrstream.Kind
 import com.zr.zrstream.LinkView
 import com.zr.zrstream.Mode
 import com.zr.zrstream.Road
+import com.zr.zrstream.Source
 import com.zr.zrstream.Visual
 import com.zr.zrstream.about
 import com.zr.zrstream.mine
@@ -84,6 +95,9 @@ fun roadOf(r: Road): Pair<ImageVector, String> = when (r) {
 /** How loud each band is, and the time that moves the waves. Only read while drawing. */
 class Pulse {
     val bands = FloatArray(BANDS)
+
+    /** Whether there is sound, for a picture that stands still. */
+    var sound by mutableStateOf(false)
     var time by mutableFloatStateOf(0f)
 
     /** Made-up sound, to show what this is about. */
@@ -101,12 +115,20 @@ private fun rememberPulse(l: LinkView?, calling: Boolean, moves: Boolean, show: 
     val live = show || l != null && !l.paused
     LaunchedEffect(l?.peer, live, calling, moves) {
         if (!live) p.bands.fill(0f)
+        val new = FloatArray(BANDS)
         if (!moves || !(live || calling)) {
-            if (live && (show || !Core.there)) p.pose()
             p.time += 0.001f
+            p.sound = live && (show || !Core.there)
+            // A pause between two words is no silence yet.
+            var quiet = 6
+            while (live && !show && Core.there && l != null) {
+                Core.meters(l.peer, new)
+                quiet = if (new.any { it > 0.04f }) 0 else quiet + 1
+                p.sound = quiet < 6
+                delay(250)
+            }
             return@LaunchedEffect
         }
-        val new = FloatArray(BANDS)
         var last = 0L
         while (true) withFrameNanos { now ->
             // Thirty pictures a second are plenty, and leave the battery alone.
@@ -137,7 +159,14 @@ fun Stage(modifier: Modifier = Modifier, high: Dp = 172.dp, show: Boolean = fals
     val out = mode?.way?.give != null
     val into = mode?.way?.take != null
     val live = show || link != null && !link.paused
-    val pulse = rememberPulse(link, calling != null, signs.motion && look.visual != Visual.CALM, show)
+    // What only changes now and then must not look like something that got stuck.
+    val calm = !signs.motion || look.visual == Visual.CALM
+    val pulse = rememberPulse(link, calling != null, !calm, show)
+    val heard by animateFloatAsState(if (live && pulse.sound) 1f else 0f, MaterialTheme.motionScheme.slowEffectsSpec(), label = "heard")
+    // Where the sound is made, and where it is heard.
+    val made = if ((mode?.way?.give ?: mode?.way?.take) in listOf(Source.MIC, Source.BOTH)) Icons.Rounded.Mic else Icons.Rounded.MusicNote
+    val here = rememberVectorPainter(if (out && into) Icons.Rounded.Headphones else if (out) made else Icons.AutoMirrored.Rounded.VolumeUp)
+    val there = rememberVectorPainter(if (out && into) Icons.Rounded.Headphones else if (out) Icons.AutoMirrored.Rounded.VolumeUp else made)
     // Nobody yet: something between a phone and a screen, which then grows into what it is.
     val other = Hub.other ?: Kind.TABLET
     val me = Hub.me
@@ -172,7 +201,9 @@ fun Stage(modifier: Modifier = Modifier, high: Dp = 172.dp, show: Boolean = fals
                 val left = device(left, 0f, frame, c.surfaceContainerLowest)
                 val right = device(mine, 1f, frame, c.surfaceContainerLowest)
                 val bands = pulse.bands
-                for (s in listOf(left, right)) screen(s.deflate(size.height * 0.05f), bands, look.visual, pulse.time, ink, c.onSurfaceVariant.copy(alpha = 0.14f), live)
+                if (calm) {
+                    if (live) for ((s, icon) in listOf(left to there, right to here)) sign(s, icon, heard, c.primary, c.onSurfaceVariant)
+                } else for (s in listOf(left, right)) screen(s.deflate(size.height * 0.05f), bands, look.visual, pulse.time, ink, c.onSurfaceVariant.copy(alpha = 0.14f), live)
                 val gap = 10.dp.toPx()
                 val between = Rect(left.right + gap + left.width * KEYS * lap, size.height * 0.12f, right.left - gap, size.height * 0.82f)
                 val level = if (calling != null) 0.5f else if (live) (bands.average().toFloat() * 1.5f).coerceAtMost(1f) else 0f
@@ -182,8 +213,8 @@ fun Stage(modifier: Modifier = Modifier, high: Dp = 172.dp, show: Boolean = fals
                 for ((color, flow, share) in listOf(Triple(inbound, 1f, inward), Triple(c.primary, -1f, outward))) {
                     if (share < 0.01f) continue
                     val high = between.height * share / all
-                    val line = lerp(frame, color, awake)
-                    stream(Rect(between.left, top, between.right, top + high), level, pulse.time, flow, line.copy(alpha = line.alpha * share), awake, still || look.visual == Visual.CALM)
+                    val line = lerp(frame, if (calm && live) lerp(idle, color, heard) else color, awake)
+                    stream(Rect(between.left, top, between.right, top + high), level, pulse.time, flow, line.copy(alpha = line.alpha * share), awake, still || calm)
                     top += high
                 }
             }
@@ -377,6 +408,15 @@ private fun DrawScope.screen(at: Rect, bands: FloatArray, v: Visual, time: Float
     }
 }
 
+/** Instead of that when nothing is to move: lit as long as there is sound. */
+private fun DrawScope.sign(at: Rect, icon: VectorPainter, lit: Float, on: Color, off: Color) {
+    val r = minOf(at.width, at.height) * 0.3f
+    drawCircle(lerp(off.copy(alpha = 0.1f), on.copy(alpha = 0.22f), lit), r, at.center)
+    translate(at.center.x - r * 0.55f, at.center.y - r * 0.55f) {
+        with(icon) { draw(Size(r * 1.1f, r * 1.1f), colorFilter = ColorFilter.tint(lerp(off.copy(alpha = 0.6f), on, lit))) }
+    }
+}
+
 /** Strands of sound on their way. [flow] 1 goes right, -1 left. */
 private fun DrawScope.stream(at: Rect, level: Float, time: Float, flow: Float, color: Color, awake: Float, still: Boolean) {
     if (at.width < 8) return
@@ -393,7 +433,16 @@ private fun DrawScope.stream(at: Rect, level: Float, time: Float, flow: Float, c
             if (i == 0) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y)
         }
         drawPath(path, color.copy(alpha = color.alpha * floatArrayOf(1f, 0.55f, 0.3f)[s]), style = Stroke((3.2f - s * 0.8f).dp.toPx(), cap = StrokeCap.Round))
-        if (still) return
+        if (still) {
+            // Which way it goes.
+            if (awake > 0.02f) for (n in -1..1) {
+                val r = 5.dp.toPx()
+                val x = at.center.x + n * 11.dp.toPx() + flow * r / 2
+                val head = Path().apply { moveTo(x - r * flow, mid - r); lineTo(x, mid); lineTo(x - r * flow, mid + r) }
+                drawPath(head, color.copy(alpha = color.alpha * awake), style = Stroke(2.6f.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+            }
+            return
+        }
     }
     for (d in 0 until 3) {
         val t = (time * 0.35f + d / 3f) % 1f

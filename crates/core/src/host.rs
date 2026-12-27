@@ -72,6 +72,10 @@ pub trait Host: Send + Sync + 'static {
     fn devices(&self) -> Devices {
         Devices::default()
     }
+    /// The system works on what programs play, in a way that can be heard in what is sent.
+    fn enhanced(&self) -> bool {
+        false
+    }
     fn speaker(&self, device: Option<&str>, fast: bool, make: MakeRender) -> Result<Box<dyn Running>>;
     fn listen(
         &self,

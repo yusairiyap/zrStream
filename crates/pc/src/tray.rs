@@ -29,6 +29,7 @@ pub fn install(window: &mut Window, cx: &mut App, hidden: bool, keep: impl Fn(&m
     sys::listen(window, tx);
     if hidden {
         sys::unseen(window);
+        cx.set_global(Scene { away: true, ..scene(cx) });
     }
     // The file may be somewhere else now than when this was switched on.
     if starts() {
@@ -38,7 +39,7 @@ pub fn install(window: &mut Window, cx: &mut App, hidden: bool, keep: impl Fn(&m
         .spawn(cx, async move |cx| {
             while let Some(ask) = rx.recv().await {
                 let _ = cx.update(|window, cx| match ask {
-                    Ask::Show => sys::show(window),
+                    Ask::Show => show(window, cx),
                     Ask::Menu => cx.defer(open_menu),
                     Ask::Quit => cx.quit(),
                 });
@@ -66,17 +67,45 @@ pub fn install(window: &mut Window, cx: &mut App, hidden: bool, keep: impl Fn(&m
             return true;
         }
         keep(cx);
-        sys::hide(window);
+        hide(window, cx);
         false
     });
+}
+
+/// Gone at once: whoever closes it is done with it. Only then it draws an empty picture, unseen,
+/// or the old one would flash up when it opens again.
+fn hide(window: &mut Window, cx: &mut App) {
+    sys::hide(window);
+    cx.set_global(Scene { away: true, ..scene(cx) });
+    window.refresh();
+    window
+        .spawn(cx, async move |cx| {
+            cx.background_executor().timer(Duration::from_millis(100)).await;
+            let _ = cx.update(|window, cx| {
+                if scene(cx).away {
+                    sys::draw(window);
+                }
+            });
+        })
+        .detach();
+}
+
+/// Shows it, and what is in it comes in as on the first start.
+fn show(window: &mut Window, cx: &mut App) {
+    let was = scene(cx);
+    if was.away {
+        cx.set_global(Scene { opened: was.opened + 1, away: false });
+        window.refresh();
+    }
+    sys::show(window);
 }
 
 /// Show the window, or put it away when it is in front.
 pub fn toggle(window: &mut Window, cx: &mut App) {
     if !sys::in_front(window) {
-        sys::show(window);
+        show(window, cx);
     } else if look(cx).tray {
-        sys::hide(window);
+        hide(window, cx);
     } else {
         window.minimize_window();
     }
@@ -275,6 +304,34 @@ mod tests {
         });
     }
 
+    #[gpui_kit::test]
+    fn what_it_shows_comes_in_anew_when_it_is_opened_again(cx: &mut TestAppContext) {
+        let (w, _) = crate::window_tests::open("again", cx);
+        cx.update(|cx| crate::hub::edit_look(cx, |l| l.animations = true));
+        let now = |cx: &mut TestAppContext| {
+            let s = cx.read(crate::ui::scene);
+            (s.opened, s.away)
+        };
+        // In front of it all, asked for once more: nothing happens.
+        cx.update_window(w, |_, window, cx| super::show(window, cx)).unwrap();
+        assert_eq!(now(cx), (0, false));
+        for n in 1..3 {
+            // Gone at once, and what it then draws is empty.
+            cx.update_window(w, |_, window, cx| {
+                super::hide(window, cx);
+                window.render_frame(cx);
+            })
+            .unwrap();
+            assert_eq!(now(cx), (n - 1, true));
+            cx.update_window(w, |_, window, cx| {
+                super::show(window, cx);
+                window.render_frame(cx);
+            })
+            .unwrap();
+            assert_eq!(now(cx), (n, false));
+        }
+    }
+
     static PICKED: Mutex<Vec<Ask>> = Mutex::new(vec![]);
 
     #[gpui_kit::test]
@@ -313,6 +370,7 @@ mod sys {
     pub fn show(_: &Window) {}
     pub fn unseen(_: &Window) {}
     pub fn hide(_: &Window) {}
+    pub fn draw(_: &Window) {}
     pub fn gone() {}
     pub fn beside_pointer(_: &Window, _: Size<Pixels>) {}
     pub fn in_front(_: &Window) -> bool {
@@ -465,6 +523,13 @@ mod sys {
                 Shell_NotifyIconW(NIM_MODIFY, &d);
             }
         }
+    }
+
+    /// Windows asks no hidden window to draw, so this does.
+    pub fn draw(window: &Window) {
+        let Some(h) = handle(window) else { return };
+        // SAFETY: a live window of this thread. Posted, as it cannot draw while it is in use here.
+        unsafe { PostMessageW(h, WM_PAINT, 0, 0) };
     }
 
     pub fn listen(window: &Window, tx: UnboundedSender<Ask>) {

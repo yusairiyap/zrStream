@@ -14,6 +14,7 @@ use crate::ui::*;
 use gpui_kit::component::TitleBar;
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::progress::Progress;
+use std::time::Instant;
 use zrstream_core::dsp::BANDS;
 use zrstream_core::engine::{Ask, Command, Found, LaneView, LinkView, TestResult};
 use zrstream_core::host::Device;
@@ -45,17 +46,32 @@ pub struct Room {
     pub columns: usize,
     /// Like a phone: the pages are chosen at the bottom.
     pub narrow: bool,
-    /// The devices have a column of their own beside the page.
+    /// The devices have a pane of their own beside the page.
     pub aside: bool,
 }
 
+/// How wide that pane is, and the gap beside it.
+const PANE: f32 = 17.;
+const GAP: f32 = 0.75;
+
 impl Room {
-    pub fn of(wide: f32, home: bool) -> Self {
+    /// `home` is the page that shows devices, `pane` whether they are to be seen there.
+    pub fn of(wide: f32, home: bool, pane: bool) -> Self {
         let narrow = wide < 46.;
-        let aside = home && wide >= 64.;
-        let left = wide - 1.5 - if narrow { 0. } else { 5.5 } - if aside { 17.75 } else { 0. };
-        let columns = if left > 67. { 2 } else { 1 };
-        Self { page: left.min(if columns == 2 { 124. } else { 66. }), columns, narrow, aside }
+        let aside = home && pane && wide >= 64.;
+        let mut room = Self { page: 0., columns: 1, narrow, aside };
+        room.columns = if room.left(wide, aside as u8 as f32) > 67. { 2 } else { 1 };
+        room.fit(wide, aside as u8 as f32)
+    }
+
+    fn left(&self, wide: f32, pane: f32) -> f32 {
+        wide - 1.5 - if self.narrow { 0. } else { 4.75 + GAP } - (PANE + GAP) * pane
+    }
+
+    /// As wide as it is while `pane`, 0 to 1, of the devices are out.
+    fn fit(mut self, wide: f32, pane: f32) -> Self {
+        self.page = self.left(wide, pane).min(if self.columns == 2 { 124. } else { 66. });
+        self
     }
 }
 
@@ -84,6 +100,10 @@ pub struct Shell {
     pub step: usize,
     noticed: u32,
     seconds: u32,
+    /// How far the pane of the devices is out, and in which window.
+    pane: (Going, Size<Pixels>),
+    /// The page as it was opened, and when: then its cards come in one after another.
+    turned: (Page, u32, Instant),
     /// Has the keyboard while a new shortcut is pressed.
     press: FocusHandle,
     _subs: Vec<Subscription>,
@@ -202,7 +222,7 @@ impl Shell {
         let show = !look(cx).seen_welcome;
         Self {
             me: cx.weak_entity(),
-            room: Room::of(77.5, true),
+            room: Room::of(77.5, true, true),
             page: Page::Home,
             stage: cx.new(|cx| {
                 let mut s = Stage::new(cx);
@@ -226,6 +246,8 @@ impl Shell {
             step: 0,
             noticed: 0,
             seconds: 10,
+            pane: (Going::at(look(cx).pane as u8 as f32), Size::default()),
+            turned: (Page::Home, 0, Instant::now()),
             press,
             hub,
             _subs,
@@ -289,9 +311,27 @@ impl Shell {
                 .flex_1()
                 .justify_between()
                 .pr_5()
-                .child(h_flex().gap_2().pl_2().child(logo(1.5, cx)).when(self.room.page > 27., |d| {
-                    d.child(div().font_weight(FontWeight::BOLD).child("zrStream"))
-                }))
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .pl_2()
+                        .child(logo(1.5, cx))
+                        .when(self.room.page > 27., |d| {
+                            d.child(div().font_weight(FontWeight::BOLD).child("zrStream"))
+                        })
+                        .when(look(cx).seen_welcome && self.page == Page::Home, |d| {
+                            let out = look(cx).pane;
+                            let button = match out {
+                                true => tool("pane-hide", IconName::PanelLeftClose, "Hide the devices", cx),
+                                false => tool("pane-show", IconName::PanelLeftOpen, "Show the devices", cx),
+                            };
+                            let button = button
+                                .occlude()
+                                .on_click(move |_, _, cx| edit_look(cx, |l| l.pane = !out))
+                                .test_support();
+                            d.child(reveal("pane-in", div().child(button), cx))
+                        }),
+                )
                 .when(look(cx).seen_welcome, |d| {
                     d.child(
                         div()
@@ -325,36 +365,38 @@ impl Shell {
         } else {
             v_flex().w(rems(4.75)).pt_2()
         };
-        all.flex_none().items_center().gap_1().children(PAGES.map(|(p, name, i)| {
-            let on = self.page == p;
-            v_flex()
-                .id(name)
-                .map(|d| if narrow { d.flex_1().min_w_0() } else { d.w_full() })
-                .items_center()
-                .gap_1()
-                .py_1p5()
-                .cursor_pointer()
-                .text_color(if on { k.text } else { k.muted })
-                .hover(|d| d.text_color(k.text))
-                .child(
-                    div()
-                        .px_4()
-                        .py(px(5.))
-                        .rounded_full()
-                        .when(on, |d| d.bg(k.accent.opacity(0.22)).text_color(k.accent))
-                        .child(icon(i).size(rems(1.15))),
-                )
-                .child(div().text_xs().font_weight(FontWeight::MEDIUM).child(name))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.page = p;
-                    this.arrange(window, cx);
-                    if p != Page::Home {
-                        hub::look_for_devices(cx);
-                    }
-                    cx.notify();
-                }))
-                .test_support()
-        }))
+        let spots = Spots::default();
+        let now = PAGES.iter().position(|p| p.0 == self.page);
+        let mark = spots.mark("rail", now, k.accent.opacity(0.22), cx);
+        all.flex_none().items_center().gap_1().child(mark).children(PAGES.into_iter().enumerate().map(
+            |(at, (p, name, i))| {
+                let on = self.page == p;
+                let face = div().px_4().py(px(5.)).child(spots.at(at)).child(icon(i).size(rems(1.15)));
+                v_flex()
+                    .id(name)
+                    .map(|d| if narrow { d.flex_1().min_w_0() } else { d.w_full() })
+                    .items_center()
+                    .gap_1()
+                    .py_1p5()
+                    .cursor_pointer()
+                    .text_color(if on { k.text } else { k.muted })
+                    .hover(|d| d.text_color(k.text))
+                    .child(turn(("face", at), on, face, cx, move |d, t| {
+                        // Off it has the colour of its name, also under the pointer.
+                        if t > 0. { d.text_color(mix(k.muted, k.accent, t)) } else { d }
+                    }))
+                    .child(div().text_xs().font_weight(FontWeight::MEDIUM).child(name))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.page = p;
+                        this.arrange(window, cx);
+                        if p != Page::Home {
+                            hub::look_for_devices(cx);
+                        }
+                        cx.notify();
+                    }))
+                    .test_support()
+            },
+        ))
     }
 
     // ---- Devices
@@ -461,9 +503,8 @@ impl Shell {
             })
     }
 
-    /// At the side, or in a narrow window among the rest.
-    fn devices(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let aside = self.room.aside;
+    /// In their pane, or in a narrow window among the rest.
+    fn devices(&self, aside: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let k = skin(cx);
         let h = self.hub.read(cx);
         let cable = h.cable.clone();
@@ -500,7 +541,8 @@ impl Shell {
                             None => "Steadiest of all. Uses USB debugging".into(),
                         }),
                     ))
-                    .on_click(|_, _, cx| hub::use_cable(cx)),
+                    .on_click(|_, _, cx| hub::use_cable(cx))
+                    .test_support(),
             )
             .child(
                 v_flex()
@@ -541,7 +583,7 @@ impl Shell {
             .gap_2()
             .map(|d| {
                 if aside {
-                    d.w(rems(17.)).flex_none().h_full().pr_1().overflow_y_scroll()
+                    d.w(rems(PANE)).flex_none().h_full().pr_1().overflow_y_scroll()
                 } else {
                     d.w_full()
                 }
@@ -587,15 +629,18 @@ impl Shell {
         let link = self.hub.read(cx).link();
         let now = link.map_or(Some(look(cx).mode), Mode::of);
         let shown = MODES.into_iter().filter(|m| *m != Mode::Talk || level(cx) == Level::Power);
+        let spots = Spots::default();
+        let at = shown.clone().position(|m| now == Some(m));
         // As many beside each other as leave room for the words.
         h_flex()
             .w_full()
             .gap_2()
             .flex_wrap()
             .items_stretch()
-            .children(shown.map(|m| {
+            .child(spots.mark("modes", at, k.accent, cx).back(k.surface).round(px(18.)))
+            .children(shown.enumerate().map(|(i, m)| {
                 let on = now == Some(m);
-                v_flex()
+                let tile = v_flex()
                     .id(m.name())
                     .flex_1()
                     .min_w(rems(7.8))
@@ -603,18 +648,14 @@ impl Shell {
                     .gap_1()
                     .rounded(px(18.))
                     .cursor_pointer()
-                    .map(|d| {
-                        if on {
-                            d.bg(k.accent).text_color(k.on_accent)
-                        } else {
-                            d.bg(k.surface).hover(|d| d.bg(k.raised))
-                        }
-                    })
+                    .when(!on, |d| d.hover(|d| d.bg(k.raised)))
+                    .child(spots.at(i))
                     .child(icon(m.icon()).size(rems(1.3)))
                     .child(div().pt_1().text_sm().font_weight(FontWeight::SEMIBOLD).child(m.name()))
                     .child(div().text_xs().opacity(0.75).child(their(m.line(), cx)))
                     .on_click(move |_, _, cx| hub::choose(m, cx))
-                    .test_support()
+                    .test_support();
+                turn(("mode", i), on, tile, cx, move |d, t| d.text_color(mix(k.text, k.on_accent, t)))
             }))
             .child(
                 v_flex()
@@ -639,59 +680,69 @@ impl Shell {
     fn presets(&self, voice: bool, cx: &App) -> impl IntoElement + use<> {
         let k = skin(cx);
         let now = tuned(config(cx), voice).clone();
-        h_flex().w_full().gap_2().flex_wrap().children(presets(cx).into_iter().map(|(id, name, line, t)| {
-            let on = id == now;
-            let bits = t.network_kbps();
-            let tip = format!(
-                "{line}. {} to {} ms held back, {}",
-                t.buffer_ms,
-                if t.auto_buffer { t.max_ms } else { t.buffer_ms },
-                if bits >= 1000 {
-                    format!("{:.1} Mbit/s", bits as f32 / 1000.)
-                } else {
-                    format!("{bits} kbit/s")
+        let all = presets(cx);
+        let spots = Spots::default();
+        let at = all.iter().position(|p| p.0 == now);
+        let mark = spots.mark("presets", at, k.accent.opacity(0.16), cx).edge(k.accent).back(k.surface);
+        h_flex().w_full().gap_2().flex_wrap().child(mark).children(all.into_iter().enumerate().map(
+            |(i, (id, name, line, t))| {
+                let on = id == now;
+                let bits = t.network_kbps();
+                let tip = format!(
+                    "{line}. {} to {} ms held back, {}",
+                    t.buffer_ms,
+                    if t.auto_buffer { t.max_ms } else { t.buffer_ms },
+                    if bits >= 1000 {
+                        format!("{:.1} Mbit/s", bits as f32 / 1000.)
+                    } else {
+                        format!("{bits} kbit/s")
+                    }
+                );
+                let own = id.starts_with(CUSTOM);
+                let (key, me) = (id.clone(), self.me.clone());
+                let chip = h_flex()
+                    .id(SharedString::from(format!("preset-{id}")))
+                    .flex_none()
+                    .gap_2()
+                    .px(px(14.))
+                    .py(px(10.))
+                    .rounded_full()
+                    .cursor_pointer()
+                    .text_sm()
+                    .when(!on, |d| d.hover(|d| d.bg(k.raised)))
+                    .child(spots.at(i))
+                    .child(turn(
+                        ("face", i),
+                        on,
+                        div().child(icon(preset_icon(&id)).size(rems(1.))),
+                        cx,
+                        move |d, t| d.text_color(mix(k.muted, k.accent, t)),
+                    ))
+                    .child(div().font_weight(FontWeight::MEDIUM).child(name))
+                    .on_click(move |_, _, cx| {
+                        let id = id.clone();
+                        edit(cx, |c| if voice { c.voice = id } else { c.music = id })
+                    });
+                if !own {
+                    return chip.tip(tip).test_support().into_any_element();
                 }
-            );
-            let own = id.starts_with(CUSTOM);
-            let (key, me) = (id.clone(), self.me.clone());
-            let chip = h_flex()
-                .id(SharedString::from(format!("preset-{id}")))
-                .flex_none()
-                .gap_2()
-                .px_3()
-                .py_2()
-                .rounded_full()
-                .cursor_pointer()
-                .text_sm()
-                .border_2()
-                .border_color(if on { k.accent } else { k.accent.opacity(0.) })
-                .bg(if on { k.accent.opacity(0.16) } else { k.surface })
-                .hover(|d| d.bg(if on { k.accent.opacity(0.22) } else { k.raised }))
-                .child(icon(preset_icon(&id)).size(rems(1.)).text_color(if on { k.accent } else { k.muted }))
-                .child(div().font_weight(FontWeight::MEDIUM).child(name))
-                .on_click(move |_, _, cx| {
-                    let id = id.clone();
-                    edit(cx, |c| if voice { c.voice = id } else { c.music = id })
+                // No hint on these: it would cover the menu.
+                let menu = chip.test_support().context_menu(move |m, _, _| {
+                    let (me, id, gone) = (me.clone(), key.clone(), key.clone());
+                    m.item(PopupMenuItem::new("Rename").icon(icon(IconName::UserPen)).on_click(
+                        move |_, window, cx| {
+                            let _ = me.update(cx, |s, cx| s.rename(&id, window, cx));
+                        },
+                    ))
+                    .item(
+                        PopupMenuItem::new("Remove")
+                            .icon(icon(IconName::Trash))
+                            .on_click(move |_, _, cx| edit(cx, |c| c.remove_own(&gone))),
+                    )
                 });
-            if !own {
-                return chip.tip(tip).test_support().into_any_element();
-            }
-            // No hint on these: it would cover the menu.
-            let menu = chip.test_support().context_menu(move |m, _, _| {
-                let (me, id, gone) = (me.clone(), key.clone(), key.clone());
-                m.item(PopupMenuItem::new("Rename").icon(icon(IconName::UserPen)).on_click(
-                    move |_, window, cx| {
-                        let _ = me.update(cx, |s, cx| s.rename(&id, window, cx));
-                    },
-                ))
-                .item(
-                    PopupMenuItem::new("Remove")
-                        .icon(icon(IconName::Trash))
-                        .on_click(move |_, _, cx| edit(cx, |c| c.remove_own(&gone))),
-                )
-            });
-            div().flex_none().child(menu).into_any_element()
-        }))
+                div().flex_none().child(menu).into_any_element()
+            },
+        ))
     }
 
     fn controls(&self, l: &LinkView, cx: &App) -> impl IntoElement + use<> {
@@ -798,10 +849,14 @@ impl Shell {
             .child(tool("stop", IconName::Unplug, "Disconnect", cx).on_click(move |_, _, cx| {
                 send(cx, Command::Disconnect { peer: stop.clone() });
             }))
-            .when(hears, |d| d.child(volume(&self.here, IconName::Volume2, "Loudness here", l.volume)))
+            .when(hears, |d| {
+                let name = if l.give.is_some() { "Volume here" } else { "Volume" };
+                d.child(volume(&self.here, IconName::Volume2, name, l.volume))
+            })
             .when(l.give.is_some(), |d| {
                 let v = l.their_volume.unwrap_or(1.);
-                d.child(volume(&self.there, kind_icon(l.kind, l.laptop), "Loudness over there", v))
+                let name = if hears { "Volume there" } else { "Volume" };
+                d.child(volume(&self.there, kind_icon(l.kind, l.laptop), name, v))
             })
             .when(l.recorded, |d| {
                 let text = format!("{} records this", l.name);
@@ -887,6 +942,49 @@ impl Shell {
                 })
                 .into_any_element(),
         )
+    }
+
+    /// The enhancements of Windows can be heard in what is sent. Only said, never changed.
+    fn crackle(&self, cx: &App) -> Option<AnyElement> {
+        if !self.hub.read(cx).may_crackle() {
+            return None;
+        }
+        let k = skin(cx);
+        let text = "Audio enhancements are on for this computer's speaker. They can add a soft crackle to \
+                    what you send. If you hear one, set them to Off in Windows.";
+        let el = h_flex()
+            .w_full()
+            .p_3()
+            .gap_3()
+            .flex_wrap()
+            .rounded(px(16.))
+            .bg(k.warn.opacity(0.12))
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w(rems(13.))
+                    .gap_3()
+                    .child(icon(IconName::Info).size(rems(1.2)).flex_none().text_color(k.warn))
+                    .child(div().flex_1().min_w_0().text_sm().child(text)),
+            )
+            .child(
+                h_flex()
+                    .flex_none()
+                    .gap_1()
+                    .child(
+                        Button::new("enhancements")
+                            .small()
+                            .icon(icon(IconName::Settings))
+                            .label("Open sound settings")
+                            .on_click(|_, _, cx| cx.open_url(crate::effects::page())),
+                    )
+                    .child(
+                        tool("crackle-known", IconName::X, "Do not say this again", cx)
+                            .on_click(|_, _, cx| edit_look(cx, |l| l.crackle_known = true))
+                            .test_support(),
+                    ),
+            );
+        Some(el.into_any_element())
     }
 
     fn numbers(&self, l: &LinkView, cx: &App) -> impl IntoElement + use<> {
@@ -982,12 +1080,15 @@ impl Shell {
 
     /// The page as cards, in as many columns as there is room for.
     fn page(&self, window: &Window, cx: &App) -> Shelves {
-        shelves(self.room.columns, rems(self.room.page).to_pixels(window.rem_size()), cx)
+        // Right after the window opened the first frames may not be seen yet.
+        let fresh = (self.turned.2.elapsed().as_secs_f32() < 1.5).then_some(0.03);
+        shelves(self.room.columns, rems(self.room.page).to_pixels(window.rem_size()), fresh, cx)
     }
 
     fn home(&self, window: &Window, cx: &mut Context<Self>) -> Shelves {
         let link = self.hub.read(cx).link().cloned();
         let calling = self.hub.read(cx).snap.calling.is_some();
+        let hidden = !look(cx).pane;
         let k = skin(cx);
         let stage = v_flex()
             .w_full()
@@ -995,6 +1096,17 @@ impl Shell {
             .rounded(px(26.))
             .bg(k.surface.opacity(0.6))
             .child(self.stage.clone())
+            .when(hidden && link.is_none() && !calling, |d| {
+                d.child(
+                    h_flex().justify_center().pt_2().child(
+                        Button::new("pane-back")
+                            .small()
+                            .icon(icon(IconName::PanelLeftOpen))
+                            .label("Show the devices")
+                            .on_click(|_, _, cx| edit_look(cx, |l| l.pane = true)),
+                    ),
+                )
+            })
             .when(calling, |d| {
                 d.child(
                     h_flex().justify_center().pt_2().child(
@@ -1006,20 +1118,19 @@ impl Shell {
                     ),
                 )
             });
-        // Without a column of their own the devices come first until one is connected.
-        let mut devices = (!self.room.aside).then(|| self.devices(cx));
+        // Without a pane of their own the devices come first until one is connected.
+        let mut devices = (!self.room.aside && !hidden).then(|| self.devices(false, cx));
         let first = if link.is_none() { devices.take() } else { None };
         self.page(window, cx)
-            .across(stage)
+            .across("stage", stage)
             .when_some(first, |d, el| d.put("devices", el))
-            .put("modes", self.modes(cx))
-            .when_some(self.mic_help(cx), |d, h| d.put("help", reveal("help-in", div().child(h), cx)))
-            .put("presets", self.presets(hub::for_voice(cx), cx))
+            .across("modes", self.modes(cx))
+            .when_some(self.mic_help(cx), |d, h| d.across("help", h))
+            .when_some(self.crackle(cx), |d, c| d.across("crackle", c))
+            .across("presets", self.presets(hub::for_voice(cx), cx))
             .when_some(link, |d, l| {
-                let controls = reveal("controls-in", div().child(self.controls(&l, cx)), cx);
-                d.put("controls", controls).when(level(cx) >= Level::More, |d| {
-                    d.put("numbers", reveal("numbers-in", div().child(self.numbers(&l, cx)), cx))
-                })
+                d.across("controls", self.controls(&l, cx))
+                    .when(level(cx) >= Level::More, |d| d.across("numbers", self.numbers(&l, cx)))
             })
             .when_some(devices, |d, el| d.put("devices", el))
     }
@@ -1034,10 +1145,20 @@ impl Shell {
         let lv = level(cx);
         let knobs = self.knobs.read(cx);
         let d = self.hub.read(cx).devices.clone();
-        let eq = |i: IconName, name: &'static str, g: [f32; 10]| {
-            let on = heard.eq_on && heard.eq == g;
-            let on = on || (name == "Flat" && !heard.eq_on);
-            h_flex()
+        let spots = Spots::default();
+        let all = [
+            (IconName::Minus, "Flat", [0.; 10]),
+            (IconName::Drum, "Bass", [6., 5.5, 4., 2., 0., 0., 0., 0., 0., 0.]),
+            (IconName::Sparkles, "Clear", [-1., -1., 0., 0., 0., 1., 2.5, 3.5, 4., 4.]),
+            (IconName::Speech, "Voices", [-6., -4., -2., 1., 3., 4., 4., 2., 0., -2.]),
+            (IconName::Moon, "Late night", [-5., -4., -2., 0., 1.5, 2., 2., 1., 0., -1.]),
+            (IconName::Speaker, "Small speaker", [-9., -5., 3., 4., 1., 0., 1., 2., 3., 2.]),
+        ];
+        // Turned off is flat, whatever it was.
+        let now = if heard.eq_on { all.iter().position(|e| e.2 == heard.eq) } else { Some(0) };
+        let mark = spots.mark("eq", now, k.accent, cx).back(k.raised);
+        let eq = |(at, (i, name, g)): (usize, (IconName, &'static str, [f32; 10]))| {
+            let chip = h_flex()
                 .id(name)
                 .gap_1p5()
                 .px_3()
@@ -1045,8 +1166,7 @@ impl Shell {
                 .rounded_full()
                 .text_sm()
                 .cursor_pointer()
-                .bg(if on { k.accent } else { k.raised })
-                .text_color(if on { k.on_accent } else { k.text })
+                .child(spots.at(at))
                 .child(icon(i).size(rems(0.95)))
                 .child(name)
                 .on_click(move |_, _, cx| {
@@ -1054,24 +1174,22 @@ impl Shell {
                         s.eq = g;
                         s.eq_on = g.iter().any(|g| *g != 0.);
                     })
-                })
+                });
+            let on = now == Some(at);
+            turn(("face", at), on, chip, cx, move |d, t| d.text_color(mix(k.text, k.on_accent, t)))
         };
         let whose = |what: &str| -> SharedString {
             if there { their(&format!("{what} on the phone"), cx) } else { what.to_owned().into() }
         };
         self.page(window, cx)
-            .child(
+            .put("equaliser",
                 card("Equaliser", IconName::SlidersVertical, cx)
                     .child(
                         h_flex()
                             .gap_2()
                             .flex_wrap()
-                            .child(eq(IconName::Minus, "Flat", [0.; 10]))
-                            .child(eq(IconName::Drum, "Bass", [6., 5.5, 4., 2., 0., 0., 0., 0., 0., 0.]))
-                            .child(eq(IconName::Sparkles, "Clear", [-1., -1., 0., 0., 0., 1., 2.5, 3.5, 4., 4.]))
-                            .child(eq(IconName::Speech, "Voices", [-6., -4., -2., 1., 3., 4., 4., 2., 0., -2.]))
-                            .child(eq(IconName::Moon, "Late night", [-5., -4., -2., 0., 1.5, 2., 2., 1., 0., -1.]))
-                            .child(eq(IconName::Speaker, "Small speaker", [-9., -5., 3., 4., 1., 0., 1., 2., 3., 2.])),
+                            .child(mark)
+                            .children(all.into_iter().enumerate().map(eq)),
                     )
                     .when(lv >= Level::More, |d| {
                         d.child(h_flex().w_full().h(rems(9.5)).gap_1().children((0..10).map(|i| {
@@ -1102,7 +1220,7 @@ impl Shell {
                         ))
                     }),
             )
-            .child(
+            .put("where",
                 card("Where it plays", IconName::Speaker, cx)
                     .child(device_row(
                         IconName::Speaker, "Speaker",
@@ -1136,7 +1254,12 @@ impl Shell {
                             cx,
                             |c, v| c.capture = v,
                         ))
-                        .child(device_row(
+                    })
+                    .children(self.crackle(cx).map(|c| reveal("crackle-in", div().w_full().child(c), cx)))
+                    // One piece, so that it glides when the notice above it comes and goes.
+                    .child(glide("below-crackle", v_flex().gap_3()
+                    .when(lv >= Level::More, |s| {
+                        s.child(device_row(
                             IconName::MicVocal, "Microphone here",
                             their("For sending this room to the phone", cx),
                             "microphone",
@@ -1157,13 +1280,12 @@ impl Shell {
                         cx,
                     ))
                     .when(c.mute_here && lv >= Level::More, |d| {
-                        let after = row(
+                        d.child(row(
                             IconName::BellOff, "Stay silent afterwards",
                             "When sending ends or the connection breaks, nothing plays here until you turn the sound on again",
                             switch("mute-after", c.mute_after, |v, _, cx| edit(cx, |c| c.mute_after = v)),
                             cx,
-                        );
-                        d.child(reveal("mute-after-in", after, cx))
+                        ))
                     })
                     .child(row(
                         IconName::Bell, "Test sound",
@@ -1198,10 +1320,10 @@ impl Shell {
                             switch("mono", heard.mono, |v, _, cx| hub::edit_sound(cx, |s| s.mono = v)),
                             cx,
                         ))
-                    }),
+                    }), cx)),
             )
             .when(lv >= Level::More, |s| {
-                s.child(card("Recordings", IconName::CircleDot, cx).child(row(
+                s.put("recordings", card("Recordings", IconName::CircleDot, cx).child(row(
                     IconName::FolderOpen, "In your music folder, under zrStream",
                     "What comes in and what goes out, each in a file of its own. The button is on Home",
                     Button::new("recordings").small().icon(icon(IconName::FolderOpen)).label("Open folder").on_click(|_, _, cx| {
@@ -1215,7 +1337,7 @@ impl Shell {
                 )))
             })
             .when(lv == Level::Power, |s| {
-                s.child(
+                s.put("microphone",
                     card("This computer's microphone", IconName::Mic, cx)
                         .child(row(
                             IconName::Wind, "Take out noise",
@@ -1275,12 +1397,12 @@ impl Shell {
         };
         let bar = |i: IconName, name: &'static str, v: f32, color: Hsla| {
             v_flex().flex_1().min_w(rems(6.)).gap_1().child(named(i, name)).child(
-                div()
-                    .h(px(8.))
-                    .w_full()
-                    .rounded_full()
-                    .bg(k.raised)
-                    .child(div().h_full().w(relative(v.clamp(0.03, 1.))).rounded_full().bg(color)),
+                div().h(px(8.)).w_full().rounded_full().bg(k.raised).child(run(
+                    name,
+                    v.clamp(0.03, 1.),
+                    div().h_full().rounded_full().bg(color),
+                    cx,
+                )),
             )
         };
         // What this choice is about, in three bars. The phone's slower way takes about 80 ms.
@@ -1296,15 +1418,19 @@ impl Shell {
             + t.copies as f32 * 0.1
             + if t.resend { 0.1 } else { 0. };
         self.page(window, cx)
-            .across(h_flex().gap_2().flex_wrap().justify_between().child(which).child(
-                div().text_xs().text_color(k.muted).child(if own {
-                    "Your own preset. Right-click it to rename or remove it"
-                } else {
-                    "Change anything and it becomes your own preset"
-                }),
-            ))
-            .across(self.presets(voice, cx))
             .across(
+                "which",
+                h_flex().gap_2().flex_wrap().justify_between().child(which).child(
+                    div().text_xs().text_color(k.muted).child(if own {
+                        "Your own preset. Right-click it to rename or remove it"
+                    } else {
+                        "Change anything and it becomes your own preset"
+                    }),
+                ),
+            )
+            .across("presets", self.presets(voice, cx))
+            .across(
+                "expect",
                 card("What to expect", IconName::Gauge, cx).child(
                     h_flex()
                         .gap_x_6()
@@ -1323,7 +1449,8 @@ impl Shell {
                 ),
             )
             .when(lv == Level::Basic, |d| {
-                d.child(
+                d.put(
+                    "enough",
                     h_flex()
                         .p_4()
                         .gap_3()
@@ -1347,7 +1474,8 @@ impl Shell {
                 )
             })
             .when(lv >= Level::More, |d| {
-                d.child(
+                d.put(
+                    "sound",
                     card("Sound", IconName::Music, cx)
                         .child(row(
                             IconName::Disc,
@@ -1393,7 +1521,8 @@ impl Shell {
                             ))
                         }),
                 )
-                .child(
+                .put(
+                    "delay",
                     card("Delay", IconName::Timer, cx)
                         .child(row(
                             IconName::Route,
@@ -1457,7 +1586,8 @@ impl Shell {
                 )
             })
             .when(lv == Level::Power, |d| {
-                d.child(
+                d.put(
+                    "networks",
                     card("Bad networks", IconName::ShieldCheck, cx)
                         .child(row(
                             IconName::Copy,
@@ -1498,7 +1628,8 @@ impl Shell {
                             cx,
                         )),
                 )
-                .child(
+                .put(
+                    "hardware",
                     card("Devices", IconName::Cpu, cx)
                         .child(row(
                             IconName::Wifi,
@@ -1610,8 +1741,11 @@ impl Shell {
         let now = tuned(config(cx), hub::for_voice(cx)).clone();
         let seconds = self.seconds;
         let this = cx.entity();
+        // Room for three beside each other, on a very wide screen.
+        let columns = if self.room.page >= 96. { 3 } else { self.room.columns };
         self.page(window, cx)
-            .child(
+            .columns(columns)
+            .across("test",
                 card("Test the connection", IconName::Activity, cx)
                     .child(div().text_sm().text_color(k.muted).child(
                         "Sends packets like those of real sound both ways, then plays what arrived back against \
@@ -1659,12 +1793,12 @@ impl Shell {
                         ),
                     }),
             )
-            .when_some(done, |d, r| d.child(reveal("result", self.result(&r, &now, cx), cx)))
+            .when_some(done, |d, r| self.result(d, &r, &now, cx))
     }
 
-    fn result(&self, r: &TestResult, now: &str, cx: &App) -> Div {
+    fn result(&self, page: Shelves, r: &TestResult, now: &str, cx: &App) -> Shelves {
         let k = skin(cx);
-        let color = |score: u32| match score {
+        let color = move |score: u32| match score {
             90.. => k.good,
             60..90 => k.warn,
             _ => k.bad,
@@ -1680,7 +1814,155 @@ impl Shell {
         let best = r.best.clone().unwrap_or_default();
         let best_name =
             r.presets.iter().find(|v| v.preset == best).map(|v| v.name.clone()).unwrap_or_default();
+        // Another result is drawn anew.
+        let mark = format!("{}-{}-{}", r.rtt_ms, r.down.most, r.up.most);
+        let key = |what: &str| SharedString::from(format!("{what}-{mark}"));
+
+        let cell = |i: IconName, name: &'static str, v: String| {
+            v_flex()
+                .flex_1()
+                .items_center()
+                .child(
+                    h_flex().gap_1().text_xs().text_color(k.muted).child(icon(i).size(rems(0.8))).child(name),
+                )
+                .child(div().font_weight(FontWeight::SEMIBOLD).whitespace_nowrap().child(v))
+        };
+        let (score, tone) = (mine.score, color(mine.score));
+        let verdict = v_flex()
+            .p_4()
+            .gap_1()
+            .items_center()
+            .rounded(px(20.))
+            .bg(tone.opacity(0.14))
+            .child(div().size(rems(6.5)).child(drawn(key("ring"), 900, cx, move |t| {
+                ring(score as f32 / 100. * t, tone, k.raised, (score as f32 * t).round() as u32)
+            })))
+            .child(div().text_lg().font_weight(FontWeight::BOLD).child(word(mine.score)))
+            .child(div().text_sm().text_color(k.muted).child(format!(
+                "{} · about {} ms",
+                mine.name,
+                ms(mine.delay_ms)
+            )))
+            .child(
+                h_flex()
+                    .w_full()
+                    .pt_2()
+                    .child(cell(IconName::Repeat, "Round trip", format!("{} ms", ms(r.rtt_ms))))
+                    .child(cell(IconName::CloudOff, "Lost", format!("{:.1} %", r.down.loss.max(r.up.loss))))
+                    .child(cell(
+                        IconName::Hourglass,
+                        "Latest",
+                        format!("{} ms", ms(r.down.worst.max(r.up.worst))),
+                    )),
+            )
+            .when(best != now && !best.is_empty(), |d| {
+                let id = best.clone();
+                d.child(
+                    div().pt_2().child(
+                        Button::new("take")
+                            .primary()
+                            .small()
+                            .icon(icon(preset_icon(&best)))
+                            .label(format!("Use {best_name}"))
+                            .on_click(move |_, _, cx| {
+                                let id = id.clone();
+                                edit(cx, |c| if voice { c.voice = id } else { c.music = id })
+                            }),
+                    ),
+                )
+            });
+
+        let every = card("Every preset on this connection", IconName::ListChecks, cx).children(
+            r.presets.iter().map(|v| {
+                let share = (v.score as f32 / 100.).max(0.02);
+                let bar = div().h_full().rounded_full().bg(color(v.score));
+                h_flex()
+                    .gap_3()
+                    .text_sm()
+                    .child(icon(preset_icon(&v.preset)).size(rems(1.)).text_color(if v.preset == now {
+                        k.accent
+                    } else {
+                        k.muted
+                    }))
+                    .child(div().w(rems(5.8)).truncate().child(v.name.clone()))
+                    .child(div().flex_1().h(px(8.)).rounded_full().bg(k.raised).child(animate(
+                        key(&v.preset),
+                        700,
+                        bar.w(relative(share)),
+                        cx,
+                        move |d, t| d.w(relative(share * t)),
+                    )))
+                    .child(
+                        div()
+                            .w(rems(3.6))
+                            .text_right()
+                            .text_color(k.muted)
+                            .child(format!("{} ms", ms(v.delay_ms))),
+                    )
+                    .when(level(cx) == Level::Power, |d| {
+                        d.child(
+                            div()
+                                .w(rems(5.4))
+                                .text_right()
+                                .text_xs()
+                                .text_color(k.muted)
+                                .child(format!("{:.1} holes/min", v.dropouts)),
+                        )
+                    })
+            }),
+        );
+
+        let legend = |name: &'static str, c: Hsla| {
+            h_flex()
+                .gap_1p5()
+                .text_xs()
+                .text_color(k.muted)
+                .child(div().w(px(14.)).h(px(3.)).rounded_full().bg(c))
+                .child(name)
+        };
+        let ways =
+            || h_flex().gap_4().child(legend("To here", k.incoming)).child(legend("From here", k.accent));
+        // To where nearly all are there. Single late ones would squeeze the rest to a line.
+        let latest = r.down.worst.max(r.up.worst);
+        let span = (r.down.most.max(r.up.most) * 2.5).min(latest).max(8.).ceil();
+        let lines = [(in_time(&r.down.line, span), k.incoming), (in_time(&r.up.line, span), k.accent)];
+        let time = card("How long to wait for packets", IconName::ChartLine, cx)
+            .child(div().text_xs().text_color(k.muted).child(format!(
+                "How much of the test was complete after that time. The steeper it climbs, the steadier the \
+                 network. {} ms are enough for 95 of 100 packets.",
+                ms(r.down.most.max(r.up.most))
+            )))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .items_stretch()
+                    .h(rems(7.))
+                    .child(
+                        v_flex()
+                            .justify_between()
+                            .items_end()
+                            .text_xs()
+                            .text_color(k.muted)
+                            .children(["100 %", "50 %", "0 %"]),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(drawn(key("time"), 900, cx, move |t| climb(lines.clone(), t, k.border))),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .justify_between()
+                    .text_xs()
+                    .text_color(k.muted)
+                    .child(ways())
+                    .child(format!("0 to {span:.0} ms late")),
+            );
+
         let way = |name: &'static str, m: &zrstream_core::linktest::Measured, c: Hsla| {
+            let line = m.line.clone();
             v_flex()
                 .flex_1()
                 .min_w(rems(15.))
@@ -1698,110 +1980,122 @@ impl Shell {
                             ms(m.worst)
                         ))),
                 )
-                .child(div().h(rems(4.5)).w_full().rounded(px(12.)).bg(k.well).p_2().child(trace(
-                    m.line.clone(),
-                    c,
-                    k.bad,
+                .child(div().h(rems(4.5)).w_full().rounded(px(12.)).bg(k.well).p_2().child(drawn(
+                    key(name),
+                    900,
+                    cx,
+                    move |t| trace(line.clone(), t, c, k.bad),
                 )))
         };
-        v_flex()
-            .gap_3()
+        let arrived = card("How packets arrived", IconName::ChartNoAxesColumn, cx)
+            .child(div().text_xs().text_color(k.muted).child(
+                "From the start of the test to its end. Tall ones came late, full red ones never did.",
+            ))
+            .child(h_flex().gap_4().flex_wrap().child(way("To here", &r.down, k.incoming)).child(way(
+                "From here",
+                &r.up,
+                k.accent,
+            )));
+        page.put("verdict", verdict)
+            .put("every", every)
+            .put("quick", self.how_quick(r, now, color, cx))
+            .put("time", time)
+            .double("arrived", arrived)
+    }
+
+    /// Every preset on one line of time, above what that delay is good for.
+    fn how_quick(&self, r: &TestResult, now: &str, color: impl Fn(u32) -> Hsla, cx: &App) -> Card {
+        let k = skin(cx);
+        let mut all: Vec<_> = r.presets.iter().collect();
+        all.sort_by(|a, b| a.delay_ms.total_cmp(&b.delay_ms));
+        let most = all.last().map_or(0., |v| v.delay_ms * 1.12).max(160.);
+        // One as wide as a sign, in the narrowest card there is. Those too close stand higher.
+        const SIGN: f32 = 0.115;
+        let mut rows: Vec<f32> = vec![];
+        let signs: Vec<_> = all
+            .into_iter()
+            .map(|v| {
+                let x = (v.delay_ms / most).clamp(SIGN / 2., 1. - SIGN / 2.);
+                let row = rows.iter().position(|end| x - end >= SIGN).unwrap_or(rows.len());
+                if row == rows.len() {
+                    rows.push(x)
+                } else {
+                    rows[row] = x
+                }
+                (x, row, v)
+            })
+            .collect();
+        let high = rows.len().max(2) as f32 * 1.9 + 0.3;
+        let zone = |i: IconName, name: &'static str, from: f32, to: f32, shade: f32| {
+            v_flex()
+                .h_full()
+                .w(relative((to - from) / most))
+                .justify_end()
+                .items_center()
+                .overflow_hidden()
+                .bg(k.muted.opacity(shade))
+                .child(
+                    h_flex()
+                        .gap_1()
+                        .pb_1()
+                        .text_xs()
+                        .text_color(k.muted)
+                        .child(icon(i).size(rems(0.8)).flex_none())
+                        .child(name),
+                )
+        };
+        let tick = |at: f32| {
+            div()
+                .absolute()
+                .left(relative(at / most))
+                .ml(rems(-1.5))
+                .w(rems(3.))
+                .text_center()
+                .child(format!("{at:.0} ms"))
+        };
+        card("How quick each preset is", IconName::Gauge, cx)
+            .child(div().text_xs().text_color(k.muted).child(
+                "Further left is quicker. Green ones hold on this connection, the others drop out. Point at \
+                 one to see which it is.",
+            ))
             .child(
-                h_flex()
-                    .gap_3()
-                    .flex_wrap()
-                    .items_stretch()
+                div()
+                    .relative()
+                    .w_full()
+                    .h(rems(high + 1.6))
+                    .rounded(px(12.))
+                    .overflow_hidden()
                     .child(
-                        v_flex()
-                            .w(rems(13.))
-                            .flex_grow(1.)
-                            .p_4()
+                        h_flex()
+                            .size_full()
+                            .child(zone(IconName::Gamepad2, "Games", 0., 45., 0.05).rounded_l(px(12.)))
+                            .child(zone(IconName::Clapperboard, "Films", 45., 120., 0.10))
+                            .child(zone(IconName::Music, "Music", 120., most, 0.15).rounded_r(px(12.))),
+                    )
+                    .children(signs.into_iter().enumerate().map(|(i, (x, row, v))| {
+                        let c = color(v.score);
+                        let sign = div()
+                            .id(("sign", i))
+                            .size(rems(1.7))
+                            .flex()
                             .items_center()
                             .justify_center()
-                            .rounded(px(20.))
-                            .bg(color(mine.score).opacity(0.14))
-                            .child(ring(mine.score as f32 / 100., color(mine.score), k.raised, mine.score))
-                            .child(div().font_weight(FontWeight::BOLD).child(word(mine.score)))
-                            .child(div().text_xs().text_color(k.muted).child(format!(
-                                "{} · about {} ms",
-                                mine.name,
-                                ms(mine.delay_ms)
-                            )))
-                            .when(best != now && !best.is_empty(), |d| {
-                                let id = best.clone();
-                                d.child(
-                                    div().pt_2().child(
-                                        Button::new("take")
-                                            .primary()
-                                            .small()
-                                            .icon(icon(preset_icon(&best)))
-                                            .label(format!("Use {best_name}"))
-                                            .on_click(move |_, _, cx| {
-                                                let id = id.clone();
-                                                edit(cx, |c| if voice { c.voice = id } else { c.music = id })
-                                            }),
-                                    ),
-                                )
-                            }),
-                    )
-                    .child(
-                        card("Every preset on this connection", IconName::ListChecks, cx)
-                            .flex_grow(8.)
-                            .flex_shrink(1.)
-                            .flex_basis(relative(0.6))
-                            .min_w(rems(20.))
-                            .children(r.presets.iter().map(|v| {
-                                h_flex()
-                                    .gap_3()
-                                    .text_sm()
-                                    .child(
-                                        icon(preset_icon(&v.preset))
-                                            .size(rems(1.))
-                                            .text_color(if v.preset == now { k.accent } else { k.muted }),
-                                    )
-                                    .child(div().w(rems(7.5)).truncate().child(v.name.clone()))
-                                    .child(
-                                        div().flex_1().h(px(8.)).rounded_full().bg(k.raised).child(
-                                            div()
-                                                .h_full()
-                                                .w(relative((v.score as f32 / 100.).max(0.02)))
-                                                .rounded_full()
-                                                .bg(color(v.score)),
-                                        ),
-                                    )
-                                    .child(
-                                        div()
-                                            .w(rems(4.))
-                                            .text_right()
-                                            .text_color(k.muted)
-                                            .child(format!("{} ms", ms(v.delay_ms))),
-                                    )
-                                    .when(level(cx) == Level::Power, |d| {
-                                        d.child(
-                                            div()
-                                                .w(rems(6.))
-                                                .text_right()
-                                                .text_xs()
-                                                .text_color(k.muted)
-                                                .child(format!("{:.1} holes/min", v.dropouts)),
-                                        )
-                                    })
-                            })),
-                    ),
+                            .rounded_full()
+                            .bg(mix(k.surface, c, 0.28))
+                            .border_2()
+                            .border_color(if v.preset == now { k.accent } else { c.opacity(0.) })
+                            .child(icon(preset_icon(&v.preset)).size(rems(0.95)).text_color(c))
+                            .tip(format!("{}: {} ms, {} of 100", v.name, ms(v.delay_ms), v.score));
+                        div()
+                            .absolute()
+                            .left(relative(x))
+                            .ml(rems(-0.85))
+                            .bottom(rems(1.6 + row as f32 * 1.9))
+                            .child(sign)
+                    })),
             )
             .child(
-                card(
-                    format!("How packets arrived · {} ms round trip", ms(r.rtt_ms)),
-                    IconName::ChartNoAxesColumn,
-                    cx,
-                )
-                .child(
-                    h_flex().gap_4().flex_wrap().child(way("To here", &r.down, k.incoming)).child(way(
-                        "From here",
-                        &r.up,
-                        k.accent,
-                    )),
-                ),
+                div().relative().h(rems(1.)).text_xs().text_color(k.muted).child(tick(45.)).child(tick(120.)),
             )
     }
 
@@ -1816,16 +2110,17 @@ impl Shell {
                         all: Vec<(&'static str, Hsla)>,
                         now: String,
                         set: fn(&mut hub::Look, String)| {
-            h_flex().gap_2().flex_wrap().children(all.into_iter().enumerate().map(
+            let spots = Spots::default();
+            let at = all.iter().position(|c| c.0 == now);
+            let mark = spots.mark(id, at, transparent_black(), cx).edge(k.accent);
+            h_flex().gap_2().flex_wrap().child(mark).children(all.into_iter().enumerate().map(
                 move |(i, (name, color))| {
-                    let on = now == name;
                     div()
                         .id((id, i))
-                        .p(px(3.))
+                        .p(px(5.))
                         .rounded_full()
-                        .border_2()
-                        .border_color(if on { k.accent } else { k.accent.opacity(0.) })
                         .cursor_pointer()
+                        .child(spots.at(i))
                         .child(
                             div()
                                 .size(rems(1.5))
@@ -1844,19 +2139,20 @@ impl Shell {
             .when_some(self.hub.read(cx).snap.update.clone(), |d, v| {
                 let new = row(
                     IconName::Download,
-                    format!("Version {v} is out"),
+                    format!("zrStream {v} is out"),
                     "Save it over the old one. All settings stay",
                     Button::new("update")
                         .small()
                         .primary()
                         .icon(icon(IconName::Download))
-                        .label("Get it")
+                        .label("Update")
                         .on_click(|_, _, cx| cx.open_url(zrstream_core::news::GET)),
                     cx,
                 );
-                d.child(div().px_4().py_2().rounded(px(20.)).bg(k.surface).child(new))
+                d.put("update", div().px_4().py_2().rounded(px(20.)).bg(k.surface).child(new))
             })
-            .child(
+            .put(
+                "look",
                 card("Look", IconName::Palette, cx)
                     .child(row(
                         IconName::SunMoon,
@@ -1888,20 +2184,27 @@ impl Shell {
                     .child(row(
                         IconName::AudioWaveform,
                         "Sound as",
-                        "In the picture on Home",
-                        segmented(
-                            "visual",
-                            VISUALS.map(|v| {
-                                faced(match v {
-                                    Visual::Waves => (v, IconName::AudioWaveform, "Waves"),
-                                    Visual::Bars => (v, IconName::ChartNoAxesColumn, "Bars"),
-                                    Visual::Dots => (v, IconName::Grip, "Dots"),
-                                    Visual::Calm => (v, IconName::Minus, "Still"),
-                                })
-                            }),
-                            l.visual,
-                            cx,
-                            |v, _, cx| edit_look(cx, |l| l.visual = v),
+                        if l.animations {
+                            "In the picture on Home"
+                        } else {
+                            "Motion is off, so nothing moves there"
+                        },
+                        resting(
+                            !l.animations,
+                            segmented(
+                                "visual",
+                                VISUALS.map(|v| {
+                                    faced(match v {
+                                        Visual::Waves => (v, IconName::AudioWaveform, "Waves"),
+                                        Visual::Bars => (v, IconName::ChartNoAxesColumn, "Bars"),
+                                        Visual::Dots => (v, IconName::Grip, "Dots"),
+                                        Visual::Calm => (v, IconName::Minus, "Still"),
+                                    })
+                                }),
+                                l.visual,
+                                cx,
+                                |v, _, cx| edit_look(cx, |l| l.visual = v),
+                            ),
                         ),
                         cx,
                     ))
@@ -1948,13 +2251,14 @@ impl Shell {
                         .child(row(
                             IconName::Activity,
                             "Motion",
-                            "Off saves a little power",
+                            "Off saves a little power. Home then only shows whether there is sound",
                             switch("motion", l.animations, |v, _, cx| edit_look(cx, |l| l.animations = v)),
                             cx,
                         ))
                     }),
             )
-            .child(
+            .put(
+                "computer",
                 card("This computer", own_icon(cx), cx)
                     .child(row(
                         IconName::Tag,
@@ -1998,12 +2302,13 @@ impl Shell {
                         ))
                     }),
             )
-            .when(float::THERE, |d| d.child(self.floating(cx)))
-            .when(osd::THERE, |d| d.child(self.volume_panel(cx)))
-            .when(lv >= Level::More && keys::THERE, |d| d.child(self.shortcuts(cx)))
+            .when(float::THERE, |d| d.put("floating", self.floating(cx)))
+            .when(osd::THERE, |d| d.put("panel", self.volume_panel(cx)))
+            .when(lv >= Level::More && keys::THERE, |d| d.put("shortcuts", self.shortcuts(cx)))
             .when(!c.friends.is_empty(), |d| {
-                d.child(card("Known devices", IconName::ShieldCheck, cx).children(c.friends.iter().map(
-                    |f| {
+                d.put(
+                    "known",
+                    card("Known devices", IconName::ShieldCheck, cx).children(c.friends.iter().map(|f| {
                         let (listen, forget) = (f.id.clone(), f.id.clone());
                         let may = f.may_listen;
                         h_flex()
@@ -2034,10 +2339,11 @@ impl Shell {
                                         send(cx, Command::Forget { id: forget.clone() })
                                     }),
                             )
-                    },
-                )))
+                    })),
+                )
             })
-            .child(
+            .put(
+                "about",
                 card("About", IconName::Info, cx)
                     .child(row(
                         IconName::Info,
@@ -2055,8 +2361,8 @@ impl Shell {
                     ))
                     .child(row(
                         IconName::BellRing,
-                        "Say when there is a new version",
-                        "Asks GitHub once a day, and tells it nothing about you",
+                        "Updates of zrStream",
+                        "Releases only. Asks GitHub once a day, and tells it nothing about you",
                         switch("updates", c.updates, |v, _, cx| edit(cx, |c| c.updates = v)),
                         cx,
                     ))
@@ -2076,12 +2382,13 @@ impl Shell {
     }
 
     /// The delay on top of everything.
-    fn floating(&self, cx: &mut Context<Self>) -> Div {
+    fn floating(&self, cx: &mut Context<Self>) -> Card {
         let k = skin(cx);
         let f = look(cx).float.clone();
         type Set = Rc<dyn Fn(&mut float::Float)>;
         let chip = |id: String, i: Option<IconName>, name: SharedString, on: bool, set: Set| {
-            h_flex()
+            let key = SharedString::from(format!("turn-{id}"));
+            let el = h_flex()
                 .gap_1p5()
                 .id(SharedString::from(format!("float-{id}")))
                 .px_3()
@@ -2089,14 +2396,14 @@ impl Shell {
                 .rounded_full()
                 .text_sm()
                 .cursor_pointer()
-                .bg(if on { k.accent } else { k.raised })
-                .text_color(if on { k.on_accent } else { k.muted })
                 .when(!on, |d| d.hover(|d| d.text_color(k.text)))
                 .children(i.map(|i| icon(i).size(rems(0.95))))
                 .child(name)
                 .on_click(move |_, _, cx| edit_look(cx, |l| set(&mut l.float)))
-                .test_support()
-                .into_any_element()
+                .test_support();
+            turn(key, on, el, cx, move |d, t| {
+                d.bg(mix(k.raised, k.accent, t)).text_color(mix(k.muted, k.on_accent, t))
+            })
         };
         let parts = PARTS.map(|(id, name)| {
             chip(
@@ -2220,7 +2527,7 @@ impl Shell {
     }
 
     /// How loud it is now, over everything else, when that changes.
-    fn volume_panel(&self, cx: &mut Context<Self>) -> Div {
+    fn volume_panel(&self, cx: &mut Context<Self>) -> Card {
         let (o, usual) = (look(cx).osd.clone(), osd::Osd::default());
         let lv = level(cx);
         let rows = v_flex()
@@ -2311,12 +2618,12 @@ impl Shell {
     }
 
     /// Keys that work while another program is in front.
-    fn shortcuts(&self, cx: &mut Context<Self>) -> Div {
+    fn shortcuts(&self, cx: &mut Context<Self>) -> Card {
         let k = skin(cx);
         let h = self.hub.read(cx);
         let (pressing, refused) = (h.pressing, h.refused.clone());
         let set = look(cx).keys.clone();
-        let rows: Vec<Div> = keys::ACTS
+        let rows: Vec<AnyElement> = keys::ACTS
             .into_iter()
             .map(|(act, id, name, help)| {
                 let i = match act {
@@ -2487,24 +2794,26 @@ impl Shell {
 /// A small screen with six places to click.
 fn places(id: &'static str, now: usize, set: fn(&mut hub::Look, usize), cx: &App) -> Div {
     let k = skin(cx);
-    div().p(px(3.)).rounded(px(10.)).bg(k.raised).child(v_flex().gap(px(3.)).children((0..2).map(|y| {
-        h_flex().gap(px(3.)).children((0..3).map(|x| {
-            let at = y * 3 + x;
-            div()
-                .id((id, at))
-                .w(rems(2.6))
-                .h(rems(1.5))
-                .rounded(px(7.))
-                .cursor_pointer()
-                .map(|d| match at == now {
-                    true => d.bg(k.accent),
-                    false => d.hover(|d| d.bg(k.muted.opacity(0.3))),
-                })
-                .tip(["Top left", "Top", "Top right", "Bottom left", "Bottom", "Bottom right"][at])
-                .on_click(move |_, _, cx| edit_look(cx, |l| set(l, at)))
-                .test_support()
-        }))
-    })))
+    let spots = Spots::default();
+    let mark = spots.mark(id, Some(now), k.accent, cx).round(px(7.));
+    div().p(px(3.)).rounded(px(10.)).bg(k.raised).child(mark).child(v_flex().gap(px(3.)).children(
+        (0..2).map(|y| {
+            h_flex().gap(px(3.)).children((0..3).map(|x| {
+                let at = y * 3 + x;
+                div()
+                    .id((id, at))
+                    .w(rems(2.6))
+                    .h(rems(1.5))
+                    .rounded(px(7.))
+                    .cursor_pointer()
+                    .when(at != now, |d| d.hover(|d| d.bg(k.muted.opacity(0.3))))
+                    .child(spots.at(at))
+                    .tip(["Top left", "Top", "Top right", "Bottom left", "Bottom", "Bottom right"][at])
+                    .on_click(move |_, _, cx| edit_look(cx, |l| set(l, at)))
+                    .test_support()
+            }))
+        }),
+    ))
 }
 
 /// A slider for how something looks, in hundredths, and before it a way back once it was moved.
@@ -2621,7 +2930,7 @@ fn spark(v: Vec<f32>, color: Hsla) -> impl IntoElement {
 }
 
 /// How late packets were over time. Lost ones are marks at the bottom.
-fn trace(v: Vec<f32>, color: Hsla, bad: Hsla) -> impl IntoElement {
+fn trace(v: Vec<f32>, t: f32, color: Hsla, bad: Hsla) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |b, _, window, _| {
@@ -2630,13 +2939,45 @@ fn trace(v: Vec<f32>, color: Hsla, bad: Hsla) -> impl IntoElement {
             for (i, y) in v.iter().enumerate() {
                 let x = b.left() + px(i as f32 * w);
                 let (tall, c) = if *y < 0. {
-                    (b.size.height, bad.opacity(0.7))
+                    (b.size.height * t, bad.opacity(0.7))
                 } else {
-                    (b.size.height * (y / top).clamp(0.03, 1.), color)
+                    (b.size.height * (y / top).clamp(0.03, 1.) * t, color)
                 };
                 let at = Bounds::new(point(x, b.bottom() - tall), size(px((w * 0.7).max(1.)), tall));
                 window.paint_quad(fill(at, c).corner_radii(px(1.5)));
             }
+        },
+    )
+    .size_full()
+}
+
+/// The share of all pieces of the test that were there after each bit of `span`, in ms. What
+/// was lost never comes, so then it stays below 1.
+fn in_time(line: &[f32], span: f32) -> Vec<f32> {
+    const STEPS: usize = 48;
+    let there = |by: f32| line.iter().filter(|v| (0. ..=by).contains(*v)).count();
+    let all = line.len().max(1) as f32;
+    (0..=STEPS).map(|i| there(span * i as f32 / STEPS as f32) as f32 / all).collect()
+}
+
+/// Lines that climb from none to all, drawn up to `t`.
+fn climb(lines: [(Vec<f32>, Hsla); 2], t: f32, grid: Hsla) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |b, _, window, _| {
+            for y in [0., 0.5, 1.] {
+                let at = point(b.left(), b.top() + (b.size.height - px(1.)) * y);
+                window.paint_quad(fill(Bounds::new(at, size(b.size.width, px(1.))), grid.opacity(0.6)));
+            }
+            let mask =
+                Bounds::new(b.origin - point(px(0.), px(2.)), size(b.size.width * t, b.size.height + px(4.)));
+            window.with_content_mask(Some(ContentMask { bounds: mask }), |window| {
+                for (v, c) in &lines {
+                    if let Some(p) = line(b, v, 1., 2.) {
+                        window.paint_path(p, *c);
+                    }
+                }
+            });
         },
     )
     .size_full()
@@ -2698,7 +3039,7 @@ fn device_row(
     now: &Option<String>,
     cx: &App,
     set: fn(&mut zrstream_core::store::Config, Option<String>),
-) -> Div {
+) -> AnyElement {
     use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
     let all = all.to_vec();
     let own = all.iter().find(|d| d.default).map(|d| d.name.clone());
@@ -2732,8 +3073,23 @@ impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let k = skin(cx);
         window.set_rem_size(px(16. * look(cx).scale));
-        self.room = Room::of(window.viewport_size().width / window.rem_size(), self.page == Page::Home);
-        let (room, seen) = (self.room, look(cx).seen_welcome);
+        let scene = scene(cx);
+        if (self.turned.0, self.turned.1) != (self.page, scene.opened) {
+            self.turned = (self.page, scene.opened, Instant::now());
+        }
+        let (view, seen) = (window.viewport_size(), look(cx).seen_welcome);
+        let wide = view.width / window.rem_size();
+        let room = Room::of(wide, self.page == Page::Home, look(cx).pane);
+        // The pane slides. In a window of another size it is where it belongs at once.
+        let to = room.aside as u8 as f32;
+        let stays = self.pane.1 == view && look(cx).animations;
+        self.pane = (if stays { self.pane.0.towards(to) } else { Going::at(to) }, view);
+        let (pane, moving) = self.pane.0.now();
+        if moving {
+            window.request_animation_frame();
+        }
+        self.room = room.fit(wide, pane);
+        let room = self.room;
         self.stage.update(cx, |s, _| {
             let pad = if room.narrow { 1.5 } else { 2.5 };
             s.room = if seen { room.page - pad } else { (room.page + 3.).min(56.) - pad };
@@ -2747,45 +3103,86 @@ impl Render for Shell {
             Page::Settings => self.settings(window, cx),
         };
         let key = SharedString::from(format!("{:?}", self.page));
-        // At another level a page is another page. The first one shows its changes piece by piece.
         let naming = self.renaming.is_some().then(|| self.name_card(cx));
-        let shown = match self.page {
-            Page::Home => key.clone(),
-            _ => SharedString::from(format!("{key}-{:?}", level(cx))),
-        };
+        // Opened again it is new, and comes in anew.
+        let shown = SharedString::from(format!("{key}-{}", scene.opened));
+        let opened = |what: &str| SharedString::from(format!("{what}-{}", scene.opened));
+        let bar = div().flex_none().child(self.title_bar(cx));
+        let bar = arrive(opened("bar"), bar, 0., Point::default(), cx);
         if !look(cx).seen_welcome {
+            let welcome = div().flex_1().min_h_0().child(self.welcome(cx));
+            let all = v_flex().size_full().child(bar).child(arrive(
+                opened("welcome"),
+                welcome,
+                0.03,
+                point(px(0.), px(18.)),
+                cx,
+            ));
             return v_flex()
                 .relative()
                 .size_full()
                 .bg(k.backdrop())
                 .text_color(k.text)
                 .font_family(UI_FONT)
-                .child(self.title_bar(cx))
-                .child(div().flex_1().min_h_0().child(self.welcome(cx)))
+                .child(all.when(scene.away, |d| d.opacity(0.)))
                 .children(ask.map(|a| self.question(&a, cx)));
         }
+        let side = point(px(-18.), px(0.));
+        let rail = arrive(opened("rail"), div().flex_none().child(self.rail(cx)), 0., side, cx);
+        let devices = (pane > 0.).then(|| {
+            let el = self.devices(true, cx);
+            div()
+                .flex_none()
+                .h_full()
+                .overflow_hidden()
+                .w(rems(PANE * pane))
+                // Its gap goes with it.
+                .mr(rems(GAP * (pane - 1.)))
+                .child(
+                    div()
+                        .relative()
+                        .left(rems(PANE * (pane - 1.)))
+                        .w(rems(PANE))
+                        .h_full()
+                        .opacity(pane)
+                        .child(arrive(opened("devices"), div().h_full().child(el), 0.05, side, cx)),
+                )
+        });
+        let page = div().id(shown).w_full().max_w(rems(room.page)).mx_auto().child(page);
+        let all = if room.narrow {
+            v_flex()
+                .size_full()
+                .child(bar)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .px_3()
+                        .pb_3()
+                        .child(div().id(key).size_full().overflow_y_scroll().child(page)),
+                )
+                .child(div().px_3().pb_2().child(rail))
+        } else {
+            v_flex().size_full().child(bar).child(
+                h_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .items_stretch()
+                    .gap(rems(GAP))
+                    .px_3()
+                    .pb_3()
+                    .child(rail)
+                    .children(devices)
+                    .child(div().id(key).flex_1().min_w_0().h_full().overflow_y_scroll().child(page)),
+            )
+        };
         v_flex()
             .relative()
             .size_full()
             .bg(k.backdrop())
             .text_color(k.text)
             .font_family(UI_FONT)
-            .child(self.title_bar(cx))
-            .child(
-                h_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .items_stretch()
-                    .gap_3()
-                    .px_3()
-                    .pb_3()
-                    .when(!room.narrow, |d| d.child(self.rail(cx)))
-                    .when(room.aside, |d| d.child(self.devices(cx)))
-                    .child(div().id(key.clone()).flex_1().min_w_0().h_full().overflow_y_scroll().child(
-                        reveal(shown, div().w_full().max_w(rems(room.page)).mx_auto().child(page), cx),
-                    )),
-            )
-            .when(room.narrow, |d| d.child(div().px_3().pb_2().child(self.rail(cx))))
+            .child(all.when(scene.away, |d| d.opacity(0.)))
             .children(naming)
             .children(ask.map(|a| self.question(&a, cx)))
     }

@@ -109,11 +109,11 @@ fun Pick(
 
 /** A few options in a row, joined together. */
 @Composable
-fun <T> Choice(options: List<Pair<T, String>>, now: T, modifier: Modifier = Modifier, wide: Boolean = true, icon: ((T) -> ImageVector)? = null, onPick: (T) -> Unit) {
+fun <T> Choice(options: List<Pair<T, String>>, now: T, modifier: Modifier = Modifier, wide: Boolean = true, enabled: Boolean = true, icon: ((T) -> ImageVector)? = null, onPick: (T) -> Unit) {
     Row(modifier.then(if (wide) Modifier.fillMaxWidth() else Modifier), Arrangement.spacedBy(3.dp)) {
         for ((v, name) in options) {
             Pick(
-                v == now, { onPick(v) }, if (wide) Modifier.weight(1f) else Modifier, rest = 10.dp, chosen = 22.dp,
+                v == now, { onPick(v) }, if (wide) Modifier.weight(1f) else Modifier, enabled, rest = 10.dp, chosen = 22.dp,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
             ) {
                 // Above the word: beside it four of them would not fit on a phone.

@@ -31,13 +31,15 @@ The first is the PC app playing a tune that does not exist. The second pretends 
 
 `ZRSTREAM_HOME=folder` gives the PC app its own settings, for a fresh start or a second copy.
 
+`ZRSTREAM_ENHANCED=1` makes the demo pretend that Windows' audio enhancements are on, for the notice about them.
+
 ## A PC that stays silent
 
 ```
 zrstream.exe --try-sound sound.txt   # with something else playing, or: zrstream.exe --hum
 ```
 
-It plays a quiet tone six times, listens to what the PC plays, and writes down what it heard. Then it goes quiet, turns the volume, starts another program, and says what still came out of the speaker. CI runs it on Windows with a virtual cable.
+It plays a quiet tone six times, listens to what the PC plays, and writes down what it heard. Then it goes quiet, turns the volume, starts another program, and says what still came out of the speaker. A line of it says what Windows tells about the speaker's audio enhancements. CI runs it on Windows with a virtual cable.
 
 ## Tests
 
@@ -46,6 +48,7 @@ It plays a quiet tone six times, listens to what the PC plays, and writes down w
 - `crates/pc/src/window_tests.rs` clicks through the real window without showing it.
 - `android/app/src/test` opens every screen on a phone, a tiny phone and a tablet, and changes things while they are still moving. `SHOTS=folder` saves pictures.
 - `tools/phone-test.sh` runs the finished APK on an emulator. `android/tone` is an app for it that only hums, so there is something to send, with or without permission to be heard. CI keeps its pictures under *Artifacts*, `phone-test`.
+- `tools/release-test.sh` tries what publishes a release, with a stand-in for GitHub.
 
 ## Signing the APK
 
