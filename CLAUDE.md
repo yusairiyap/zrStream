@@ -18,6 +18,7 @@ crates/core     the engine, no UI and no real devices. Both apps are thin around
   news.rs         whether there is a newer version
   linktest.rs     the connection test: replays what arrived against every preset
   model.rs        Tuning, the seven PRESETS, Way (what flows where), Road (Wi-Fi, USB, ...), Kind
+  blue.rs         sound over Bluetooth: its line, what waits to be written, and what is left out when the line is slow
   wire.rs crypt.rs clock.rs find.rs   packet formats; Noise and codes; the other clock; finding devices
   rt.rs           urgent threads, Wi-Fi priority, no background scans on Windows
   store.rs        Config: one JSON file, damaged parts fall back to their default
@@ -27,6 +28,7 @@ crates/pc       the Windows app
   hub.rs          Hub: engine + Snapshot + Look. Views read it and call `send`, `edit`, `edit_look`. Mode = the big choices.
   shell.rs        the window and all pages; stage.rs the picture; welcome.rs the first start; knobs.rs sliders
   sound.rs apps.rs quiet.rs win.rs adb.rs tray.rs   cpal and loopback; what programs play, before the speaker's effects; silent speakers whose volume is the other device's; Windows only parts; USB debugging; the icon by the clock, starting with Windows
+  blue.rs         Windows' Bluetooth: paired devices, calling them and being called
   effects.rs      whether Windows' audio enhancements are on, for the notice that they can crackle
   keys.rs         shortcuts that work in any program
   float.rs osd.rs   the floating numbers and the volume panel, over games. pane.rs: the small windows they are, drawn without GPUI
@@ -36,7 +38,7 @@ android         the Kotlin app
   Core.kt Model.kt   the JNI side, and Kotlin copies of the core's JSON shapes
   Hub.kt          what every screen reads; `String.mine` says tablet instead of phone
   Floating.kt     the floating numbers, over other apps
-  Phone.kt StreamService.kt Tile.kt OwnWifi.kt   Core.Host and playback capture; notification and media keys; quick tile; own Wi-Fi
+  Phone.kt StreamService.kt Tile.kt OwnWifi.kt Bluetooth.kt   Core.Host and playback capture; notification and media keys; quick tile; own Wi-Fi; lines to paired devices
   MainActivity.kt    permissions and code scanning, behind the Gate interface so tests can stand in
   ui/             one file per page, Parts.kt for shared pieces, Stage.kt for the picture, Motion.kt for all that moves
   ../tone         a test app that only hums, for tools/phone-test.sh
@@ -84,6 +86,7 @@ CI does these, builds the exe on Windows, and runs the finished APK on an emulat
 ## Recipes
 
 - **A new setting for sound:** field in `Tuning` (`model.rs`) with a default, use it in `send.rs` or `playout.rs`, slider in `knobs.rs` + `shell.rs`, the same in `ui/Quality.kt`, fixture.
+- **What a preset is over Bluetooth:** `Tuning::over_bluetooth` in `model.rs`, for all of them. Both ends do the same, and what is chosen stays as it is.
 - **A new preset:** one entry in `PRESETS`, an icon in both apps. The test includes it by itself.
 - **A new kind of connection:** a `Road` in `model.rs`, how to recognise it in `find.rs`, name and icon in both apps.
 - **Pull requests:** titled `GIT#n - <changes>`, with `.github/pull_request_template.md` filled in, and a line in `CHANGELOG.md`.

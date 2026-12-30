@@ -10063,7 +10063,7 @@ dependencies = [
 
 [[package]]
 name = "zrstream"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "cpal",
@@ -10071,6 +10071,7 @@ dependencies = [
  "qrcode",
  "raw-window-handle",
  "serde_json",
+ "socket2",
  "tokio",
  "windows 0.62.2",
  "windows-core 0.62.2",
@@ -10081,20 +10082,22 @@ dependencies = [
 
 [[package]]
 name = "zrstream-android"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "jni 0.21.1",
  "libc",
  "ndk",
  "qrcode",
+ "serde",
  "serde_json",
+ "socket2",
  "zrstream-core",
 ]
 
 [[package]]
 name = "zrstream-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "if-addrs",

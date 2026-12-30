@@ -60,6 +60,15 @@ For 5, 10 or 45 seconds both sides send packets like those of real sound. Each s
 - Every device makes a key pair once. Connections use Noise (XX, X25519, ChaCha20-Poly1305), and each sound packet is sealed. The first time, both screens show a six-digit code made from that handshake. A scanned code has the PC's key in it, so it needs no question.
 - No sound goes to the internet. There is no server. Once a day the app asks GitHub for the number of the newest version, unless that is switched off.
 
+## Over Bluetooth
+
+Two paired devices can have a line of their own (RFCOMM), and everything goes over that: the same handshake, the same packets, both ways at once, between any two of them. No network is needed.
+
+- **There is less room.** In practice some hundred kbit/s to about 1.5 Mbit/s, shared with headphones and with Wi-Fi on 2.4 GHz. So every preset becomes Opus with at most 320 kbit/s in packets of 10 ms or more, and holds back at least 30 ms. The numbers on screen are the real ones.
+- **Nothing gets lost, only late.** The system takes whatever it is given and may hold seconds of it. So the other side says about 30 times a second how much has arrived, and once something is on its way for more than a quarter of a second, new sound is left out until that is over. The other side counts it as lost, and quality gives way.
+- **The Wi-Fi rests** while sound goes over Bluetooth alone, as both share an antenna in most phones.
+- **Android asks once** for *Nearby devices*, which is the right to talk to what is paired. zrStream does not search for devices.
+
 ## Recording
 
 The threads that carry the sound only copy it into memory that is set aside for this, and never wait. Another thread writes it down, as WAV: 16 bit, 48 kHz, about 11 MB a minute. It is taken before the loudness and the equaliser here, so a quiet evening is no quiet recording. The start of the file is kept right every second, so it plays even if the app was cut off. When a connection breaks and comes back, the same file goes on.
@@ -70,4 +79,4 @@ The threads that carry the sound only copy it into memory that is set aside for 
 - **Kotlin and Compose for the Android screens**, because that is what is native there. No sound passes through Kotlin.
 - **GPUI for the PC**: drawn by the graphics card, no browser inside, one file.
 - **Opus** at 192 kbit/s is hard to tell from the original, costs 5 ms, and can hide losses. PCM is there for those who want every bit.
-- **Not Bluetooth**: its own buffers are 100 ms and more, and Android does not let an app be a Bluetooth speaker. Wi-Fi or a cable is quicker.
+- **Not the usual Bluetooth sound** (A2DP): its own buffers are 100 ms and more, Android does not let an app be a Bluetooth speaker, and Windows can only take it in. The line described above goes both ways.

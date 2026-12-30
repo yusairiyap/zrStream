@@ -340,6 +340,21 @@ impl Host for Computer {
         Ok(Box::new(Open { _stream: s, _silence: silence, lost, followed }))
     }
 
+    #[cfg(windows)]
+    fn blue(&self) -> zrstream_core::blue::Blue {
+        crate::blue::look()
+    }
+
+    #[cfg(windows)]
+    fn blue_door(&self, enter: zrstream_core::host::Enter) {
+        crate::blue::door(enter);
+    }
+
+    #[cfg(windows)]
+    fn blue_call(&self, addr: &str) -> Result<socket2::Socket> {
+        crate::blue::call(addr)
+    }
+
     fn key(&self, key: MediaKey) {
         #[cfg(windows)]
         crate::win::press(key);

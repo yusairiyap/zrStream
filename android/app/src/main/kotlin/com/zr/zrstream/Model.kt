@@ -28,7 +28,8 @@ enum class Codec(/** The most samples of it that fit a packet. */ val longest: I
 
 @Serializable
 enum class Road {
-    @SerialName("adb") ADB, @SerialName("usb") USB, @SerialName("cable") CABLE, @SerialName("wifi") WIFI, @SerialName("vpn") VPN
+    @SerialName("adb") ADB, @SerialName("usb") USB, @SerialName("cable") CABLE, @SerialName("wifi") WIFI, @SerialName("vpn") VPN,
+    @SerialName("bluetooth") BLUETOOTH
 }
 
 @Serializable
@@ -63,6 +64,7 @@ data class Tuning(
 data class Friend(
     val id: String, val name: String = "", val kind: Kind = Kind.PC, val laptop: Boolean = false, val mayListen: Boolean = false,
     val auto: Boolean = false, val way: Way = Way(), val volume: Float? = null, val addr: String? = null,
+    val blue: String? = null,
 )
 
 @Serializable
@@ -149,11 +151,17 @@ data class TestResult(
 
 @Serializable data class TestView(val peer: String = "", val name: String = "", val progress: Float = 0f, val done: TestResult? = null)
 
+@Serializable enum class Radio { @SerialName("none") NONE, @SerialName("off") OFF, @SerialName("ask") ASK, @SerialName("on") ON }
+
+@Serializable data class Paired(val addr: String, val name: String, val kind: Kind = Kind.PC, val laptop: Boolean = false)
+
+@Serializable data class Blue(val radio: Radio = Radio.NONE, val paired: List<Paired> = emptyList())
+
 @Serializable
 data class Snapshot(
     val me: Me = Me(), val nets: List<Net> = emptyList(), val devices: List<Found> = emptyList(),
     val links: List<LinkView> = emptyList(), val asks: List<Ask> = emptyList(), val notices: List<Notice> = emptyList(),
-    val calling: Calling? = null, val test: TestView? = null, val update: String? = null,
+    val calling: Calling? = null, val test: TestView? = null, val blue: Blue = Blue(), val update: String? = null,
     /** Goes up when another device changed the settings here. */
     val revised: Int = 0,
 )

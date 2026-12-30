@@ -47,6 +47,7 @@ Several devices, unlimited time, sound quality, buffer settings, notification co
 | **A Wi-Fi just for this** | The Android app makes one and shows its name and password. |
 | **USB tethering** | A cable that acts as a network. Steady and quick. |
 | **USB debugging** | A cable and no network at all. Needs Android's `adb` on the PC. |
+| **Bluetooth** | No network at all, for sound only. Pair the two devices once, then tap *Bluetooth* on the phone or click it on the PC. More delay than Wi-Fi, so better for music than for games. |
 | **LAN or VPN** | Type the address. |
 
 ## How it stays smooth
@@ -57,6 +58,7 @@ Wi-Fi delivers packets unevenly, and no two devices count seconds alike. zrStrea
 
 - **The phone as a microphone in Discord, Teams or OBS** needs a virtual cable on Windows, such as the free [VB-CABLE](https://vb-audio.com/Cable/). zrStream finds it and says what to choose.
 - **Bluetooth headphones on the phone add their own delay**, often 100 to 200 ms. For games use wired ones or the phone's speaker.
+- **Over Bluetooth** every preset is compressed (Opus, up to 320 kbit/s), Hi-Fi too, as the line has no room for more. zrStream has to be open on both devices, and on Android it needs a yes to *Nearby devices* once. Bluetooth headphones on the same phone share the air with it, so use its speaker or a cable then.
 - **A soft crackle in quiet music from the PC?** Set *Audio enhancements* to Off for its speaker: Windows Settings, *System*, *Sound*, then the speaker. They can add one.
 - **Playing the phone on the PC** needs Android's yes each time, and some apps, such as Spotify and those with protected video, do not allow it. The app says so when that happens. For Spotify, play it on the PC and use the phone as the remote.
 - **Your sound never leaves your network.** The one thing that asks the internet is the notice about new versions: once a day, GitHub, and nothing about you. It can be switched off.

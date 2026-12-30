@@ -2,6 +2,10 @@
 
 Versions are `major.minor.patch`: patch for fixes, minor for new things, major when a new version no longer connects to older ones.
 
+## 0.3.0
+
+- **Sound over Bluetooth, without any network**: pair two devices once, then pick the other one under *Bluetooth* on either of them. It goes both ways like over Wi-Fi, also from phone to phone. Only sound, with more delay than Wi-Fi, and always compressed, as Bluetooth has less room. Both devices need this version for it.
+
 ## 0.2.0
 
 - **Says when Windows' audio enhancements may be heard**: they can add a soft crackle to what is sent, as one PC showed. While they are on for the speaker and *All programs* is sent, Home and Sound say so, with a button to the right page of Windows' settings. The app never changes them itself, and once dismissed it does not say it again.

@@ -1,17 +1,18 @@
 //! A connection to one other device, and the sound that comes in over it.
 
+use crate::blue::{Outbox, Pace, Stream, Tally};
 use crate::clock::{ClockSync, now_us};
 use crate::crypt::{Line, TAG};
 use crate::dsp::SoundConfig;
-use crate::model::{Flow, Kind, Source};
+use crate::model::{Flow, Kind, Source, Tuning};
 use crate::playout::{Packet, Shared};
 use crate::record::Tap;
 use crate::send::Tx;
-use crate::wire::{self, AGAIN, AUDIO, Ctl, HEAD, MOST, PING, PONG, PROBE, Report, WAKE, write_media};
+use crate::wire::{self, AGAIN, AUDIO, Ctl, GOT, HEAD, MOST, PING, PONG, PROBE, Report, WAKE, write_media};
 use anyhow::Result;
 use rtrb::Producer;
 use std::collections::HashSet;
-use std::net::{Shutdown, SocketAddr, TcpStream, UdpSocket};
+use std::net::{SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 
@@ -109,13 +110,24 @@ impl CountFrom {
     }
 }
 
+/// What only a connection over Bluetooth has.
+pub struct Air {
+    /// The other device's address there.
+    pub addr: String,
+    outbox: Arc<Outbox>,
+    pace: Mutex<Pace>,
+    tally: Mutex<Tally>,
+}
+
 pub struct Link {
     pub session: u32,
     /// We called them.
     pub first: bool,
     pub peer: Peer,
     pub line: Line,
-    writer: Mutex<TcpStream>,
+    stream: Arc<Stream>,
+    writer: Mutex<()>,
+    pub air: Option<Air>,
     udp: Arc<UdpSocket>,
     pub to: Mutex<SocketAddr>,
     pub inline: AtomicBool,
@@ -164,18 +176,31 @@ impl Link {
         first: bool,
         peer: Peer,
         line: Line,
-        writer: TcpStream,
+        stream: Arc<Stream>,
+        air: Option<String>,
         udp: Arc<UdpSocket>,
         to: SocketAddr,
         inline: bool,
     ) -> Arc<Self> {
         let now = now_us();
+        let air = air.map(|addr| {
+            let outbox = Arc::new(Outbox::default());
+            let (o, to) = (outbox.clone(), stream.clone());
+            let write = move || {
+                crate::rt::urgent();
+                o.run(&to)
+            };
+            let _ = std::thread::Builder::new().name("bluetooth".into()).spawn(write);
+            Air { addr, outbox, pace: Mutex::default(), tally: Mutex::default() }
+        });
         Arc::new(Self {
             session,
             first,
             peer,
             line,
-            writer: Mutex::new(writer),
+            stream,
+            writer: Mutex::default(),
+            air,
             udp,
             to: Mutex::new(to),
             inline: AtomicBool::new(inline),
@@ -209,10 +234,19 @@ impl Link {
         })
     }
 
+    /// How sound goes over this link, when this was chosen.
+    pub fn fit(&self, t: Tuning) -> Tuning {
+        if self.air.is_some() { t.over_bluetooth() } else { t }
+    }
+
     /// A control message.
     pub fn say(&self, m: &Ctl) -> Result<()> {
-        let mut w = self.writer.lock().unwrap();
-        let r = self.line.say(&mut *w, &serde_json::to_vec(m)?);
+        let _one = self.writer.lock().unwrap();
+        let m = serde_json::to_vec(m)?;
+        let r = match &self.air {
+            Some(a) => self.line.say(&mut &*a.outbox, &m),
+            None => self.line.say(&mut &*self.stream, &m),
+        };
         if r.is_err() {
             self.close();
         }
@@ -225,13 +259,25 @@ impl Link {
         if plain.len() + HEAD + TAG > MOST || self.closed.load(Relaxed) {
             return;
         }
+        // What only would come too late stays here.
+        if let Some(a) = &self.air
+            && matches!(plain[0], AUDIO | PROBE)
+            && !a.pace.lock().unwrap().may(plain.len(), now_us())
+        {
+            return;
+        }
         let Ok((n, len)) = self.line.seal(plain, &mut b[HEAD..]) else { return };
         b[..4].copy_from_slice(&self.session.to_le_bytes());
         b[4..HEAD].copy_from_slice(&n.to_le_bytes());
         let all = &b[..HEAD + len];
         self.count.sent.fetch_add(all.len() as u64 + 28, Relaxed);
         if self.inline.load(Relaxed) {
-            if write_media(&mut *self.writer.lock().unwrap(), all).is_err() {
+            let _one = self.writer.lock().unwrap();
+            let r = match &self.air {
+                Some(a) => write_media(&mut &*a.outbox, all),
+                None => write_media(&mut &*self.stream, all),
+            };
+            if r.is_err() {
                 self.close();
             }
         } else {
@@ -242,9 +288,10 @@ impl Link {
 
     pub fn close(&self) {
         if !self.closed.swap(true, Relaxed) {
-            // Not through `writer`: someone may be stuck writing.
-            if let Ok(w) = self.writer.try_lock() {
-                let _ = w.shutdown(Shutdown::Both);
+            match &self.air {
+                // Ends the line itself, once a goodbye is out.
+                Some(a) => a.outbox.close(),
+                None => self.stream.shutdown(),
             }
         }
     }
@@ -252,6 +299,18 @@ impl Link {
     pub fn ping(&self) {
         let mut b = [PING; 9];
         b[1..].copy_from_slice(&now_us().to_le_bytes());
+        self.send(&b);
+    }
+
+    /// Over Bluetooth, the other side has to know what got here.
+    pub fn tell(&self) {
+        let all = self.air.as_ref().and_then(|a| a.tally.lock().unwrap().rest(now_us()));
+        all.into_iter().for_each(|all| self.got(all));
+    }
+
+    fn got(&self, all: u64) {
+        let mut b = [GOT; 9];
+        b[1..].copy_from_slice(&all.to_le_bytes());
         self.send(&b);
     }
 
@@ -278,6 +337,12 @@ impl Link {
             }
         }
         let b = &b[..len];
+        if let Some(a) = &self.air
+            && matches!(b.first(), Some(&(AUDIO | PROBE)))
+        {
+            let all = a.tally.lock().unwrap().count(b.len(), came);
+            all.into_iter().for_each(|all| self.got(all));
+        }
         let time = |i: usize| b.get(i..i + 8).and_then(|t| t.try_into().ok()).map(i64::from_le_bytes);
         match b.first() {
             Some(&AUDIO) => self.audio(b, came),
@@ -300,6 +365,11 @@ impl Link {
                     }
                     self.rtt_us.store(c.rtt().unwrap_or(5000), Relaxed);
                     self.pong_at.store(came, Relaxed);
+                }
+            }
+            Some(&GOT) => {
+                if let (Some(all), Some(a)) = (time(1), &self.air) {
+                    a.pace.lock().unwrap().arrived(all as u64);
                 }
             }
             Some(&PROBE) => {

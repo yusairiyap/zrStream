@@ -10,19 +10,24 @@ use jni::sys::{jboolean, jint, jstring};
 use jni::{JNIEnv, JavaVM};
 use std::fs::File;
 use std::net::Ipv4Addr;
-use std::os::fd::FromRawFd;
+use std::os::fd::{FromRawFd, OwnedFd, RawFd};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, OnceLock};
+use zrstream_core::blue::{Blue, Paired, Radio};
 use zrstream_core::dsp::BANDS;
 use zrstream_core::engine::Engine;
-use zrstream_core::host::{Devices, Ear, Host, Listen, MakeListen, MakeRender, NeedsYes, Running};
+use zrstream_core::host::{
+    Busy, Devices, Ear, Enter, Host, Listen, MakeListen, MakeRender, NeedsYes, Running,
+};
 use zrstream_core::model::{Kind, PRESETS};
 use zrstream_core::wire::MediaKey;
 
 static ENGINE: OnceLock<Arc<Engine>> = OnceLock::new();
 /// Who takes what the phone plays. Kotlin records it, as only it may.
 static EAR: Mutex<Option<Listen>> = Mutex::new(None);
+/// Who called over Bluetooth goes in here.
+static DOOR: OnceLock<Enter> = OnceLock::new();
 /// Let the phone take out its own loudspeaker from the microphone. Takes longer.
 static ECHO: AtomicBool = AtomicBool::new(false);
 
@@ -145,8 +150,34 @@ impl Host for Android {
         self.0.ask("gateways").split(',').filter_map(|a| a.parse().ok()).collect()
     }
 
-    fn busy(&self, on: bool) {
-        self.0.tell("busy", on);
+    fn busy(&self, how: Busy) {
+        let how = [how != Busy::No, how == Busy::Network].map(|b| JValue::Bool(b as jboolean));
+        self.0.call(|e, h| e.call_method(h, "busy", "(ZZ)V", &how)?.v());
+    }
+
+    fn blue(&self) -> Blue {
+        #[derive(serde::Deserialize)]
+        struct Said {
+            radio: Radio,
+            paired: Vec<(String, String, u32)>,
+        }
+        let Ok(s) = serde_json::from_str::<Said>(&self.0.ask("blue")) else { return Blue::default() };
+        let mut paired: Vec<_> = s.paired.into_iter().filter_map(|(a, n, c)| Paired::new(a, n, c)).collect();
+        paired.sort_by(|a, b| a.name.cmp(&b.name));
+        Blue { radio: s.radio, paired }
+    }
+
+    fn blue_door(&self, enter: Enter) {
+        let _ = DOOR.set(enter);
+    }
+
+    fn blue_call(&self, addr: &str) -> anyhow::Result<socket2::Socket> {
+        let said = self.0.trade("blueCall", addr);
+        let Ok(fd) = said.parse::<RawFd>() else {
+            anyhow::bail!("{}", said.strip_prefix('!').unwrap_or("Android could not do it"));
+        };
+        // SAFETY: Kotlin made this one for us and does not use it itself.
+        Ok(unsafe { OwnedFd::from_raw_fd(fd) }.into())
     }
 
     fn mute(&self, on: bool, stay: bool) -> anyhow::Result<()> {
@@ -315,5 +346,16 @@ pub extern "system" fn Java_com_zr_zrstream_Core_heard(
     let sound = unsafe { std::slice::from_raw_parts(at.cast::<f32>(), n) };
     if let Some(to) = &mut *EAR.lock().unwrap() {
         to(sound);
+    }
+}
+
+/// Someone called over Bluetooth, and this is our end of the line.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_zr_zrstream_Core_enter(mut env: JNIEnv, _: JClass, fd: jint, addr: JString) {
+    // SAFETY: Kotlin made this one for us and does not use it itself.
+    let s = unsafe { OwnedFd::from_raw_fd(fd) };
+    let addr = text(&mut env, &addr);
+    if let Some(enter) = DOOR.get() {
+        enter(s.into(), addr);
     }
 }

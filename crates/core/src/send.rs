@@ -46,6 +46,8 @@ struct TxState {
     copies: u8,
     kbps: u32,
     clean: u32,
+    /// What gets lost is what the line is too slow for, as over Bluetooth. More of it does not help.
+    narrow: bool,
 }
 
 impl Tx {
@@ -62,6 +64,7 @@ impl Tx {
             copies: tuning.copies,
             kbps: tuning.kbps,
             clean: 0,
+            narrow: link.air.is_some(),
             tuning,
         };
         Ok(Arc::new(Self { link: Arc::downgrade(link), state: Mutex::new(state) }))
@@ -98,7 +101,9 @@ impl Tx {
         }
         if loss > 1. {
             s.clean = 0;
-            if s.copies < 1 || (loss > 6. && s.copies < 2) {
+            if s.narrow {
+                s.kbps = (s.kbps * 3 / 4).max(48.min(s.tuning.kbps));
+            } else if s.copies < 1 || (loss > 6. && s.copies < 2) {
                 s.copies += 1;
             } else if loss > 3. {
                 s.kbps = (s.kbps * 3 / 4).max(64.min(s.tuning.kbps));

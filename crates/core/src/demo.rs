@@ -1,6 +1,7 @@
 //! A device without speakers or microphones: it plays into nothing and hears a made-up tune. For
 //! pictures of the app, and for trying it on a computer that has no sound.
 
+use crate::blue::{Blue, Paired, Radio};
 use crate::host::{Device, Devices, Ear, Host, MakeListen, MakeRender, Running};
 use crate::model::Kind;
 use anyhow::Result;
@@ -79,6 +80,19 @@ impl Host for Demo {
             speakers: vec![d("Speakers (Realtek Audio)", true), d("CABLE Input (VB-Audio)", false)],
             microphones: vec![d("Microphone (Realtek Audio)", true)],
         }
+    }
+
+    fn blue(&self) -> Blue {
+        if self.kind == Kind::Pc {
+            return Blue::default();
+        }
+        let p = |n: u8, name: &str, laptop| Paired {
+            addr: format!("5C:F3:70:00:00:{n:02X}"),
+            name: name.into(),
+            kind: Kind::Pc,
+            laptop,
+        };
+        Blue { radio: Radio::On, paired: vec![p(1, "Studio PC", false), p(2, "Travel laptop", true)] }
     }
 
     fn enhanced(&self) -> bool {

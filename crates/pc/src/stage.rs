@@ -37,6 +37,7 @@ pub fn road(r: Road) -> (IconName, &'static str) {
         Road::Cable => (IconName::Cable, "Wired"),
         Road::Wifi => (IconName::Wifi, "Wi-Fi"),
         Road::Vpn => (IconName::Globe, "VPN or far away"),
+        Road::Bluetooth => (IconName::Bluetooth, "Bluetooth"),
     }
 }
 
@@ -519,7 +520,7 @@ impl Render for Stage {
             .when_some(link.as_ref(), |d, l| {
                 let (i, text) = road(l.road);
                 d.child(h_flex().gap_1p5().child(chip(Some(i), text, k.muted)).when(
-                    l.inline && l.road != Road::Adb,
+                    l.inline && ![Road::Adb, Road::Bluetooth].contains(&l.road),
                     |d| {
                         d.child(div().id("inline").child(chip(None, "TCP", k.warn)).tip(
                             "UDP is blocked, so sound takes the slower way. \

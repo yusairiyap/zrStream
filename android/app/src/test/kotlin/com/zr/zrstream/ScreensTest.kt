@@ -291,6 +291,28 @@ class ScreensTest {
         page(Page.HOME, Level.BASIC, "alone")
     }
 
+    /** Whatever Bluetooth is up to, there is a way on. */
+    @Test fun overBluetooth() {
+        val full = connected()
+        Hub.snap = Snapshot(me = full.me, blue = full.blue)
+        page(Page.HOME, Level.BASIC, "bluetooth-closed")
+        rule.onNodeWithText("Travel laptop").assertDoesNotExist()
+        rule.onNodeWithText("Bluetooth").performScrollTo().performClick()
+        rule.onNodeWithText("Travel laptop").performScrollTo()
+        shot("bluetooth")
+        for ((radio, words) in listOf(Radio.ASK to "Allow", Radio.OFF to "Turn it on", Radio.ON to "Pair another one")) {
+            Hub.snap = Hub.snap.copy(blue = Blue(radio))
+            rule.waitForIdle()
+            rule.onNodeWithText(words).assertExists()
+        }
+        // Connected like that, it says so.
+        val l = full.links.single().copy(road = Road.BLUETOOTH, addr = full.blue.paired[1].addr, inline = true)
+        Hub.snap = full.copy(links = listOf(l))
+        shot("bluetooth-connected")
+        rule.onNodeWithText("Bluetooth, TCP").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Connected").assertExists()
+    }
+
     @Test fun aQuestion() {
         Hub.snap = Shapes.read("asks")
         page(Page.HOME, Level.BASIC, "question")

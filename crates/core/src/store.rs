@@ -34,6 +34,8 @@ pub struct Friend {
     pub volume: Option<f32>,
     /// Where it was last.
     pub addr: Option<String>,
+    /// Its Bluetooth address, if that is how it was connected last.
+    pub blue: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

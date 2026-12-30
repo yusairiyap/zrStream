@@ -39,6 +39,8 @@ pub enum Road {
     Cable,
     Wifi,
     Vpn,
+    /// No network at all, see `blue.rs`.
+    Bluetooth,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]

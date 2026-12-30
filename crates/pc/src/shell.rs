@@ -15,8 +15,10 @@ use gpui_kit::component::TitleBar;
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::progress::Progress;
 use std::time::Instant;
+use zrstream_core::blue::{Paired, Radio};
 use zrstream_core::dsp::BANDS;
 use zrstream_core::engine::{Ask, Command, Found, LaneView, LinkView, TestResult};
+use zrstream_core::find::Road;
 use zrstream_core::host::Device;
 use zrstream_core::model::{CUSTOM, Codec, Level, PRESETS, Tuning};
 use zrstream_core::wire::MediaKey;
@@ -96,6 +98,8 @@ pub struct Shell {
     /// The preset that gets another name now.
     pub renaming: Option<String>,
     pub qr: Option<(String, qrcode::QrCode)>,
+    /// The paired devices are to be seen.
+    bluetooth: bool,
     /// How far the welcome is.
     pub step: usize,
     noticed: u32,
@@ -243,6 +247,7 @@ impl Shell {
             preset_name,
             renaming: None,
             qr: None,
+            bluetooth: false,
             step: 0,
             noticed: 0,
             seconds: 10,
@@ -503,6 +508,95 @@ impl Shell {
             })
     }
 
+    /// Sound without any network, from or to a device that Windows is paired with.
+    fn over_bluetooth(&self, cx: &mut Context<Self>) -> Option<Div> {
+        const WINDOWS: &str = "ms-settings:bluetooth";
+        let k = skin(cx);
+        let snap = &self.hub.read(cx).snap;
+        let blue = snap.blue.clone();
+        let on = blue.radio == Radio::On;
+        let open = self.bluetooth && on;
+        let over = |l: &&LinkView| l.road == Road::Bluetooth;
+        let linked: Vec<String> = snap.links.iter().filter(over).map(|l| l.addr.clone()).collect();
+        let line = match blue.radio {
+            // Not on this system.
+            Radio::None => return None,
+            Radio::On => "Only sound, without Wi-Fi. Good for music",
+            Radio::Off | Radio::Ask => "Off, or this PC has none. Click for Windows' settings",
+        };
+        let row = |p: &Paired| {
+            let (addr, here) = (p.addr.clone(), linked.contains(&p.addr));
+            h_flex()
+                .id(SharedString::from(format!("paired-{addr}")))
+                .p_2()
+                .gap_3()
+                .rounded(px(12.))
+                .cursor_pointer()
+                .hover(|d| d.bg(k.raised))
+                .child(icon(kind_icon(p.kind, p.laptop)).size(rems(1.1)))
+                .child(div().flex_1().min_w_0().text_sm().truncate().child(p.name.clone()))
+                .when(here, |d| d.child(icon(IconName::Check).size(rems(1.)).text_color(k.accent)))
+                .on_click(move |_, _, cx| {
+                    if !here {
+                        hub::bluetooth(addr.clone(), cx);
+                    }
+                })
+                .test_support()
+        };
+        let list = v_flex()
+            .gap_1()
+            .child(div().px_2().text_xs().text_color(k.muted).child(their(
+                match blue.paired.is_empty() {
+                    true => "Pair the phone with this PC first, in Windows' settings.",
+                    false => "Open zrStream on the phone, tap Bluetooth there once, then pick it here.",
+                },
+                cx,
+            )))
+            .children(blue.paired.iter().map(row))
+            .child(
+                h_flex()
+                    .id("pair")
+                    .p_2()
+                    .gap_3()
+                    .rounded(px(12.))
+                    .cursor_pointer()
+                    .hover(|d| d.bg(k.raised))
+                    .text_color(k.muted)
+                    .child(icon(IconName::Plus).size(rems(1.1)))
+                    .child(div().text_sm().child("Pair another one"))
+                    .on_click(|_, _, cx| cx.open_url(WINDOWS))
+                    .test_support(),
+            );
+        let head = h_flex()
+            .id("bluetooth")
+            .p_1()
+            .gap_3()
+            .cursor_pointer()
+            .child(icon(IconName::Bluetooth).size(rems(1.2)).text_color(k.accent))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().text_sm().child("Bluetooth"))
+                    .child(div().text_xs().text_color(k.muted).child(line)),
+            )
+            .when(on, |d| {
+                let i = if open { IconName::ChevronUp } else { IconName::ChevronDown };
+                d.child(icon(i).size(rems(1.)).text_color(k.muted))
+            })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if on {
+                    this.bluetooth = !open;
+                    cx.notify();
+                } else {
+                    cx.open_url(WINDOWS);
+                }
+            }))
+            .test_support();
+        let card = v_flex().p_2().gap_2().rounded(px(16.)).bg(k.surface).child(head);
+        Some(card.when(open, |d| d.child(reveal("paired", list, cx))))
+    }
+
     /// In their pane, or in a narrow window among the rest.
     fn devices(&self, aside: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let k = skin(cx);
@@ -524,6 +618,7 @@ impl Shell {
         });
         let ways = v_flex()
             .gap_2()
+            .children(self.over_bluetooth(cx))
             .child(
                 h_flex()
                     .id("cable")
@@ -603,7 +698,7 @@ impl Shell {
                         .child(icon(IconName::Radar).size(rems(1.4)))
                         .child(div().text_xs().flex_1().min_w_0().child(
                             "Looking for devices. Open zrStream there, on the same Wi-Fi, \
-                             its hotspot or a USB cable.",
+                             its hotspot or a USB cable. Or take Bluetooth.",
                         )),
                 )
             })

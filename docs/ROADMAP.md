@@ -17,7 +17,7 @@ Both apps have a tile for it on Home, which does nothing yet.
 
 ## Later
 
-- **The PC as a Bluetooth speaker for the phone.** Windows can do that since version 2004. It has more delay, but takes sound from every app, Spotify too.
+- **The PC as an ordinary Bluetooth speaker for the phone,** next to zrStream's own line over Bluetooth. Windows can do that since version 2004. It has more delay and only goes one way, but takes sound from every app, Spotify too.
 - **The same sound in several rooms at the same moment.** One PC plays on many phones today, but each with its own delay.
 - **One program instead of all of the PC's sound**, which newer versions of Windows can do.
 - **A virtual microphone of our own**, so VB-CABLE is not needed. Windows wants such a driver signed.

@@ -5,6 +5,8 @@
 mod adb;
 #[cfg(windows)]
 mod apps;
+#[cfg(windows)]
+mod blue;
 mod effects;
 mod float;
 mod frost;
@@ -50,6 +52,7 @@ icon_assets!(
         BellOff,
         BellRing,
         Binary,
+        Bluetooth,
         Cable,
         ChartLine,
         ChartNoAxesColumn,

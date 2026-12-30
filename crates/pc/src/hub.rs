@@ -524,6 +524,15 @@ pub fn connect(id: String, cx: &mut App) {
     send(cx, Command::Connect { id, way });
 }
 
+/// Call a paired device, for sound over Bluetooth instead of a network.
+pub fn bluetooth(addr: String, cx: &mut App) {
+    let mode = look(cx).mode;
+    if mode.has_mic() {
+        find_cable(cx);
+    }
+    send(cx, Command::Bluetooth { addr, way: mode.way() });
+}
+
 /// Find the phone on the cable, and connect through that.
 pub fn use_cable(cx: &mut App) {
     hub(cx).update(cx, |h, cx| {

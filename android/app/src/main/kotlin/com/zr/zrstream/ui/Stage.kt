@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.Cable
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Mic
@@ -90,6 +91,7 @@ fun roadOf(r: Road): Pair<ImageVector, String> = when (r) {
     Road.CABLE -> Icons.Rounded.Cable to "Wired"
     Road.WIFI -> Icons.Rounded.Wifi to "Wi-Fi"
     Road.VPN -> Icons.Rounded.Public to "VPN or far away"
+    Road.BLUETOOTH -> Icons.Rounded.Bluetooth to "Bluetooth"
 }
 
 /** How loud each band is, and the time that moves the waves. Only read while drawing. */
@@ -314,7 +316,7 @@ private fun Headline(link: LinkView?, mode: Mode?) {
                         Text("ms delay", Modifier.padding(bottom = 7.dp), style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant)
                     }
                     val (icon, name) = roadOf(h.road)
-                    val slow = h.inline && h.road != Road.ADB
+                    val slow = h.inline && h.road != Road.ADB && h.road != Road.BLUETOOTH
                     Tag(if (slow) "$name, TCP" else name, if (slow) signs.warn else c.onSurfaceVariant, icon)
                 }
                 is Head.Code -> Column(horizontalAlignment = Alignment.CenterHorizontally) {

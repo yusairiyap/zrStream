@@ -29,6 +29,7 @@ import androidx.compose.material.icons.automirrored.rounded.ShowChart
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BatterySaver
+import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -392,6 +393,7 @@ private fun Devices(gate: Gate) {
     var address by rememberSaveable { mutableStateOf(false) }
     var cable by rememberSaveable { mutableStateOf(false) }
     var code by rememberSaveable { mutableStateOf(false) }
+    var blue by rememberSaveable { mutableStateOf(false) }
     val more = Hub.config.level >= Level.MORE
     Pane("Devices", Icons.Rounded.Router) {
         Each(list, { it.id }) { DeviceLine(it, gate) }
@@ -407,17 +409,19 @@ private fun Devices(gate: Gate) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 LoadingIndicator(Modifier.size(40.dp))
                 Text(
-                    "Looking for other devices. Open zrStream there, on the same Wi-Fi or on this phone's hotspot.".mine,
+                    "Looking for other devices. Open zrStream there, on the same Wi-Fi or on this phone's hotspot. Or take Bluetooth.".mine,
                     Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             FilledTonalButton({ gate.scan() }) { ButtonFace(Icons.Rounded.QrCodeScanner, "Scan code") }
-            FilledTonalButton({ code = !code; address = false; cable = false }) { ButtonFace(Icons.Rounded.QrCode2, "My code") }
-            FilledTonalButton({ address = !address; cable = false; code = false }) { ButtonFace(Icons.Rounded.Keyboard, "Address") }
-            FilledTonalButton({ cable = !cable; address = false; code = false }) { ButtonFace(Icons.Rounded.Usb, "Cable") }
+            FilledTonalButton({ code = !code; address = false; cable = false; blue = false }) { ButtonFace(Icons.Rounded.QrCode2, "My code") }
+            FilledTonalButton({ address = !address; cable = false; code = false; blue = false }) { ButtonFace(Icons.Rounded.Keyboard, "Address") }
+            FilledTonalButton({ cable = !cable; address = false; code = false; blue = false }) { ButtonFace(Icons.Rounded.Usb, "Cable") }
+            FilledTonalButton({ blue = !blue; address = false; code = false; cable = false }) { ButtonFace(Icons.Rounded.Bluetooth, "Bluetooth") }
         }
+        Show(blue) { OverBluetooth(gate) }
         Show(code) { MyCode() }
         Show(address) { Address(gate) }
         Show(cable) {

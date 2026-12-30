@@ -6,6 +6,7 @@ use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext, px, size};
 use std::sync::Arc;
+use zrstream_core::blue::{Blue, Paired, Radio};
 use zrstream_core::demo::Demo;
 use zrstream_core::engine::{Command, Engine, Snapshot, TestResult, TestView};
 use zrstream_core::linktest::{Measured, Verdict};
@@ -451,6 +452,51 @@ fn without_motion_there_is_nothing_to_draw_sound_as(cx: &mut TestAppContext) {
     assert_eq!(pick(2, cx), Visual::Bars, "kept for when motion is on again");
 }
 
+/// As if Windows was paired with these.
+fn paired(radio: Radio, names: &[&str], cx: &mut TestAppContext) {
+    let one = |(i, n): (usize, &&str)| Paired {
+        addr: format!("00:00:00:00:00:0{i}"),
+        name: (*n).into(),
+        kind: Kind::Phone,
+        laptop: false,
+    };
+    let blue = Blue { radio, paired: names.iter().enumerate().map(one).collect() };
+    cx.update(|cx| {
+        hub(cx).update(cx, |h, cx| {
+            h.snap.blue = blue;
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn paired_devices_are_shown_and_called(cx: &mut TestAppContext) {
+    let (w, _) = open("bluetooth", cx);
+    let there = |id: &'static str, cx: &mut TestAppContext| {
+        let find = |window: &mut gpui_kit::Window| window.try_find(id).is_some();
+        cx.update_window(w, |_, window, cx| (window.render_frame(cx), find(window)).1).unwrap()
+    };
+    assert!(!there("bluetooth", cx), "a system without it does not offer it");
+    paired(Radio::Off, &[], cx);
+    click(w, "bluetooth", cx);
+    assert_eq!(cx.opened_url().as_deref(), Some("ms-settings:bluetooth"));
+    assert!(!there("pair", cx));
+    paired(Radio::On, &["Pixel 10", "Galaxy Tab"], cx);
+    click(w, "bluetooth", cx);
+    assert!(there("paired-00:00:00:00:00:01", cx));
+    click(w, "paired-00:00:00:00:00:01", cx);
+    // This computer has none, so there is an answer at once.
+    let said = (0..100).find_map(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        let s: Snapshot = cx.read(|cx| hub(cx).read(cx).engine.snapshot());
+        s.notices.first().map(|n| n.text.clone())
+    });
+    assert!(said.as_ref().is_some_and(|s| s.contains("no Bluetooth")), "{said:?}");
+    click(w, "bluetooth", cx);
+    assert!(!there("pair", cx));
+}
+
 /// From a small one at the edge of the screen to a large screen.
 #[gpui_kit::test]
 fn it_fits_any_size(cx: &mut TestAppContext) {
@@ -466,6 +512,8 @@ fn it_fits_any_size(cx: &mut TestAppContext) {
     let phone = listener("sizes-phone", cx);
     enhanced(true, cx);
     tested(cx);
+    paired(Radio::On, &["A phone with a name that is far too long for the pane it is in"], cx);
+    click(w, "bluetooth", cx);
     let mut seen = vec![];
     for (wide, high) in [(400., 460.), (640., 900.), (860., 560.), (1240., 840.), (1920., 1080.)] {
         cx.simulate_window_resize(w, size(px(wide), px(high)));
@@ -485,6 +533,7 @@ fn it_fits_any_size(cx: &mut TestAppContext) {
                 let tiles = all.map(|id| inside(id, cx));
                 // Wide enough for the longest word on them.
                 assert!(tiles.iter().all(|t| t.size.width >= px(120.)), "{tiles:?}");
+                inside("paired-00:00:00:00:00:00", cx);
             }
             if ["Home", "Sound"].contains(&page) {
                 inside("enhancements", cx);
