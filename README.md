@@ -47,8 +47,10 @@ Several devices, unlimited time, sound quality, buffer settings, notification co
 | **A Wi-Fi just for this** | The Android app makes one and shows its name and password. |
 | **USB tethering** | A cable that acts as a network. Steady and quick. |
 | **USB debugging** | A cable and no network at all. Needs Android's `adb` on the PC. |
-| **Bluetooth** | No network at all, for sound only. Pair the two devices once, then tap *Bluetooth* on the phone or click it on the PC. More delay than Wi-Fi, so better for music than for games. |
+| **Bluetooth** | No network at all, for sound only. Pair the two devices once, then pick *Bluetooth* on either of them. More delay than Wi-Fi, so better for music than for games. |
 | **LAN or VPN** | Type the address. |
+
+The PC app asks which one you want, Wi-Fi, Bluetooth or cable, and shows only its steps.
 
 ## How it stays smooth
 

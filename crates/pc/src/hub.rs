@@ -153,6 +153,8 @@ pub struct Look {
     pub seen_welcome: bool,
     /// The devices are to be seen on Home.
     pub pane: bool,
+    /// The way to connect whose steps are to be seen.
+    pub by: By,
     /// Do not say again that the enhancements of Windows can add a crackle.
     pub crackle_known: bool,
     /// Shortcuts that work everywhere, by what they do. See keys.rs.
@@ -175,6 +177,7 @@ impl Default for Look {
             mode: Mode::Play,
             seen_welcome: false,
             pane: true,
+            by: By::Wifi,
             crackle_known: false,
             keys: BTreeMap::new(),
             float: Float::default(),
@@ -196,6 +199,7 @@ impl Look {
             "visual": at(VISUALS.iter().position(|m| *m == self.visual)),
             "mode": at(MODES.iter().position(|m| *m == self.mode)),
             "seen_welcome": self.seen_welcome, "pane": self.pane,
+            "by": at(BYS.iter().position(|b| *b == self.by)),
             "crackle_known": self.crackle_known, "keys": self.keys,
             "float": self.float.to_json(), "osd": self.osd.to_json(),
         })
@@ -221,8 +225,39 @@ impl Look {
         l.scale = v["scale"].as_f64().map_or(1., |s| (s as f32).clamp(0.8, 1.6));
         l.mood = MOODS.get(index("mood")).copied().unwrap_or_default();
         l.visual = VISUALS.get(index("visual")).copied().unwrap_or_default();
+        l.by = BYS.get(index("by")).copied().unwrap_or(By::Wifi);
         l.mode = MODES.get(index("mode")).copied().unwrap_or(Mode::Play);
         l
+    }
+}
+
+/// A way to connect.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum By {
+    /// Any network, also a wired one.
+    Wifi,
+    Bluetooth,
+    Cable,
+}
+
+pub const BYS: [By; 3] = [By::Wifi, By::Bluetooth, By::Cable];
+
+impl By {
+    pub fn face(self) -> (&'static str, IconName, &'static str) {
+        match self {
+            By::Wifi => ("by-wifi", IconName::Wifi, "Wi-Fi"),
+            By::Bluetooth => ("by-bluetooth", IconName::Bluetooth, "Bluetooth"),
+            By::Cable => ("by-cable", IconName::Usb, "Cable"),
+        }
+    }
+
+    /// What it is good for.
+    pub fn line(self) -> &'static str {
+        match self {
+            By::Wifi => "Little delay and the best sound. Good for most things.",
+            By::Bluetooth => "Needs no network. More delay, so best for music.",
+            By::Cable => "The steadiest of all. Good for games.",
+        }
     }
 }
 

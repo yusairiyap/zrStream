@@ -2,8 +2,8 @@
 
 use crate::float::{self, PARTS, TINTS};
 use crate::hub::{
-    self, Hub, MODES, Mode, Mood, VISUALS, Visual, config, edit, edit_look, hub, kind_icon, level, look,
-    own_icon, send, their,
+    self, BYS, By, Hub, MODES, Mode, Mood, VISUALS, Visual, config, edit, edit_look, hub, kind_icon, level,
+    look, own_icon, send, their,
 };
 use crate::keys;
 use crate::knobs::{Knobs, retune, tuned};
@@ -98,8 +98,8 @@ pub struct Shell {
     /// The preset that gets another name now.
     pub renaming: Option<String>,
     pub qr: Option<(String, qrcode::QrCode)>,
-    /// The paired devices are to be seen.
-    bluetooth: bool,
+    /// Which of the lines among the devices shows more.
+    unfolded: Option<&'static str>,
     /// How far the welcome is.
     pub step: usize,
     noticed: u32,
@@ -247,7 +247,7 @@ impl Shell {
             preset_name,
             renaming: None,
             qr: None,
-            bluetooth: false,
+            unfolded: None,
             step: 0,
             noticed: 0,
             seconds: 10,
@@ -508,31 +508,40 @@ impl Shell {
             })
     }
 
-    /// Sound without any network, from or to a device that Windows is paired with.
-    fn over_bluetooth(&self, cx: &mut Context<Self>) -> Option<Div> {
+    /// What to do for sound over Bluetooth, and the devices this one is paired with.
+    fn over_bluetooth(&self, cx: &App) -> Div {
         const WINDOWS: &str = "ms-settings:bluetooth";
         let k = skin(cx);
         let snap = &self.hub.read(cx).snap;
-        let blue = snap.blue.clone();
-        let on = blue.radio == Radio::On;
-        let open = self.bluetooth && on;
-        let over = |l: &&LinkView| l.road == Road::Bluetooth;
-        let linked: Vec<String> = snap.links.iter().filter(over).map(|l| l.addr.clone()).collect();
-        let line = match blue.radio {
-            // Not on this system.
-            Radio::None => return None,
-            Radio::On => "Only sound, without Wi-Fi. Good for music",
-            Radio::Off | Radio::Ask => "Off, or this PC has none. Click for Windows' settings",
-        };
+        let blue = &snap.blue;
+        let card = v_flex().w_full().p_3().gap_3().rounded(px(16.)).bg(k.surface);
+        if blue.radio != Radio::On {
+            return card
+                .child(step(
+                    1,
+                    "Turn Bluetooth on in Windows' settings. If it is not there, this PC has none.",
+                    cx,
+                ))
+                .child(
+                    Button::new("bluetooth-on")
+                        .primary()
+                        .small()
+                        .icon(icon(IconName::Bluetooth))
+                        .label("Open Windows' settings")
+                        .on_click(|_, _, cx| cx.open_url(WINDOWS)),
+                );
+        }
         let row = |p: &Paired| {
-            let (addr, here) = (p.addr.clone(), linked.contains(&p.addr));
+            let addr = p.addr.clone();
+            let here = snap.links.iter().any(|l| l.road == Road::Bluetooth && l.addr == addr);
             h_flex()
                 .id(SharedString::from(format!("paired-{addr}")))
                 .p_2()
                 .gap_3()
                 .rounded(px(12.))
+                .bg(k.raised)
                 .cursor_pointer()
-                .hover(|d| d.bg(k.raised))
+                .hover(|d| d.bg(k.accent.opacity(0.22)))
                 .child(icon(kind_icon(p.kind, p.laptop)).size(rems(1.1)))
                 .child(div().flex_1().min_w_0().text_sm().truncate().child(p.name.clone()))
                 .when(here, |d| d.child(icon(IconName::Check).size(rems(1.)).text_color(k.accent)))
@@ -543,136 +552,213 @@ impl Shell {
                 })
                 .test_support()
         };
-        let list = v_flex()
-            .gap_1()
-            .child(div().px_2().text_xs().text_color(k.muted).child(their(
-                match blue.paired.is_empty() {
-                    true => "Pair the phone with this PC first, in Windows' settings.",
-                    false => "Open zrStream on the phone, tap Bluetooth there once, then pick it here.",
-                },
+        let pair = |label: &'static str| {
+            Button::new("pair")
+                .small()
+                .icon(icon(IconName::Plus))
+                .label(label)
+                .on_click(|_, _, cx| cx.open_url(WINDOWS))
+        };
+        let open = "Open zrStream on the phone and tap Bluetooth there.";
+        if blue.paired.is_empty() {
+            return card
+                .child(step(1, "Pair the phone with this PC. Once is enough.", cx))
+                .child(pair("Pair in Windows' settings").primary())
+                .child(step(2, open, cx))
+                .child(step(3, "Then pick it here.", cx));
+        }
+        card.child(step(1, open, cx))
+            .child(step(2, "Pick it here:", cx))
+            .child(v_flex().gap_1().children(blue.paired.iter().map(row)))
+            .child(pair("Pair another one"))
+    }
+
+    fn over_cable(&self, cx: &App) -> Div {
+        let k = skin(cx);
+        let said = match &self.hub.read(cx).cable {
+            Some(Ok(())) => Some(their("Looking for the phone…", cx)),
+            Some(Err(e)) => Some(e.clone().into()),
+            None => None,
+        };
+        v_flex()
+            .w_full()
+            .p_3()
+            .gap_3()
+            .rounded(px(16.))
+            .bg(k.surface)
+            .child(step(1, "Plug the phone into this PC and open zrStream there.", cx))
+            .child(step(2, "Turn on USB debugging on it, in Android's developer options.", cx))
+            .child(
+                Button::new("cable")
+                    .primary()
+                    .small()
+                    .icon(icon(IconName::Usb))
+                    .label("Connect")
+                    .on_click(|_, _, cx| hub::use_cable(cx)),
+            )
+            .children(said.map(|s| div().text_xs().text_color(k.accent).child(s)))
+            .child(div().text_xs().text_color(k.muted).child(their(
+                "No developer options? Turn on USB tethering on the phone instead. It then shows up here by itself.",
                 cx,
             )))
-            .children(blue.paired.iter().map(row))
-            .child(
-                h_flex()
-                    .id("pair")
-                    .p_2()
-                    .gap_3()
-                    .rounded(px(12.))
-                    .cursor_pointer()
-                    .hover(|d| d.bg(k.raised))
-                    .text_color(k.muted)
-                    .child(icon(IconName::Plus).size(rems(1.1)))
-                    .child(div().text_sm().child("Pair another one"))
-                    .on_click(|_, _, cx| cx.open_url(WINDOWS))
-                    .test_support(),
-            );
+    }
+
+    fn over_network(&self, cx: &App) -> Div {
+        let k = skin(cx);
+        v_flex()
+            .w_full()
+            .p_3()
+            .gap_3()
+            .rounded(px(16.))
+            .bg(k.surface)
+            .child(step(1, "Open zrStream on the phone, on the same Wi-Fi or with its hotspot on.", cx))
+            .child(step(2, "Pick it here when it shows up, or scan this with its camera.", cx))
+            .children(self.qr.as_ref().map(|(_, q)| h_flex().justify_center().child(qr_code(q))))
+    }
+
+    /// One line that shows more when it is clicked. Only one of them is open.
+    fn fold(&self, id: &'static str, i: IconName, name: String, rest: Div, cx: &mut Context<Self>) -> Div {
+        let k = skin(cx);
+        let open = self.unfolded == Some(id);
         let head = h_flex()
-            .id("bluetooth")
-            .p_1()
+            .id(id)
+            .p_3()
             .gap_3()
             .cursor_pointer()
-            .child(icon(IconName::Bluetooth).size(rems(1.2)).text_color(k.accent))
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .child(div().text_sm().child("Bluetooth"))
-                    .child(div().text_xs().text_color(k.muted).child(line)),
-            )
-            .when(on, |d| {
-                let i = if open { IconName::ChevronUp } else { IconName::ChevronDown };
-                d.child(icon(i).size(rems(1.)).text_color(k.muted))
-            })
+            .text_color(k.muted)
+            .hover(|d| d.text_color(k.text))
+            .child(icon(i).size(rems(1.)))
+            .child(div().flex_1().min_w_0().text_sm().truncate().child(name))
+            .child(icon(if open { IconName::ChevronUp } else { IconName::ChevronDown }).size(rems(1.)))
             .on_click(cx.listener(move |this, _, _, cx| {
-                if on {
-                    this.bluetooth = !open;
-                    cx.notify();
-                } else {
-                    cx.open_url(WINDOWS);
-                }
+                this.unfolded = (!open).then_some(id);
+                cx.notify();
             }))
             .test_support();
-        let card = v_flex().p_2().gap_2().rounded(px(16.)).bg(k.surface).child(head);
-        Some(card.when(open, |d| d.child(reveal("paired", list, cx))))
+        let card = v_flex().w_full().rounded(px(16.)).bg(k.surface).child(head);
+        card.when(open, |d| d.child(reveal(SharedString::from(format!("in-{id}")), rest, cx)))
+    }
+
+    fn by_address(&self, cx: &mut Context<Self>) -> Div {
+        let k = skin(cx);
+        let snap = &self.hub.read(cx).snap;
+        let port = snap.me.port;
+        let nets = snap.nets.iter().take(4).map(|n| {
+            let (i, name) = road(n.road);
+            h_flex()
+                .gap_2()
+                .text_xs()
+                .text_color(k.muted)
+                .child(icon(i).size(rems(0.85)))
+                .child(format!("{name}: {}:{port}", n.ip))
+        });
+        let here =
+            v_flex().gap_1().child(div().text_xs().text_color(k.muted).child("This PC is at")).children(nets);
+        v_flex()
+            .px_3()
+            .pb_3()
+            .gap_2()
+            .child(
+                h_flex().gap_2().child(Input::new(&self.address).small()).child(
+                    Button::new("open")
+                        .primary()
+                        .small()
+                        .icon(icon(IconName::ArrowRight))
+                        .label("Go")
+                        .on_click(cx.listener(|this, _, _, cx| this.open_address(cx))),
+                ),
+            )
+            .when(level(cx) != Level::Basic, |d| d.child(here))
+    }
+
+    /// Which way to connect: one of them at a time, so that there are only its steps to read.
+    fn ways(&self, by: By, cx: &App) -> Div {
+        let k = skin(cx);
+        let all: Vec<By> = self.ways_here(cx);
+        let spots = Spots::default();
+        let now = all.iter().position(|b| *b == by);
+        let tiles = all.into_iter().enumerate().map(|(at, b)| {
+            let on = b == by;
+            let (id, i, name) = b.face();
+            let el = v_flex()
+                .id(id)
+                .flex_1()
+                .min_w_0()
+                .py_2()
+                .gap_1()
+                .items_center()
+                .rounded(px(13.))
+                .cursor_pointer()
+                .when(!on, |d| d.hover(|d| d.text_color(k.text)))
+                .child(spots.at(at))
+                .child(icon(i).size(rems(1.15)))
+                .child(div().text_xs().font_weight(FontWeight::MEDIUM).child(name))
+                .on_click(move |_, _, cx| edit_look(cx, |l| l.by = b))
+                .test_support();
+            turn(("way", at), on, el, cx, move |d, t| d.text_color(mix(k.muted, k.on_accent, t)))
+        });
+        v_flex()
+            .w_full()
+            .gap_2()
+            .child(
+                h_flex()
+                    .w_full()
+                    .p(px(3.))
+                    .gap(px(2.))
+                    .rounded(px(16.))
+                    .bg(k.surface)
+                    .child(spots.mark("ways", now, k.accent, cx).round(px(13.)))
+                    .children(tiles),
+            )
+            .child(div().px_2().text_xs().text_color(k.muted).child(by.line()))
+    }
+
+    /// Where the system has no Bluetooth that we know of, it is not offered.
+    fn ways_here(&self, cx: &App) -> Vec<By> {
+        let none = self.hub.read(cx).snap.blue.radio == Radio::None;
+        BYS.into_iter().filter(|b| *b != By::Bluetooth || !none).collect()
     }
 
     /// In their pane, or in a narrow window among the rest.
     fn devices(&self, aside: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let k = skin(cx);
         let h = self.hub.read(cx);
-        let cable = h.cable.clone();
+        let calling = h.snap.calling.as_ref().and_then(|c| c.id.clone());
         let list: Vec<_> = h.snap.devices.clone();
-        let port = h.snap.me.port;
-        let nets = h.snap.nets.clone();
-        let basic = level(cx) == Level::Basic;
-        let none = !list.iter().any(|d| d.online);
-        let qr = self.qr.as_ref().map(|(_, q)| {
-            v_flex().p_3().gap_2().items_center().rounded(px(16.)).bg(k.surface).child(qr_code(q)).child(
-                div()
-                    .text_xs()
-                    .text_center()
-                    .text_color(k.muted)
-                    .child(their("Scan with the phone's camera to connect without a question", cx)),
-            )
-        });
-        let ways = v_flex()
-            .gap_2()
-            .children(self.over_bluetooth(cx))
-            .child(
-                h_flex()
-                    .id("cable")
-                    .p_3()
-                    .gap_3()
-                    .rounded(px(16.))
-                    .bg(k.surface)
-                    .cursor_pointer()
-                    .hover(|d| d.bg(k.raised))
-                    .child(icon(IconName::Usb).size(rems(1.2)).text_color(k.accent))
-                    .child(v_flex().flex_1().min_w_0().child(div().text_sm().child("USB cable")).child(
-                        div().text_xs().text_color(k.muted).child(match &cable {
-                            Some(Ok(())) => "Looking for the phone…".into(),
-                            Some(Err(e)) => e.clone(),
-                            None => "Steadiest of all. Uses USB debugging".into(),
-                        }),
-                    ))
-                    .on_click(|_, _, cx| hub::use_cable(cx))
-                    .test_support(),
-            )
-            .child(
-                v_flex()
-                    .p_3()
-                    .gap_2()
-                    .rounded(px(16.))
-                    .bg(k.surface)
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .child(icon(IconName::Link).size(rems(1.)).text_color(k.accent))
-                            .child(div().text_sm().child("By address")),
-                    )
-                    .child(
-                        h_flex().gap_2().child(Input::new(&self.address).small()).child(
-                            Button::new("open")
-                                .primary()
-                                .small()
-                                .icon(icon(IconName::ArrowRight))
-                                .label("Go")
-                                .on_click(cx.listener(|this, _, _, cx| this.open_address(cx))),
-                        ),
-                    )
-                    .when(!basic, |d| {
-                        d.children(nets.iter().take(4).map(|n| {
-                            let (i, name) = road(n.road);
-                            h_flex()
-                                .gap_2()
-                                .text_xs()
-                                .text_color(k.muted)
-                                .child(icon(i).size(rems(0.85)))
-                                .child(format!("{name}: {}:{port}", n.ip))
-                        }))
-                    }),
-            );
+        let by = Some(look(cx).by).filter(|b| self.ways_here(cx).contains(b)).unwrap_or(By::Wifi);
+        // What is connected stays in sight, whichever way is open.
+        let (now, rest): (Vec<_>, Vec<_>) =
+            list.into_iter().partition(|d| d.linked || calling.as_ref() == Some(&d.id));
+        let (here, away): (Vec<_>, Vec<_>) = rest.into_iter().partition(|d| d.online);
+        let usb = |d: &Found| d.roads.iter().any(|r| matches!(r.0, Road::Usb | Road::Adb));
+        let here: Vec<_> = match by {
+            By::Wifi => here,
+            By::Cable => here.into_iter().filter(usb).collect(),
+            By::Bluetooth => vec![],
+        };
+        let none = by == By::Wifi && now.is_empty() && here.is_empty();
+        let show = |d: &Found, cx: &App| {
+            let key = |what: &str| SharedString::from(format!("{what}-{}", d.id));
+            glide(key("place"), reveal(key("new"), div().w_full().child(self.device(d, cx)), cx), cx)
+        };
+        let now: Vec<_> = now.iter().map(|d| show(d, cx)).collect();
+        let here: Vec<_> = here.iter().map(|d| show(d, cx)).collect();
+        let steps = match by {
+            By::Wifi => self.over_network(cx),
+            By::Bluetooth => self.over_bluetooth(cx),
+            By::Cable => self.over_cable(cx),
+        };
+        let mut more = vec![];
+        if by == By::Wifi {
+            if !away.is_empty() {
+                let name = format!("Not here now ({})", away.len());
+                let all = away.iter().map(|d| div().w_full().child(self.device(d, cx)));
+                let all = v_flex().px_1().pb_1().children(all);
+                more.push(self.fold("away", IconName::Clock, name, all, cx));
+            }
+            let address = self.by_address(cx);
+            more.push(self.fold("address", IconName::Link, "By address".into(), address, cx));
+        }
         v_flex()
             .id("devices")
             .gap_2()
@@ -683,38 +769,23 @@ impl Shell {
                     d.w_full()
                 }
             })
-            .children(list.iter().map(|d| {
-                let key = |what: &str| SharedString::from(format!("{what}-{}", d.id));
-                glide(key("place"), reveal(key("new"), div().w_full().child(self.device(d, cx)), cx), cx)
-            }))
+            .children(now)
+            .child(self.ways(by, cx))
+            .children(here)
             .when(none, |d| {
                 d.child(
                     h_flex()
-                        .p_3()
+                        .px_3()
+                        .py_2()
                         .gap_3()
-                        .rounded(px(16.))
-                        .bg(k.surface)
+                        .text_xs()
                         .text_color(k.muted)
-                        .child(icon(IconName::Radar).size(rems(1.4)))
-                        .child(div().text_xs().flex_1().min_w_0().child(
-                            "Looking for devices. Open zrStream there, on the same Wi-Fi, \
-                             its hotspot or a USB cable. Or take Bluetooth.",
-                        )),
+                        .child(icon(IconName::Radar).size(rems(1.1)).text_color(k.accent))
+                        .child(div().flex_1().min_w_0().child("Looking for devices…")),
                 )
             })
-            .map(|d| match aside {
-                true => d.children(qr).child(ways),
-                // Beside each other as long as there is room.
-                false => d.child(
-                    h_flex()
-                        .w_full()
-                        .gap_2()
-                        .flex_wrap()
-                        .items_stretch()
-                        .children(qr.map(|q| q.flex_1().min_w(rems(13.)).justify_center()))
-                        .child(ways.flex_1().min_w(rems(13.))),
-                ),
-            })
+            .child(reveal(("steps", by as usize), steps, cx))
+            .children(more)
     }
 
     // ---- Home
@@ -2884,6 +2955,28 @@ impl Shell {
             );
         self.over(format!("ask-{id}"), div().child(card), cx).into_any_element()
     }
+}
+
+/// One of a few things to do, with its number.
+fn step(n: usize, text: &str, cx: &App) -> Div {
+    let k = skin(cx);
+    let number = div()
+        .flex()
+        .flex_none()
+        .size(rems(1.4))
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(k.accent.opacity(0.22))
+        .text_color(k.accent)
+        .text_xs()
+        .font_weight(FontWeight::BOLD)
+        .child(n.to_string());
+    h_flex()
+        .gap_3()
+        .items_start()
+        .child(number)
+        .child(div().flex_1().min_w_0().text_sm().child(their(text, cx)))
 }
 
 /// A small screen with six places to click.

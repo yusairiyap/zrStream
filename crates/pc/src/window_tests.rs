@@ -1,6 +1,6 @@
 //! The whole window, driven without ever being shown.
 
-use crate::hub::{self, Mode, Visual, config, hub, look};
+use crate::hub::{self, By, Mode, Visual, config, hub, look};
 use crate::shell::{Page, Shell};
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
@@ -413,7 +413,7 @@ fn tested(cx: &mut TestAppContext) {
 fn the_devices_can_be_put_away(cx: &mut TestAppContext) {
     let (w, shell) = open("pane", cx);
     let there = |cx: &mut TestAppContext| {
-        let find = |window: &mut gpui_kit::Window| window.try_find("cable").is_some();
+        let find = |window: &mut gpui_kit::Window| window.try_find("by-cable").is_some();
         cx.update_window(w, |_, window, cx| (window.render_frame(cx), find(window)).1).unwrap()
     };
     // Beside the page, and in a small window among the rest.
@@ -471,20 +471,39 @@ fn paired(radio: Radio, names: &[&str], cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn paired_devices_are_shown_and_called(cx: &mut TestAppContext) {
-    let (w, _) = open("bluetooth", cx);
+fn each_way_to_connect_has_its_own_steps(cx: &mut TestAppContext) {
+    let (w, _) = open("ways", cx);
     let there = |id: &'static str, cx: &mut TestAppContext| {
         let find = |window: &mut gpui_kit::Window| window.try_find(id).is_some();
         cx.update_window(w, |_, window, cx| (window.render_frame(cx), find(window)).1).unwrap()
     };
-    assert!(!there("bluetooth", cx), "a system without it does not offer it");
+    assert!(there("address", cx) && !there("cable", cx) && !there("pair", cx));
+    click(w, "address", cx);
+    assert!(there("open", cx));
+    click(w, "address", cx);
+    assert!(!there("open", cx));
+    click(w, "by-cable", cx);
+    assert!(there("cable", cx) && !there("address", cx));
+    // As it will be read at the next start.
+    cx.read(|cx| assert_eq!(hub::Look::of(&hub(cx).read(cx).engine.config()).by, By::Cable));
+
+    assert!(!there("by-bluetooth", cx), "a system without it does not offer it");
+    cx.update(|cx| hub::edit_look(cx, |l| l.by = By::Bluetooth));
+    assert!(there("address", cx), "nor stays there");
     paired(Radio::Off, &[], cx);
-    click(w, "bluetooth", cx);
+    click(w, "by-bluetooth", cx);
+    assert!(!there("pair", cx) && !there("address", cx));
+    click(w, "bluetooth-on", cx);
     assert_eq!(cx.opened_url().as_deref(), Some("ms-settings:bluetooth"));
-    assert!(!there("pair", cx));
+    paired(Radio::On, &[], cx);
+    assert!(there("pair", cx) && !there("bluetooth-on", cx));
+}
+
+#[gpui_kit::test]
+fn paired_devices_are_shown_and_called(cx: &mut TestAppContext) {
+    let (w, _) = open("bluetooth", cx);
     paired(Radio::On, &["Pixel 10", "Galaxy Tab"], cx);
-    click(w, "bluetooth", cx);
-    assert!(there("paired-00:00:00:00:00:01", cx));
+    click(w, "by-bluetooth", cx);
     click(w, "paired-00:00:00:00:00:01", cx);
     // This computer has none, so there is an answer at once.
     let said = (0..100).find_map(|_| {
@@ -493,8 +512,6 @@ fn paired_devices_are_shown_and_called(cx: &mut TestAppContext) {
         s.notices.first().map(|n| n.text.clone())
     });
     assert!(said.as_ref().is_some_and(|s| s.contains("no Bluetooth")), "{said:?}");
-    click(w, "bluetooth", cx);
-    assert!(!there("pair", cx));
 }
 
 /// From a small one at the edge of the screen to a large screen.
@@ -513,7 +530,7 @@ fn it_fits_any_size(cx: &mut TestAppContext) {
     enhanced(true, cx);
     tested(cx);
     paired(Radio::On, &["A phone with a name that is far too long for the pane it is in"], cx);
-    click(w, "bluetooth", cx);
+    click(w, "by-bluetooth", cx);
     let mut seen = vec![];
     for (wide, high) in [(400., 460.), (640., 900.), (860., 560.), (1240., 840.), (1920., 1080.)] {
         cx.simulate_window_resize(w, size(px(wide), px(high)));
@@ -534,6 +551,9 @@ fn it_fits_any_size(cx: &mut TestAppContext) {
                 // Wide enough for the longest word on them.
                 assert!(tiles.iter().all(|t| t.size.width >= px(120.)), "{tiles:?}");
                 inside("paired-00:00:00:00:00:00", cx);
+                for way in ["by-wifi", "by-bluetooth", "by-cable"] {
+                    inside(way, cx);
+                }
             }
             if ["Home", "Sound"].contains(&page) {
                 inside("enhancements", cx);
