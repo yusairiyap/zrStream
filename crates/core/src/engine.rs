@@ -1244,10 +1244,12 @@ impl Engine {
             let mut all = self.links.write().unwrap();
             // One that comes in while the app closes would keep it going without anyone knowing.
             if self.stop.load(Relaxed) {
+                link.close();
                 bail!("closing");
             }
             // Meanwhile it went over our own call.
             if !first && self.ours_won(&link.peer.id) {
+                link.close();
                 bail!("our own call was quicker");
             }
             for old in all.extract_if(.., |l| l.peer.id == link.peer.id) {
