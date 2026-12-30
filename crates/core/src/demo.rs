@@ -83,16 +83,18 @@ impl Host for Demo {
     }
 
     fn blue(&self) -> Blue {
-        if self.kind == Kind::Pc {
-            return Blue::default();
-        }
-        let p = |n: u8, name: &str, laptop| Paired {
+        let p = |n: u8, name: &str, kind, laptop| Paired {
             addr: format!("5C:F3:70:00:00:{n:02X}"),
             name: name.into(),
-            kind: Kind::Pc,
+            kind,
             laptop,
         };
-        Blue { radio: Radio::On, paired: vec![p(1, "Studio PC", false), p(2, "Travel laptop", true)] }
+        let paired = match self.kind {
+            Kind::Pc if std::env::var_os("ZRSTREAM_BLUETOOTH").is_none() => return Blue::default(),
+            Kind::Pc => vec![p(1, "Galaxy Tab", Kind::Tablet, false), p(2, "Pixel 10", Kind::Phone, false)],
+            _ => vec![p(1, "Studio PC", Kind::Pc, false), p(2, "Travel laptop", Kind::Pc, true)],
+        };
+        Blue { radio: Radio::On, paired }
     }
 
     fn enhanced(&self) -> bool {

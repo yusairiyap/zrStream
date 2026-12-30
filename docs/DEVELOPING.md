@@ -33,6 +33,8 @@ The first is the PC app playing a tune that does not exist. The second pretends 
 
 `ZRSTREAM_ENHANCED=1` makes the demo pretend that Windows' audio enhancements are on, for the notice about them.
 
+`ZRSTREAM_BLUETOOTH=1` makes it pretend that two devices are paired. Calling them leads nowhere. The real line is tried in `crates/core/tests/two_devices.rs`, with one that is made up.
+
 ## A PC that stays silent
 
 ```
