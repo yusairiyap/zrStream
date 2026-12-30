@@ -190,8 +190,13 @@ jobs:
           if [ -z "$KEYSTORE" ]; then echo "::notice::No keystore in the secrets, signing with a debug key"; exit 0; fi
           echo "$KEYSTORE" | base64 -d > release.jks
           printf 'storeFile=release.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' "$PASSWORD" "$ALIAS" "$KEY_PASSWORD" > key.properties
-      - run: ./gradlew --no-daemon testDebugUnitTest :app:assembleRelease :tone:assembleDebug
+      - run: mkdir -p /tmp/shots && SHOTS=/tmp/shots ./gradlew --no-daemon testDebugUnitTest :app:assembleRelease :tone:assembleDebug
         working-directory: android
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots
+          path: /tmp/shots/*blue*
       - name: Check the signature
         run: |
           cp android/app/build/outputs/apk/release/app-release.apk zrStream.apk
