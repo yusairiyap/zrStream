@@ -190,8 +190,15 @@ jobs:
           if [ -z "$KEYSTORE" ]; then echo "::notice::No keystore in the secrets, signing with a debug key"; exit 0; fi
           echo "$KEYSTORE" | base64 -d > release.jks
           printf 'storeFile=release.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' "$PASSWORD" "$ALIAS" "$KEY_PASSWORD" > key.properties
+      - run: mkdir -p /tmp/shots
       - run: ./gradlew --no-daemon testDebugUnitTest :app:assembleRelease :tone:assembleDebug
         working-directory: android
+        env:
+          SHOTS: /tmp/shots
+      - if: always()
+        run: |
+          cd /tmp/shots && sudo apt-get install -y imagemagick > /dev/null
+          for f in batteries tablet-batteries floating-battery tablet-settings; do [ -f $f.png ] && convert $f.png -resize 50% -quality 70 $f.jpg && echo "SHOT $f $(base64 -w0 $f.jpg)"; done; true
       - name: Check the signature
         run: |
           cp android/app/build/outputs/apk/release/app-release.apk zrStream.apk
