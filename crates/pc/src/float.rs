@@ -453,7 +453,8 @@ impl Live {
 #[cfg(windows)]
 pub fn try_out(picture: &std::path::Path) -> (bool, String) {
     let (mut good, mut said, mut saved) = (true, String::new(), vec![]);
-    let lines = vec![("Dropouts", "3".to_owned()), ("Jitter", "3.6 ms".into())];
+    let lines = [("Dropouts", "3"), ("Jitter", "3.6 ms"), ("Phone", "82 %")];
+    let lines = lines.map(|(a, b)| (a.to_owned(), b.to_owned())).to_vec();
     let graph = (0..60).map(|i| 30. + (i as f32 * 0.4).sin() * 6.).collect();
     let s = Said { ms: "38".into(), color: GOOD, hole: false, lines, graph };
     let mut p = Pane::new(None);
