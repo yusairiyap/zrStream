@@ -35,6 +35,17 @@ private const val GOOD = 0xFF4FC98A.toInt()
 private const val WARN = 0xFFF0B04A.toInt()
 private const val BAD = 0xFFFF7A85.toInt()
 
+/** The batteries of the other device and of what it is heard through, and of what is worn here. */
+fun batteries(l: LinkView, here: Power): List<Pair<String, String>> {
+    val name = when (l.kind) {
+        Kind.PHONE -> "Phone"
+        Kind.TABLET -> "Tablet"
+        Kind.PC -> if (l.laptop) "Laptop" else "PC"
+    }
+    val worn = (l.power.worn + here.worn).mapNotNull { w -> w.percent?.let { w.name.take(18) to "$it %" } }
+    return listOfNotNull(l.power.battery?.let { name to "${it.percent} %" }) + worn
+}
+
 /** [fresh]: the preset was changed just now, which is told even to who does not want to see it all the time. */
 fun Floating.say(l: LinkView?, accent: Int, hole: Boolean, preset: String, fresh: Boolean): Said {
     val lane = l?.main
@@ -56,12 +67,17 @@ fun Floating.say(l: LinkView?, accent: Int, hole: Boolean, preset: String, fresh
             Part.JITTER -> "${ms(r.jitterMs)} ms"
             Part.LOST -> "${(r.loss * 10).roundToInt() / 10f} %"
             Part.RATE -> "${lane.kbps.roundToInt()} kbit/s"
+            Part.BATTERY -> "\u2013"
             else -> l.name.take(24)
         }
     }
+    fun lines(p: Part): List<Pair<String, String>> {
+        val some = if (p == Part.BATTERY && l != null) batteries(l, Hub.me.power) else emptyList()
+        return some.ifEmpty { listOf(p.title to text(p)) }
+    }
     val shown = Part.entries.filter { it != Part.GRAPH && (it in parts || fresh && it == Part.PRESET) }
     return Said(
-        if (flows) ms(r.delayMs) else "\u2013", color, hole, shown.map { it.title to text(it) },
+        if (flows) ms(r.delayMs) else "\u2013", color, hole, shown.flatMap(::lines),
         if (Part.GRAPH in parts) l?.past.orEmpty() else emptyList(),
     )
 }

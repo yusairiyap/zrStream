@@ -20,6 +20,7 @@ import androidx.compose.material.icons.rounded.Animation
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Autorenew
 import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.BatteryStd
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.BrightnessAuto
 import androidx.compose.material.icons.rounded.Category
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.FormatPaint
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Hearing
 import androidx.compose.material.icons.rounded.HorizontalRule
 import androidx.compose.material.icons.rounded.Info
@@ -77,6 +79,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.zr.zrstream.Bluetooth
 import com.zr.zrstream.BuildConfig
 import com.zr.zrstream.Floating
 import com.zr.zrstream.Gate
@@ -123,6 +126,23 @@ fun SettingsPage(gate: Gate) {
         OutlinedTextField(name, { v -> name = v.take(40); Hub.edit { copy(name = v.take(40)) } }, Modifier.fillMaxWidth(), label = { Text("Name that others see") }, placeholder = { Text(Hub.me.name) }, singleLine = true)
         Flip("Let others find it", "Off: only by address or code", c.visible, icon = Icons.Rounded.Visibility) { Hub.edit { copy(visible = it) } }
         Flip("Reconnect", "When the connection breaks", c.reconnect, icon = Icons.Rounded.Autorenew) { Hub.edit { copy(reconnect = it) } }
+        Show(lv >= Level.MORE) {
+            val app = LocalContext.current
+            Stack {
+                Flip("Batteries", "Devices show each other how full they are, and the earbuds on them", c.batteries, icon = Icons.Rounded.BatteryStd) { Hub.edit { copy(batteries = it) } }
+                // Without it there is only their name.
+                Show(c.batteries && Hub.me.power.worn.isNotEmpty() && !Bluetooth.allowed(app)) {
+                    Line("How full are the earbuds?", "Android only tells once \u201cNearby devices\u201d is allowed", icon = Icons.Rounded.Headphones) {
+                        Button({
+                            gate.ask(Bluetooth.need) {
+                                // Android asks twice at most, and then says no by itself.
+                                if (!Bluetooth.allowed(app)) Talk.say("Allow \u201cNearby devices\u201d for zrStream in Android's settings")
+                            }
+                        }) { ButtonFace(Icons.Rounded.Check, "Allow") }
+                    }
+                }
+            }
+        }
         Flip("Stay ready", "Your other devices can connect while the app is closed", l.stay, icon = Icons.Rounded.NotificationsActive) { on ->
             val need = if (Build.VERSION.SDK_INT >= 33) listOf(Manifest.permission.POST_NOTIFICATIONS) else emptyList()
             gate.ask(need) {

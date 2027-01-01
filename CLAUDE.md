@@ -38,7 +38,7 @@ android         the Kotlin app
   Core.kt Model.kt   the JNI side, and Kotlin copies of the core's JSON shapes
   Hub.kt          what every screen reads; `String.mine` says tablet instead of phone
   Floating.kt     the floating numbers, over other apps
-  Phone.kt StreamService.kt Tile.kt OwnWifi.kt Bluetooth.kt   Core.Host and playback capture; notification and media keys; quick tile; own Wi-Fi; lines to paired devices
+  Phone.kt StreamService.kt Tile.kt OwnWifi.kt Bluetooth.kt Batteries.kt   Core.Host and playback capture; notification and media keys; quick tile; own Wi-Fi; lines to paired devices; how full this one and its earbuds are
   MainActivity.kt    permissions and code scanning, behind the Gate interface so tests can stand in
   ui/             one file per page, Parts.kt for shared pieces, Stage.kt for the picture, Motion.kt for all that moves
   ../tone         a test app that only hums, for tools/phone-test.sh

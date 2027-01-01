@@ -49,6 +49,7 @@ icon_assets!(
         AudioLines,
         AudioWaveform,
         BatteryCharging,
+        BatteryMedium,
         BellOff,
         BellRing,
         Binary,

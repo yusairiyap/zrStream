@@ -245,6 +245,23 @@ class ScreensTest {
         shot("floating-basic")
     }
 
+    /** The laptop's battery, this phone's, and the earbuds on it. */
+    @Test fun batteries() {
+        val s = connected()
+        val l = s.links.first().copy(laptop = true, power = Power(Battery(71, true)))
+        Hub.snap = s.copy(links = listOf(l))
+        page(Page.HOME, Level.BASIC, "batteries")
+        for (t in listOf("71%", "82%", "Galaxy Buds3 Pro", "64%")) rule.onNodeWithText(t).assertExists()
+        assertEquals(listOf("Laptop" to "71 %", "Galaxy Buds3 Pro" to "64 %"), batteries(l, Hub.me.power))
+        fun floating(l: LinkView) = Floating(parts = listOf(Part.BATTERY)).say(l, 0, false, "Auto", false).lines
+        assertEquals("71 %", floating(l).first().second)
+        // Nothing known is said as such.
+        Hub.snap = s.copy(links = listOf(l.copy(power = Power())), me = s.me.copy(power = Power()))
+        rule.waitForIdle()
+        rule.onNodeWithText("82%").assertDoesNotExist()
+        assertEquals(listOf("Battery" to "\u2013"), floating(Hub.snap.links.first()))
+    }
+
     /** A tap goes round the presets that were chosen for it. */
     @Test fun quickPresets() {
         look { copy(floating = Floating(quick = listOf("solid", "game", "gone"))) }

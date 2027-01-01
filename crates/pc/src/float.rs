@@ -8,14 +8,14 @@ use crate::pane::{BAD, Canvas, GOOD, GREY, Ink, Pane, Rgb, Stand, Text, WARN, WH
 use crate::ui::*;
 use serde_json::{Value, json};
 use zrstream_core::engine::LinkView;
-use zrstream_core::model::PRESETS;
+use zrstream_core::model::{Kind, PRESETS};
 use zrstream_core::store::Config;
 
 /// Whether this system can do it. In tests the settings for it are there everywhere.
 pub const THERE: bool = cfg!(any(windows, test, feature = "demo"));
 
 /// What may stand with the delay, by its name among the settings.
-pub const PARTS: [(&str, &str); 8] = [
+pub const PARTS: [(&str, &str); 9] = [
     ("preset", "Preset"),
     ("glitches", "Dropouts"),
     ("held", "Held back"),
@@ -23,6 +23,7 @@ pub const PARTS: [(&str, &str); 8] = [
     ("lost", "Lost"),
     ("rate", "Traffic"),
     ("name", "Device"),
+    ("battery", "Battery"),
     ("graph", "Graph"),
 ];
 
@@ -148,8 +149,24 @@ struct Said {
     color: Rgb,
     /// The sound had a hole just now.
     hole: bool,
-    lines: Vec<(&'static str, String)>,
+    lines: Vec<(String, String)>,
     graph: Vec<f32>,
+}
+
+/// The other device's battery, and those of what it is heard through, each by name.
+pub fn batteries(l: &LinkView) -> Vec<(String, String)> {
+    let own = l.power.battery.map(|b| {
+        let name = match l.kind {
+            Kind::Phone => "Phone",
+            Kind::Tablet => "Tablet",
+            Kind::Pc if l.laptop => "Laptop",
+            Kind::Pc => "PC",
+        };
+        (name.to_owned(), b.percent)
+    });
+    let worn =
+        l.power.worn.iter().filter_map(|w| Some((w.name.chars().take(18).collect::<String>(), w.percent?)));
+    own.into_iter().chain(worn).map(|(name, p)| (name, format!("{p} %"))).collect()
 }
 
 /// `new` says that the preset was changed just now, which is told even to who does not want to see it
@@ -171,6 +188,9 @@ fn say(f: &Float, l: Option<&LinkView>, accent: Rgb, hole: bool, preset: &str, n
         if id == "preset" {
             return Some(preset.chars().take(24).collect());
         }
+        if id == "battery" {
+            return None;
+        }
         let (l, lane) = lane?;
         Some(match id {
             "glitches" => r.glitches.to_string(),
@@ -181,12 +201,19 @@ fn say(f: &Float, l: Option<&LinkView>, accent: Rgb, hole: bool, preset: &str, n
             _ => l.name.chars().take(24).collect(),
         })
     };
+    let line = |(id, name): &(&str, &str)| {
+        let some = l.filter(|_| *id == "battery").map(batteries).unwrap_or_default();
+        match some.is_empty() {
+            true => vec![((*name).into(), text(id).unwrap_or("\u{2013}".into()))],
+            false => some,
+        }
+    };
     let lines = PARTS.iter().filter(|p| p.0 != "graph" && (f.has(p.0) || new && p.0 == "preset"));
     Said {
         ms: if flows { ms(r.delay_ms) } else { "\u{2013}".into() },
         color,
         hole,
-        lines: lines.map(|p| (p.1, text(p.0).unwrap_or("\u{2013}".into()))).collect(),
+        lines: lines.flat_map(line).collect(),
         graph: l.filter(|_| f.has("graph")).map(|l| l.past.clone()).unwrap_or_default(),
     }
 }
@@ -238,8 +265,8 @@ fn lay(s: &Said, flat: bool, graph: bool, z: f32, wide: &dyn Fn(f32, bool, &str)
     } else {
         // Names at the left, numbers at the right edge.
         let gap = 14. * z;
-        let need = |l: &(&str, String)| {
-            let (a, b) = (wide(SMALL * z, false, l.0), wide(SMALL * z, true, &l.1));
+        let need = |l: &(String, String)| {
+            let (a, b) = (wide(SMALL * z, false, &l.0), wide(SMALL * z, true, &l.1));
             pad_x + a + gap + b
         };
         right = s.lines.iter().map(need).fold(right, f32::max);
@@ -300,7 +327,7 @@ struct Live {
 
 /// Whether it says the same things, if with other numbers. If not, it may become narrower again.
 fn same_lines(a: &Said, b: &Said) -> bool {
-    a.lines.iter().map(|l| l.0).eq(b.lines.iter().map(|l| l.0))
+    a.lines.iter().map(|l| &l.0).eq(b.lines.iter().map(|l| &l.0))
 }
 
 fn put(pane: &mut Pane, s: &Said, f: &Float, wide: &mut f32, seen: f32) {
@@ -454,7 +481,7 @@ mod tests {
     use crate::pane::{GOOD, Pane, Plain, corner};
 
     fn said() -> Said {
-        let lines = vec![("Dropouts", "0".into()), ("Held back", "110 ms".into())];
+        let lines = vec![("Dropouts".into(), "0".into()), ("Held back".into(), "110 ms".into())];
         Said { ms: "24".into(), color: GOOD, hole: false, lines, graph: vec![20., 40., 30.] }
     }
 
@@ -493,7 +520,7 @@ mod tests {
         let (f, mut pane, mut now) = (Float::default(), Pane::new(None), 0.);
         let few = said();
         let mut more = few.clone();
-        more.lines.push(("Preset", "One with a really long name".into()));
+        more.lines.push(("Preset".into(), "One with a really long name".into()));
         let mut numbers = few.clone();
         numbers.lines[0].1 = "7".into();
         put(&mut pane, &few, &f, &mut now, 1.);

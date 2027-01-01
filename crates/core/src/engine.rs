@@ -8,7 +8,7 @@ use crate::find::{Call, Net, Road, doors, nets, road_to, targets};
 use crate::host::{Busy, Devices, Host, NeedsYes, Running};
 use crate::link::{CountFrom, Link, Peer, Probe};
 use crate::linktest::{EVERY_US, Measured, SIZE, Trace, Verdict, all_of, best};
-use crate::model::{Flow, Kind, Lane, Source, Way};
+use crate::model::{Flow, Kind, Lane, Power, Source, Way};
 use crate::news;
 use crate::playout::{Playout, queue};
 use crate::record::{Track, plain};
@@ -138,6 +138,7 @@ pub struct Me {
     pub name: String,
     pub kind: Kind,
     pub laptop: bool,
+    pub power: Power,
     pub port: u16,
     /// What the code to scan says.
     pub link: String,
@@ -179,6 +180,7 @@ pub struct LinkView {
     pub volume: f32,
     pub their_volume: Option<f32>,
     pub their_sound: Option<SoundConfig>,
+    pub power: Power,
     pub trouble: Option<String>,
     /// Delay of the last minute.
     pub past: Vec<f32>,
@@ -361,6 +363,7 @@ pub struct Engine {
     muted: AtomicBool,
     revised: AtomicU32,
     blue: Mutex<Blue>,
+    power: Mutex<Power>,
     busy: Mutex<Busy>,
     #[cfg(windows)]
     calm: Mutex<Option<crate::rt::calm::CalmWifi>>,
@@ -437,6 +440,7 @@ impl Engine {
             muted: AtomicBool::new(false),
             revised: AtomicU32::new(0),
             blue: Mutex::default(),
+            power: Mutex::default(),
             busy: Mutex::default(),
             #[cfg(windows)]
             calm: Mutex::default(),
@@ -580,6 +584,9 @@ impl Engine {
         let devices =
             |c: &Config| (c.speaker.clone(), c.microphone.clone(), c.capture.clone(), c.mic_speaker.clone());
         let reopen = devices(&old) != devices(&new);
+        if old.batteries != new.batteries {
+            self.run("power", |e| e.look_at_power());
+        }
         if old.mute_here != new.mute_here {
             self.run("mute", |e| e.settle());
         }
@@ -1264,6 +1271,10 @@ impl Engine {
         self.set_sound(&link, &c);
         let _ = link.say(&Ctl::VolumeIs { v: self.volume_of(&link.peer.id, &c) });
         let _ = link.say(&Ctl::SoundIs { sound: c.sound.clone() });
+        let power = self.power.lock().unwrap().clone();
+        if !power.is_empty() {
+            let _ = link.say(&Ctl::Power { power });
+        }
         // Who only calls back says nothing: the other side knows what should flow.
         if let Some(way) = way.filter(|w| *w != Way::default()) {
             self.go(&link, way);
@@ -1334,6 +1345,7 @@ impl Engine {
                     self.revised.fetch_add(1, Relaxed);
                 }
                 Ctl::SoundIs { sound } => *l.their_sound.lock().unwrap() = Some(sound),
+                Ctl::Power { power } => *l.their_power.lock().unwrap() = power.sane(),
                 Ctl::Key { key } => self.host.key(key),
                 Ctl::Chime => drop(self.chime()),
                 Ctl::Recording { on } => {
@@ -2047,10 +2059,22 @@ impl Engine {
         }
     }
 
+    /// Tells the others when a battery is fuller or emptier than before.
+    fn look_at_power(&self) {
+        let may = self.config.lock().unwrap().batteries;
+        let power = if may { self.host.power().sane() } else { Power::default() };
+        if std::mem::replace(&mut *self.power.lock().unwrap(), power.clone()) != power {
+            for l in self.links() {
+                let _ = l.say(&Ctl::Power { power: power.clone() });
+            }
+        }
+    }
+
     fn look_at_bluetooth(&self) {
         while !self.stop.load(Relaxed) {
             let now = self.host.blue();
             *self.blue.lock().unwrap() = now;
+            self.look_at_power();
             // Seldom when nobody looks, but the door has to be opened again after Bluetooth was off.
             let rounds = if self.watched.load(Relaxed) { 8 } else { 40 };
             for _ in 0..rounds {
@@ -2214,6 +2238,7 @@ impl Engine {
                 name: self.my_name(),
                 kind: self.about.1,
                 laptop: self.laptop,
+                power: self.power.lock().unwrap().clone(),
                 port: self.port,
                 link: self.link_text(&nets),
             },
@@ -2286,6 +2311,7 @@ impl Engine {
             volume: self.volume_of(&l.peer.id, c),
             their_volume: *l.their_volume.lock().unwrap(),
             their_sound: l.their_sound.lock().unwrap().clone(),
+            power: if c.batteries { l.their_power.lock().unwrap().clone() } else { Power::default() },
             trouble: l.trouble.lock().unwrap().clone(),
             past: l.past.lock().unwrap().clone(),
             recording: self.recordings.lock().unwrap().get(&l.peer.id).map(|r| r.seconds.load(Relaxed)),

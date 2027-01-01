@@ -6,7 +6,7 @@
 //! one line for both as well.
 
 use crate::dsp::SoundConfig;
-use crate::model::{Codec, Flow, Kind, Source};
+use crate::model::{Codec, Flow, Kind, Power, Source};
 use crate::playout::Packet;
 use serde::{Deserialize, Serialize};
 use std::io::{self, Read, Write};
@@ -142,6 +142,10 @@ pub enum Ctl {
     /// What you send is being recorded here, or no longer.
     Recording {
         on: bool,
+    },
+    /// How full the batteries are here. Nothing when that is not to be told.
+    Power {
+        power: Power,
     },
     Bye,
 }

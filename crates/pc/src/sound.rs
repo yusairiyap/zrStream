@@ -256,6 +256,11 @@ impl Host for Computer {
         (name.map_or("My computer".into(), |n| n.trim().to_owned()), Kind::Pc, os.into())
     }
 
+    #[cfg(windows)]
+    fn power(&self) -> zrstream_core::model::Power {
+        zrstream_core::model::Power { battery: crate::win::battery(), worn: vec![] }
+    }
+
     fn laptop(&self) -> bool {
         #[cfg(windows)]
         return crate::win::laptop();

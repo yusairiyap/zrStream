@@ -1,7 +1,7 @@
 //! What the core needs from the device it runs on.
 
 use crate::blue::Blue;
-use crate::model::Kind;
+use crate::model::{Kind, Power};
 use crate::wire::MediaKey;
 use anyhow::Result;
 use serde::Serialize;
@@ -117,6 +117,10 @@ pub trait Host: Send + Sync + 'static {
     /// Call a paired device. Takes as long as it takes.
     fn blue_call(&self, _addr: &str) -> Result<Socket> {
         anyhow::bail!("this device has no Bluetooth")
+    }
+    /// The batteries here. Asked every few seconds.
+    fn power(&self) -> Power {
+        Power::default()
     }
     /// Silence the device's own speakers, or no longer do so. Then `stay` leaves them silent, but as
     /// anyone would: a touch of the volume ends it.

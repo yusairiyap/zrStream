@@ -338,6 +338,27 @@ fn enhanced(on: bool, cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn batteries_are_shown_below_the_devices(cx: &mut TestAppContext) {
+    let (w, _) = open("batteries", cx);
+    let worn = |cx: &mut TestAppContext| {
+        let find = |window: &mut gpui_kit::Window| window.try_find(("worn", 0usize)).is_some();
+        cx.update_window(w, |_, window, cx| (window.render_frame(cx), find(window)).1).unwrap()
+    };
+    assert!(!worn(cx));
+    let phone = listener("batteries-phone", cx);
+    let empty = |s: &Snapshot| s.links.first().is_some_and(|l| l.power.is_empty());
+    refreshed(cx, |s| !s.links.is_empty() && !empty(s));
+    assert!(worn(cx));
+    let said = cx.read(|cx| crate::float::batteries(&hub(cx).read(cx).snap.links[0]));
+    let line = |a: &str, b: &str| (a.to_owned(), b.to_owned());
+    assert_eq!(said, [line("Phone", "82 %"), line("Galaxy Buds3 Pro", "64 %")]);
+    cx.update(|cx| hub::edit(cx, |c| c.batteries = false));
+    refreshed(cx, empty);
+    assert!(!worn(cx));
+    phone.shut();
+}
+
+#[gpui_kit::test]
 fn a_crackle_is_told_about_only_when_there_can_be_one(cx: &mut TestAppContext) {
     let (w, _) = open("crackle", cx);
     // On both pages the same.
@@ -551,6 +572,9 @@ fn it_fits_any_size(cx: &mut TestAppContext) {
                 // Wide enough for the longest word on them.
                 assert!(tiles.iter().all(|t| t.size.width >= px(120.)), "{tiles:?}");
                 inside("paired-00:00:00:00:00:00", cx);
+                // The phone's earbuds, below it in the picture.
+                let b = cx.update_window(w, |_, window, _| window.find(("worn", 0usize)).bounds()).unwrap();
+                assert!(b.left() >= px(0.) && b.right() <= px(wide) && b.size.width > px(60.), "{b:?}");
                 for way in ["by-wifi", "by-bluetooth", "by-cable"] {
                     inside(way, cx);
                 }

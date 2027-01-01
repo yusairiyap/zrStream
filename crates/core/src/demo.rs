@@ -3,7 +3,7 @@
 
 use crate::blue::{Blue, Paired, Radio};
 use crate::host::{Device, Devices, Ear, Host, MakeListen, MakeRender, Running};
-use crate::model::Kind;
+use crate::model::{Battery, Kind, Power, Worn};
 use anyhow::Result;
 use std::f32::consts::TAU;
 use std::sync::Arc;
@@ -95,6 +95,18 @@ impl Host for Demo {
             _ => vec![p(1, "Studio PC", Kind::Pc, false), p(2, "Travel laptop", Kind::Pc, true)],
         };
         Blue { radio: Radio::On, paired }
+    }
+
+    fn power(&self) -> Power {
+        let battery = |percent, charging| Some(Battery { percent, charging });
+        match self.kind {
+            Kind::Pc if self.laptop() => Power { battery: battery(71, true), worn: vec![] },
+            Kind::Pc => Power::default(),
+            _ => Power {
+                battery: battery(82, false),
+                worn: vec![Worn { name: "Galaxy Buds3 Pro".into(), percent: Some(64) }],
+            },
+        }
     }
 
     fn enhanced(&self) -> bool {

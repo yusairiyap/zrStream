@@ -136,6 +136,7 @@ fn part_icon(id: &str) -> IconName {
         "lost" => IconName::CloudOff,
         "rate" => IconName::ArrowDownUp,
         "graph" => IconName::ChartLine,
+        "battery" => IconName::BatteryMedium,
         _ => IconName::Smartphone,
     }
 }
@@ -2447,6 +2448,15 @@ impl Shell {
                         switch("reconnect", c.reconnect, |v, _, cx| edit(cx, |c| c.reconnect = v)),
                         cx,
                     ))
+                    .when(lv >= Level::More, |d| {
+                        d.child(row(
+                            IconName::BatteryMedium,
+                            "Batteries",
+                            "Devices show each other how full they are, and the earbuds on them",
+                            switch("batteries", c.batteries, |v, _, cx| edit(cx, |c| c.batteries = v)),
+                            cx,
+                        ))
+                    })
                     .when(crate::tray::THERE, |d| {
                         d.child(row(
                             IconName::Moon,

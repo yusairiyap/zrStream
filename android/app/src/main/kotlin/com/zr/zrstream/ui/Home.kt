@@ -29,6 +29,7 @@ import androidx.compose.material.icons.automirrored.rounded.ShowChart
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BatterySaver
+import androidx.compose.material.icons.rounded.BatteryStd
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
@@ -161,6 +162,7 @@ fun iconOf(p: Part) = when (p) {
     Part.LOST -> Icons.Rounded.CloudOff
     Part.RATE -> Icons.Rounded.SwapVert
     Part.NAME -> Icons.Rounded.Devices
+    Part.BATTERY -> Icons.Rounded.BatteryStd
     Part.GRAPH -> Icons.AutoMirrored.Rounded.ShowChart
 }
 

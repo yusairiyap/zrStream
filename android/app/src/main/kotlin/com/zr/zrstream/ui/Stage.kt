@@ -224,6 +224,10 @@ fun Stage(modifier: Modifier = Modifier, high: Dp = 172.dp, show: Boolean = fals
                 Name(link?.name ?: calling?.name ?: "Other device")
                 Name(me.name.ifEmpty { "This phone".mine })
             }
+            // Of this one only beside the other: alone, Android shows it anyway.
+            Show(link?.takeIf { !show && !(it.power.none && me.power.none) }) { l ->
+                Box(Modifier.padding(top = 10.dp)) { Batteries(l.power, iconOf(l.kind, l.laptop), me.power, iconOf(me.kind)) }
+            }
         }
     }
 }

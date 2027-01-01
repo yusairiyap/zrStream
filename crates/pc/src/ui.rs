@@ -971,6 +971,43 @@ pub fn chip(i: Option<IconName>, text: impl Into<SharedString>, color: Hsla) -> 
         .child(text.into())
 }
 
+/// How tall `battery` is, in rems.
+const CELL: f32 = 0.72;
+
+/// A small battery, as full as the real one, and how full that is in words.
+pub fn battery(percent: u8, charging: bool, cx: &App) -> Div {
+    let k = skin(cx);
+    let color = match percent {
+        _ if charging => k.good,
+        0..=15 => k.bad,
+        16..=30 => k.warn,
+        _ => k.text,
+    };
+    let wide = CELL * 1.9;
+    let inside = div().h_full().rounded(px(1.5)).w(relative(percent.clamp(6, 100) as f32 / 100.)).bg(color);
+    let shape = h_flex()
+        .gap(px(1.))
+        .child(
+            div()
+                .w(rems(wide))
+                .h(rems(CELL))
+                .p(px(1.5))
+                .rounded(px(4.))
+                .border_1()
+                .border_color(k.muted)
+                .child(inside),
+        )
+        .child(div().w(px(1.5)).h(rems(CELL * 0.4)).rounded_r(px(1.)).bg(k.muted));
+    h_flex()
+        .flex_none()
+        .gap_1()
+        .text_xs()
+        .font_weight(FontWeight::MEDIUM)
+        .when(charging, |d| d.child(icon(IconName::Zap).size(rems(0.7)).text_color(k.good)))
+        .child(shape)
+        .child(format!("{percent}%"))
+}
+
 pub fn ms(v: f32) -> String {
     if v < 10. { format!("{v:.1}") } else { format!("{v:.0}") }
 }

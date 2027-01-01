@@ -21,6 +21,9 @@ object Core {
         /** How Bluetooth is, as JSON, and [blueCall] a paired device. See [Bluetooth]. */
         fun blue(): String
         fun blueCall(addr: String): String
+
+        /** The batteries here, as JSON. See [Batteries]. */
+        fun power(): String
         fun mute(on: Boolean)
 
         /** A new file for a recording: its descriptor, a space, and the place to show. Nothing if there is none. */

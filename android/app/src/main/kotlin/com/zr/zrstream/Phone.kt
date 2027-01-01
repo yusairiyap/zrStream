@@ -109,6 +109,8 @@ class Phone(private val app: Context) : Core.Host {
 
     override fun blue() = Bluetooth.look(app)
 
+    override fun power() = json.encodeToString(Power.serializer(), Batteries.look(app))
+
     override fun blueCall(addr: String) = Bluetooth.call(app, addr)
 
     /** Files that are being written to. */

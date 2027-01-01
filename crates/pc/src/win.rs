@@ -12,8 +12,8 @@ use windows_sys::Win32::Networking::WinHttp::*;
 use windows_sys::Win32::Networking::WinSock::{AF_INET, SOCKADDR_IN};
 use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::System::Power::{
-    GetPwrCapabilities, POWER_PLATFORM_ROLE_V2, PlatformRoleMobile, PlatformRoleSlate,
-    PlatformRoleUnspecified, PowerDeterminePlatformRoleEx, SYSTEM_POWER_CAPABILITIES,
+    GetPwrCapabilities, GetSystemPowerStatus, POWER_PLATFORM_ROLE_V2, PlatformRoleMobile, PlatformRoleSlate,
+    PlatformRoleUnspecified, PowerDeterminePlatformRoleEx, SYSTEM_POWER_CAPABILITIES, SYSTEM_POWER_STATUS,
 };
 use windows_sys::Win32::System::Registry::{
     HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW,
@@ -23,6 +23,7 @@ use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::Shell::{FOLDERID_Music, SHGetKnownFolderPath};
 use windows_sys::w;
+use zrstream_core::model::Battery;
 use zrstream_core::wire::MediaKey;
 
 /// A battery says little: one that only bridges a power cut looks the same. What the computer was
@@ -37,6 +38,21 @@ pub fn laptop() -> bool {
         let mut can: SYSTEM_POWER_CAPABILITIES = std::mem::zeroed();
         GetPwrCapabilities(&mut can) && can.LidPresent
     }
+}
+
+/// How full the battery is, of what has one to be carried around with.
+pub fn battery() -> Option<Battery> {
+    if !laptop() {
+        return None;
+    }
+    // SAFETY: a plain call, with a place to write that is valid if empty.
+    let s = unsafe {
+        let mut s: SYSTEM_POWER_STATUS = std::mem::zeroed();
+        (GetSystemPowerStatus(&mut s) != 0).then_some(s)?
+    };
+    // 255 is not known. It counts as charging when plugged in, as full ones do on phones.
+    (s.BatteryLifePercent <= 100)
+        .then_some(Battery { percent: s.BatteryLifePercent, charging: s.ACLineStatus == 1 })
 }
 
 /// As if the key on a keyboard was pressed, so it reaches whatever plays.

@@ -337,3 +337,48 @@ mod tests {
         }
     }
 }
+
+/// How full a battery is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Battery {
+    pub percent: u8,
+    pub charging: bool,
+}
+
+/// What a device is heard through, such as earbuds.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Worn {
+    pub name: String,
+    /// Not all of them say so.
+    pub percent: Option<u8>,
+}
+
+/// The batteries of a device: its own, and those of what is connected to it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Power {
+    pub battery: Option<Battery>,
+    pub worn: Vec<Worn>,
+}
+
+impl Power {
+    /// It may come from anyone, and has to fit the screen.
+    pub fn sane(mut self) -> Self {
+        if let Some(b) = &mut self.battery {
+            b.percent = b.percent.min(100);
+        }
+        self.worn.retain(|w| !w.name.trim().is_empty());
+        self.worn.truncate(3);
+        for w in &mut self.worn {
+            w.name = w.name.trim().chars().take(40).collect();
+            w.percent = w.percent.filter(|p| *p <= 100);
+        }
+        self
+    }
+
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}

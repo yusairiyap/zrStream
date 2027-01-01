@@ -71,6 +71,8 @@ pub struct Config {
     pub friends: Vec<Friend>,
     /// Ask once a day whether there is a newer version.
     pub updates: bool,
+    /// Devices show each other how full their batteries are, and those of earbuds.
+    pub batteries: bool,
     /// The one the person was told about.
     pub told: String,
     /// Belongs to the apps: colours, motion and so on.
@@ -99,6 +101,7 @@ impl Default for Config {
             port: crate::wire::PORT,
             friends: vec![],
             updates: true,
+            batteries: true,
             told: String::new(),
             look: BTreeMap::new(),
         }

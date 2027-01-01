@@ -4,7 +4,7 @@ use crate::blue::{Outbox, Pace, Stream, Tally};
 use crate::clock::{ClockSync, now_us};
 use crate::crypt::{Line, TAG};
 use crate::dsp::SoundConfig;
-use crate::model::{Flow, Kind, Source, Tuning};
+use crate::model::{Flow, Kind, Power, Source, Tuning};
 use crate::playout::{Packet, Shared};
 use crate::record::Tap;
 use crate::send::Tx;
@@ -152,6 +152,7 @@ pub struct Link {
     pub their_volume: Mutex<Option<f32>>,
     /// Their equaliser and so on. None from older versions.
     pub their_sound: Mutex<Option<SoundConfig>>,
+    pub their_power: Mutex<Power>,
     /// A speaker or microphone does not open. Tried again from time to time: this counts the seconds.
     pub stuck: AtomicU32,
     /// The other side was told of a reason for silence, and has to hear when it is over.
@@ -221,6 +222,7 @@ impl Link {
             mine: Mutex::default(),
             their_volume: Mutex::default(),
             their_sound: Mutex::default(),
+            their_power: Mutex::default(),
             stuck: AtomicU32::new(0),
             told: AtomicBool::new(false),
             trouble: Mutex::default(),

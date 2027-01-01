@@ -86,11 +86,22 @@ data class Config(
     val speaker: String? = null, val microphone: String? = null, val capture: String? = null,
     val micSpeaker: String? = null, val muteHere: Boolean = false, val muteAfter: Boolean = false, val visible: Boolean = true,
     val reconnect: Boolean = true, val port: Int = 47801, val friends: List<Friend> = emptyList(),
-    val updates: Boolean = true, val told: String = "",
+    val updates: Boolean = true, val batteries: Boolean = true, val told: String = "",
     val look: Map<String, JsonElement> = emptyMap(),
 )
 
-@Serializable data class Me(val id: String = "", val name: String = "", val kind: Kind = Kind.PHONE, val laptop: Boolean = false, val port: Int = 0, val link: String = "")
+@Serializable data class Battery(val percent: Int = 0, val charging: Boolean = false)
+
+/** What a device is heard through, such as earbuds. Not all of them say how full they are. */
+@Serializable data class Worn(val name: String = "", val percent: Int? = null)
+
+/** The batteries of a device: its own, and those of what is connected to it. */
+@Serializable
+data class Power(val battery: Battery? = null, val worn: List<Worn> = emptyList()) {
+    val none get() = battery == null && worn.isEmpty()
+}
+
+@Serializable data class Me(val id: String = "", val name: String = "", val kind: Kind = Kind.PHONE, val laptop: Boolean = false, val power: Power = Power(), val port: Int = 0, val link: String = "")
 
 @Serializable data class Net(val name: String, val ip: String, val mask: String = "", val road: Road = Road.WIFI)
 
@@ -115,7 +126,7 @@ data class LinkView(
     val peer: String, val name: String, val kind: Kind = Kind.PC, val laptop: Boolean = false, val os: String = "", val road: Road = Road.WIFI,
     val addr: String = "", val inline: Boolean = false, val seconds: Long = 0, val give: LaneView? = null,
     val take: LaneView? = null, val paused: Boolean = false, val rttMs: Float = 0f, val volume: Float = 1f,
-    val theirVolume: Float? = null, val theirSound: SoundConfig? = null, val trouble: String? = null, val past: List<Float> = emptyList(),
+    val theirVolume: Float? = null, val theirSound: SoundConfig? = null, val power: Power = Power(), val trouble: String? = null, val past: List<Float> = emptyList(),
     /** Seconds of it that are in a file by now, if it is recorded. */
     val recording: Int? = null, val recorded: Boolean = false,
 ) {
@@ -177,7 +188,7 @@ data class Snapshot(
 /** What may stand with the delay in the floating numbers. */
 @Serializable
 enum class Part(val title: String) {
-    PRESET("Preset"), GLITCHES("Dropouts"), HELD("Held back"), JITTER("Jitter"), LOST("Lost"), RATE("Traffic"), NAME("Device"), GRAPH("Graph")
+    PRESET("Preset"), GLITCHES("Dropouts"), HELD("Held back"), JITTER("Jitter"), LOST("Lost"), RATE("Traffic"), NAME("Device"), BATTERY("Battery"), GRAPH("Graph")
 }
 
 /** What colour the delay has. By itself it says how long it is. */

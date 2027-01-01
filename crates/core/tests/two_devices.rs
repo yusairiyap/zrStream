@@ -11,7 +11,7 @@ use zrstream_core::blue::{Blue, Paired, Radio};
 use zrstream_core::engine::{Command, Engine, LinkView, Snapshot};
 use zrstream_core::find::Road;
 use zrstream_core::host::{Ear, Enter, Host, MakeListen, MakeRender, NeedsYes, Running};
-use zrstream_core::model::{Codec, Kind, Source, Way};
+use zrstream_core::model::{Battery, Codec, Kind, Power, Source, Way, Worn};
 use zrstream_core::wire::MediaKey;
 
 #[derive(Default)]
@@ -32,6 +32,8 @@ struct Room {
     recorded: Mutex<Vec<String>>,
     /// The kilobytes a second that go through its Bluetooth. 0 is off.
     blue: AtomicU32,
+    /// In percent. 0 is none.
+    battery: AtomicU32,
     /// What GitHub would say.
     news: Mutex<Option<String>>,
 }
@@ -155,6 +157,14 @@ impl Host for Fake {
         through(b, a, self.0.clone());
         enter(theirs.into(), self.1.into());
         Ok(ours.into())
+    }
+    fn power(&self) -> Power {
+        let percent = self.0.battery.load(Relaxed) as u8;
+        if percent == 0 {
+            return Power::default();
+        }
+        let worn = Worn { name: "Earbuds".into(), percent: Some(percent / 2) };
+        Power { battery: Some(Battery { percent, charging: false }), worn: vec![worn] }
     }
     fn key(&self, k: MediaKey) {
         self.0.keys.lock().unwrap().push(k);
@@ -493,6 +503,28 @@ fn a_change_on_one_device_shows_on_the_other() {
     assert!(!pc.e.config().sound.mono);
     phone.e.edit(|c| c.sound.balance = 0.5);
     wait("the balance", &pc, |s| (link(s)?.their_sound?.balance == 0.5).then_some(()));
+}
+
+#[test]
+fn each_shows_how_full_the_other_is() {
+    let (pc, phone) = (device("pc", Kind::Pc, 41_834), device("phone", Kind::Phone, 41_834));
+    phone.room.battery.store(80, Relaxed);
+    let at = pc.e.snapshot().me.link.replace("?h=", "?h=127.0.0.1,");
+    phone.e.send(Command::Open { at, way: LISTEN });
+    phone.e.send(Command::Watch { on: true });
+    let power = |s: &Snapshot| link(s).map(|l| l.power);
+    let p = wait("its battery", &pc, |s| power(s).filter(|p| p.battery.is_some()));
+    assert_eq!((p.battery.unwrap().percent, &*p.worn[0].name, p.worn[0].percent), (80, "Earbuds", Some(40)));
+    // This one has none, and says so to nobody.
+    assert!(power(&phone.e.snapshot()).unwrap().is_empty());
+    phone.room.battery.store(79, Relaxed);
+    wait("less of it", &pc, |s| power(s)?.battery.filter(|b| b.percent == 79));
+    phone.e.edit(|c| c.batteries = false);
+    wait("no more word of it", &pc, |s| power(s)?.is_empty().then_some(()));
+    phone.e.edit(|c| c.batteries = true);
+    wait("its battery again", &pc, |s| power(s)?.battery);
+    pc.e.edit(|c| c.batteries = false);
+    wait("nothing", &pc, |s| power(s)?.is_empty().then_some(()));
 }
 
 #[test]

@@ -20,7 +20,7 @@ use zrstream_core::engine::Engine;
 use zrstream_core::host::{
     Busy, Devices, Ear, Enter, Host, Listen, MakeListen, MakeRender, NeedsYes, Running,
 };
-use zrstream_core::model::{Kind, PRESETS};
+use zrstream_core::model::{Kind, PRESETS, Power};
 use zrstream_core::wire::MediaKey;
 
 static ENGINE: OnceLock<Arc<Engine>> = OnceLock::new();
@@ -165,6 +165,10 @@ impl Host for Android {
         let mut paired: Vec<_> = s.paired.into_iter().filter_map(|(a, n, c)| Paired::new(a, n, c)).collect();
         paired.sort_by(|a, b| a.name.cmp(&b.name));
         Blue { radio: s.radio, paired }
+    }
+
+    fn power(&self) -> Power {
+        serde_json::from_str(&self.0.ask("power")).unwrap_or_default()
     }
 
     fn blue_door(&self, enter: Enter) {
