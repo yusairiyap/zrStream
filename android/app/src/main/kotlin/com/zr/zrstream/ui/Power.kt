@@ -72,14 +72,14 @@ private fun Batteries(p: Power, icon: ImageVector) {
                 }
                 drawPath(path, line, style = Stroke(1.5f.dp.toPx()))
             }.padding(start = 24.dp)
-            Row(
+            // Below each other, or there would be no room for the name.
+            Column(
                 Modifier.fillMaxWidth().then(hook).clip(RoundedCornerShape(12.dp)).background(tint(c.surfaceContainerHighest)).padding(horizontal = 8.dp, vertical = 6.dp),
-                Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
+                Arrangement.spacedBy(3.dp),
             ) {
-                Icon(Icons.Rounded.Headphones, null, Modifier.size(16.dp), c.onSurfaceVariant)
-                // Below each other, or there would be no room for the name.
-                Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
-                    Text(w.name, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(w.name, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Headphones, null, Modifier.size(16.dp), c.onSurfaceVariant)
                     if (w.percent != null) Full(w.percent, false)
                 }
             }
