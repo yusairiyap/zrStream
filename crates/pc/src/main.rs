@@ -102,6 +102,7 @@ icon_assets!(
         PanelLeftClose,
         PanelLeftOpen,
         Pause,
+        Percent,
         PictureInPicture2,
         Play,
         Power,

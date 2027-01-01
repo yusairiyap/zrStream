@@ -36,7 +36,6 @@ import com.zr.zrstream.mine
 /** Sound without any network, to or from a device that Android is paired with. */
 @Composable
 fun OverBluetooth(gate: Gate) {
-    val context = LocalContext.current
     val blue = Hub.snap.blue
     val on = blue.radio == Radio.ON
     val line = when (blue.radio) {
@@ -51,13 +50,21 @@ fun OverBluetooth(gate: Gate) {
         when (blue.radio) {
             Radio.NONE -> Unit
             Radio.OFF -> FilledTonalButton({ gate.bluetooth() }) { ButtonFace(Icons.Rounded.Bluetooth, "Turn it on") }
-            Radio.ASK -> FilledTonalButton({
-                gate.ask(Bluetooth.need) {
-                    // Android asks twice at most, and then says no by itself.
-                    if (!Bluetooth.allowed(context)) Talk.say("Allow \u201cNearby devices\u201d for zrStream in Android's settings")
-                }
-            }) { ButtonFace(Icons.Rounded.Check, "Allow") }
+            Radio.ASK -> FilledTonalButton(gate.nearby() ?: {}) { ButtonFace(Icons.Rounded.Check, "Allow") }
             Radio.ON -> FilledTonalButton({ gate.bluetooth() }) { ButtonFace(Icons.Rounded.Add, "Pair another one") }
+        }
+    }
+}
+
+/** How to let Android allow what Bluetooth needs, or nothing if it does already. */
+@Composable
+fun Gate.nearby(): (() -> Unit)? {
+    val app = LocalContext.current
+    if (Hub.snap.blue.radio != Radio.ASK) return null
+    return {
+        ask(Bluetooth.need) {
+            // Android asks twice at most, and then says no by itself.
+            if (!Bluetooth.allowed(app)) Talk.say("Allow \u201cNearby devices\u201d for zrStream in Android's settings")
         }
     }
 }

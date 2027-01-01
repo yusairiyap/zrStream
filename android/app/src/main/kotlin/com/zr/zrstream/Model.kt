@@ -191,6 +191,12 @@ enum class Part(val title: String) {
     PRESET("Preset"), GLITCHES("Dropouts"), HELD("Held back"), JITTER("Jitter"), LOST("Lost"), RATE("Traffic"), NAME("Device"), BATTERY("Battery"), GRAPH("Graph")
 }
 
+/** How a battery is shown in the floating numbers. */
+@Serializable enum class Cells { BOTH, PERCENT, ICON }
+
+/** Whose battery: the other device's, of the earbuds on it, this one's, and of the earbuds here. */
+@Serializable enum class Whose { THERE, WORN, HERE, MINE }
+
 /** What colour the delay has. By itself it says how long it is. */
 @Serializable enum class Tint { DELAY, ACCENT, WHITE }
 
@@ -207,6 +213,8 @@ data class Floating(
     /** All in one line. */
     val flat: Boolean = false,
     val parts: List<Part> = emptyList(),
+    val cells: Cells = Cells.BOTH,
+    val whose: List<Whose> = listOf(Whose.THERE, Whose.WORN, Whose.MINE),
     /** The presets to go through with a tap. */
     val quick: List<String> = listOf("auto", "game", "hifi", "solid"),
     /** Touches are for the app below. */

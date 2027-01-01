@@ -252,14 +252,44 @@ class ScreensTest {
         Hub.snap = s.copy(links = listOf(l))
         page(Page.HOME, Level.BASIC, "batteries")
         for (t in listOf("71%", "82%", "Galaxy Buds3 Pro", "64%")) rule.onNodeWithText(t).assertExists()
-        assertEquals(listOf("Laptop" to "71 %", "Galaxy Buds3 Pro" to "64 %"), batteries(l, Hub.me.power))
-        fun floating(l: LinkView) = Floating(parts = listOf(Part.BATTERY)).say(l, 0, false, "Auto", false).lines
-        assertEquals("71 %", floating(l).first().second)
+        fun floating(l: LinkView, f: Floating = Floating()) = f.copy(parts = listOf(Part.BATTERY)).say(l, 0, false, "Auto", false).lines
+        val laptop = SaidLine("Laptop", "71 %", Battery(71, true))
+        assertEquals(listOf(laptop, SaidLine("Galaxy Buds3 Pro", "64 %", Battery(64))), floating(l))
+        assertEquals(listOf(laptop.copy(value = "")), floating(l, Floating(cells = Cells.ICON, whose = listOf(Whose.THERE))))
+        assertEquals(listOf(SaidLine("This phone", "82 %")), floating(l, Floating(cells = Cells.PERCENT, whose = listOf(Whose.HERE))))
         // Nothing known is said as such.
         Hub.snap = s.copy(links = listOf(l.copy(power = Power())), me = s.me.copy(power = Power()))
         rule.waitForIdle()
         rule.onNodeWithText("82%").assertDoesNotExist()
-        assertEquals(listOf("Battery" to "\u2013"), floating(Hub.snap.links.first()))
+        assertEquals(listOf(SaidLine("Battery", "\u2013")), floating(Hub.snap.links.first()))
+    }
+
+    /** Android has to allow it first, and Home says so until then. */
+    @Robo(qualifiers = "w1280dp-h800dp-land-xhdpi")
+    @Test fun batteryOfEarbudsNeedsAYes() {
+        val s = connected()
+        val me = s.me.copy(name = "Galaxy Tab", kind = Kind.TABLET, power = Power(Battery(85), listOf(Worn("Xtreme Pro 8"))))
+        val l = s.links.first().copy(laptop = true, power = Power(Battery(75, true)))
+        Hub.snap = s.copy(me = me, links = listOf(l), blue = Blue(Radio.ASK))
+        page(Page.HOME, Level.POWER, "tablet-batteries") { copy(mood = Mood.DARK) }
+        rule.onNodeWithText("Tap to show", substring = true).assertExists()
+        rule.onNodeWithText("Charging").assertExists()
+        noPhone()
+        Hub.snap = Hub.snap.copy(blue = Blue(Radio.ON))
+        rule.waitForIdle()
+        rule.onNodeWithText("Tap to show", substring = true).assertDoesNotExist()
+    }
+
+    /** Which batteries, and what they look like. */
+    @Test fun floatingBatteries() {
+        look(Level.MORE) { copy(welcomed = true, motion = false, floating = Floating(on = true, parts = listOf(Part.BATTERY))) }
+        Hub.mayFloat = true
+        rule.setContent { App(Gate.Open, Page.SETTINGS) }
+        rule.onNodeWithText("Quick presets").performScrollTo()
+        shot("floating-battery")
+        rule.onNodeWithText("Percent").performScrollTo().performClick()
+        rule.onNodeWithText("Its earbuds").performScrollTo().performClick()
+        assertEquals(Cells.PERCENT to listOf(Whose.THERE, Whose.MINE), Hub.look.floating.run { cells to whose })
     }
 
     /** A tap goes round the presets that were chosen for it. */

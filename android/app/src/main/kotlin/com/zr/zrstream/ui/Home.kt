@@ -169,7 +169,7 @@ fun iconOf(p: Part) = when (p) {
 @Composable
 fun Home(gate: Gate) {
     val link = Hub.link
-    Pane(modifier = Modifier.layoutId(ACROSS)) { Stage(high = if (LocalWide.current) 250.dp else 172.dp) }
+    Pane(modifier = Modifier.layoutId(ACROSS)) { Stage(high = if (LocalWide.current) 250.dp else 172.dp, gate = gate) }
     // At the top until something is connected, and it moves there and back in one piece.
     val devices = remember { movableContentOf { Devices(gate) } }
     if (link == null) devices()

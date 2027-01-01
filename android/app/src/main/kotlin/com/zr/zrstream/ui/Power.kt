@@ -2,8 +2,9 @@ package com.zr.zrstream.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -30,61 +31,80 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.zr.zrstream.Power
+import com.zr.zrstream.Worn
 
-/** The batteries of two devices beside each other, each below its own in the picture. */
+/**
+ * The battery of one device, and within it what it is heard through, with theirs. [ask]: Android has
+ * to allow it first, and this is how.
+ */
 @Composable
-fun Batteries(left: Power, leftIcon: ImageVector, right: Power, rightIcon: ImageVector) =
-    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp), Alignment.Top) {
-        for ((p, icon) in listOf(left to leftIcon, right to rightIcon)) {
-            Box(Modifier.weight(1f), Alignment.TopCenter) { if (!p.none) Batteries(p, icon) }
+fun Batteries(p: Power, icon: ImageVector, ask: (() -> Unit)? = null) {
+    val c = MaterialTheme.colorScheme
+    if (p.none) return Spacer(Modifier)
+    BoxWithConstraints(Modifier.padding(top = 10.dp).widthIn(max = 220.dp)) {
+        val roomy = maxWidth >= 200.dp
+        Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(tint(c.surfaceContainerHigh)).padding(6.dp),
+            Arrangement.spacedBy(6.dp),
+        ) {
+            if (p.battery != null) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+                    Icon(icon, null, Modifier.size(16.dp), c.onSurfaceVariant)
+                    val words = if (p.battery.charging) "Charging" else "Battery"
+                    Text(if (roomy) words else "", Modifier.weight(1f), c.onSurfaceVariant, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                    Full(p.battery.percent, p.battery.charging)
+                }
+            }
+            for (w in p.worn) Hanging(w, p.battery != null, roomy, ask.takeIf { w.percent == null })
         }
     }
+}
 
-/** The battery of one device, and within it what it is heard through, with theirs. */
+/** What someone wears, hanging on the device above if its battery is [below] that. */
 @Composable
-private fun Batteries(p: Power, icon: ImageVector) {
+private fun Hanging(w: Worn, below: Boolean, roomy: Boolean, ask: (() -> Unit)?) {
     val c = MaterialTheme.colorScheme
     Column(
-        Modifier.widthIn(max = 220.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(tint(c.surfaceContainerHigh)).padding(6.dp),
-        Arrangement.spacedBy(6.dp),
+        Modifier.fillMaxWidth().then(if (below) Modifier.hangs(15.dp, 24.dp) else Modifier).clip(RoundedCornerShape(12.dp))
+            .background(tint(c.surfaceContainerHighest)).then(if (ask != null) Modifier.clickable(onClick = ask) else Modifier)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        Arrangement.spacedBy(3.dp),
     ) {
-        if (p.battery != null) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
-                Icon(icon, null, Modifier.size(16.dp), c.onSurfaceVariant)
-                Spacer(Modifier.weight(1f))
-                Full(p.battery.percent, p.battery.charging)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (roomy || w.percent == null) Icon(Icons.Rounded.Headphones, null, Modifier.size(16.dp), c.onSurfaceVariant)
+            Text(w.name, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (roomy && w.percent != null) Full(w.percent, false)
+        }
+        // Below each other, or there would be no room for the name.
+        if (!roomy && w.percent != null) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Headphones, null, Modifier.size(16.dp), c.onSurfaceVariant)
+                Full(w.percent, false)
             }
         }
-        for (w in p.worn) {
-            val line = c.outline.copy(alpha = 0.6f)
-            // A line from the device to what hangs on it.
-            val hook = if (p.battery == null) Modifier else Modifier.drawBehind {
-                val x = 15.dp.toPx()
-                val y = size.height / 2
-                val r = 6.dp.toPx()
-                val path = Path().apply {
-                    moveTo(x, -6.dp.toPx())
-                    lineTo(x, y - r)
-                    quadraticTo(x, y, x + r, y)
-                    lineTo(24.dp.toPx(), y)
-                }
-                drawPath(path, line, style = Stroke(1.5f.dp.toPx()))
-            }.padding(start = 24.dp)
-            // Below each other, or there would be no room for the name.
-            Column(
-                Modifier.fillMaxWidth().then(hook).clip(RoundedCornerShape(12.dp)).background(tint(c.surfaceContainerHighest)).padding(horizontal = 8.dp, vertical = 6.dp),
-                Arrangement.spacedBy(3.dp),
-            ) {
-                Text(w.name, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Headphones, null, Modifier.size(16.dp), c.onSurfaceVariant)
-                    if (w.percent != null) Full(w.percent, false)
-                }
-            }
-        }
+        if (ask != null) Text("Tap to show its battery. Android asks for \u201cNearby devices\u201d", style = MaterialTheme.typography.labelSmall, color = c.primary)
     }
+}
+
+/** Moved in by [to], with a line at [x] from what it belongs to above. */
+@Composable
+fun Modifier.hangs(x: Dp, to: Dp): Modifier {
+    val color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
+    return drawBehind {
+        val (left, right) = x.toPx() to to.toPx()
+        val y = size.height / 2
+        val r = 6.dp.toPx()
+        val path = Path().apply {
+            moveTo(left, -6.dp.toPx())
+            lineTo(left, y - r)
+            quadraticTo(left, y, left + r, y)
+            lineTo(right, y)
+        }
+        drawPath(path, color, style = Stroke(1.5f.dp.toPx()))
+    }.padding(start = to)
 }
 
 /** A small battery, as full as the real one, and how full that is in words. */

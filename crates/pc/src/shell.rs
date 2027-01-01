@@ -14,6 +14,7 @@ use crate::ui::*;
 use gpui_kit::component::TitleBar;
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::progress::Progress;
+use std::cell::Cell;
 use std::time::Instant;
 use zrstream_core::blue::{Paired, Radio};
 use zrstream_core::dsp::BANDS;
@@ -100,6 +101,11 @@ pub struct Shell {
     pub qr: Option<(String, qrcode::QrCode)>,
     /// Which of the lines among the devices shows more.
     unfolded: Option<&'static str>,
+    /// While something is connected, the ways to connect are behind one line. Whether that is open,
+    /// how far it is, and how tall they are.
+    more: bool,
+    connect: Going,
+    pub tall: Rc<Cell<f32>>,
     /// How far the welcome is.
     pub step: usize,
     noticed: u32,
@@ -249,6 +255,9 @@ impl Shell {
             renaming: None,
             qr: None,
             unfolded: None,
+            more: false,
+            connect: Going::at(1.),
+            tall: Rc::default(),
             step: 0,
             noticed: 0,
             seconds: 10,
@@ -737,7 +746,8 @@ impl Shell {
             By::Cable => here.into_iter().filter(usb).collect(),
             By::Bluetooth => vec![],
         };
-        let none = by == By::Wifi && now.is_empty() && here.is_empty();
+        let linked = now.iter().any(|d| d.linked);
+        let none = by == By::Wifi && here.is_empty() && (linked || now.is_empty());
         let show = |d: &Found, cx: &App| {
             let key = |what: &str| SharedString::from(format!("{what}-{}", d.id));
             glide(key("place"), reveal(key("new"), div().w_full().child(self.device(d, cx)), cx), cx)
@@ -760,6 +770,55 @@ impl Shell {
             let address = self.by_address(cx);
             more.push(self.fold("address", IconName::Link, "By address".into(), address, cx));
         }
+        let (open, moving) = self.connect.now();
+        let all = (open > 0.).then(|| {
+            let tall = self.tall.clone();
+            let note = canvas(move |b, _, _| tall.set(b.size.height.into()), |_, _, _, _| ());
+            let all = v_flex()
+                .w_full()
+                .flex_none()
+                .gap_2()
+                .child(note.absolute().inset_0())
+                .child(self.ways(by, cx))
+                .children(here)
+                .when(none, |d| {
+                    d.child(
+                        h_flex()
+                            .px_3()
+                            .py_2()
+                            .gap_3()
+                            .text_xs()
+                            .text_color(k.muted)
+                            .child(icon(IconName::Radar).size(rems(1.1)).text_color(k.accent))
+                            .child(div().flex_1().min_w_0().child("Looking for devices…")),
+                    )
+                })
+                .child(reveal(("steps", by as usize), steps, cx))
+                .children(more);
+            // As much of it as there is room for by now.
+            div()
+                .w_full()
+                .flex_none()
+                .child(all)
+                .when(moving, |d| d.h(px(self.tall.get() * open)).overflow_hidden().opacity(open))
+        });
+        let head = h_flex()
+            .id("connect-more")
+            .p_3()
+            .gap_3()
+            .rounded(px(16.))
+            .bg(k.surface)
+            .cursor_pointer()
+            .text_color(k.muted)
+            .hover(|d| d.text_color(k.text))
+            .child(icon(IconName::Plus).size(rems(1.)))
+            .child(div().flex_1().min_w_0().text_sm().truncate().child("Connect more"))
+            .child(icon(if self.more { IconName::ChevronUp } else { IconName::ChevronDown }).size(rems(1.)))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.more = !this.more;
+                cx.notify();
+            }))
+            .test_support();
         v_flex()
             .id("devices")
             .gap_2()
@@ -771,22 +830,8 @@ impl Shell {
                 }
             })
             .children(now)
-            .child(self.ways(by, cx))
-            .children(here)
-            .when(none, |d| {
-                d.child(
-                    h_flex()
-                        .px_3()
-                        .py_2()
-                        .gap_3()
-                        .text_xs()
-                        .text_color(k.muted)
-                        .child(icon(IconName::Radar).size(rems(1.1)).text_color(k.accent))
-                        .child(div().flex_1().min_w_0().child("Looking for devices…")),
-                )
-            })
-            .child(reveal(("steps", by as usize), steps, cx))
-            .children(more)
+            .when(linked, |d| d.child(reveal("connect-in", div().w_full().child(head), cx)))
+            .children(all)
     }
 
     // ---- Home
@@ -2590,6 +2635,19 @@ impl Shell {
                 Rc::new(move |f| float::flip(&mut f.parts, id)),
             )
         });
+        let whose: Vec<_> = float::WHOSE
+            .into_iter()
+            .map(|id| {
+                let (i, name) = match id {
+                    "there" => (IconName::Smartphone, their("The phone", cx)),
+                    "worn" => (IconName::Headphones, "Its earbuds".into()),
+                    _ => (own_icon(cx), "This PC".into()),
+                };
+                let on = f.whose.iter().any(|w| w == id);
+                let set: Set = Rc::new(move |f| float::flip(&mut f.whose, id));
+                chip(format!("whose-{id}"), Some(i), name, on, set)
+            })
+            .collect();
         let quick: Vec<_> = float::presets(config(cx))
             .into_iter()
             .map(|(id, name)| {
@@ -2635,6 +2693,32 @@ impl Shell {
             ))
             .when(lv >= Level::More, |d| {
                 d.child(several(IconName::ListChecks, "Also show", "", parts.into()))
+                    .when(f.has("battery"), |d| {
+                        let rows = v_flex()
+                            .gap_3()
+                            .child(several(IconName::BatteryMedium, "Batteries of", "", whose))
+                            .child(row(
+                                IconName::BatteryCharging,
+                                "Battery as",
+                                "",
+                                segmented(
+                                    "float-cells",
+                                    float::CELLS.map(|(c, n)| {
+                                        let i = match c {
+                                            float::Cells::Both => IconName::BatteryCharging,
+                                            float::Cells::Percent => IconName::Percent,
+                                            float::Cells::Icon => IconName::BatteryMedium,
+                                        };
+                                        faced((c, i, n))
+                                    }),
+                                    f.cells,
+                                    cx,
+                                    |v, _, cx| edit_look(cx, |l| l.float.cells = v),
+                                ),
+                                cx,
+                            ));
+                        d.child(reveal("float-battery", rows, cx))
+                    })
                     .child(several(
                         IconName::Zap,
                         "Quick presets",
@@ -3287,6 +3371,14 @@ impl Render for Shell {
             window.request_animation_frame();
         }
         self.room = room.fit(wide, pane);
+        // Out of the way once something is connected, and back when nothing is.
+        let alone = !self.hub.read(cx).snap.devices.iter().any(|d| d.linked);
+        self.more &= !alone;
+        let to = (alone || self.more) as u8 as f32;
+        self.connect = if look(cx).animations { self.connect.towards(to) } else { Going::at(to) };
+        if self.connect.now().1 {
+            window.request_animation_frame();
+        }
         let room = self.room;
         self.stage.update(cx, |s, _| {
             let pad = if room.narrow { 1.5 } else { 2.5 };

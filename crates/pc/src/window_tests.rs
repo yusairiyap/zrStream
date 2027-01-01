@@ -349,9 +349,17 @@ fn batteries_are_shown_below_the_devices(cx: &mut TestAppContext) {
     let empty = |s: &Snapshot| s.links.first().is_some_and(|l| l.power.is_empty());
     refreshed(cx, |s| !s.links.is_empty() && !empty(s));
     assert!(worn(cx));
-    let said = cx.read(|cx| crate::float::batteries(&hub(cx).read(cx).snap.links[0]));
-    let line = |a: &str, b: &str| (a.to_owned(), b.to_owned());
-    assert_eq!(said, [line("Phone", "82 %"), line("Galaxy Buds3 Pro", "64 %")]);
+    let lines = |whose: &[&str], cx: &mut TestAppContext| {
+        let whose = whose.iter().map(|w| w.to_string()).collect();
+        let f = crate::float::Float { whose, ..Default::default() };
+        cx.read(|cx| {
+            let s = &hub(cx).read(cx).snap;
+            crate::float::batteries(&f, &s.links[0], &s.me.power).len()
+        })
+    };
+    // This computer has none.
+    assert_eq!(["there", "worn", "here"].map(|w| lines(&[w], cx)), [1, 1, 0]);
+    assert_eq!((lines(&["there", "worn"], cx), lines(&[], cx)), (2, 0));
     cx.update(|cx| hub::edit(cx, |c| c.batteries = false));
     refreshed(cx, empty);
     assert!(!worn(cx));
@@ -473,6 +481,13 @@ fn without_motion_there_is_nothing_to_draw_sound_as(cx: &mut TestAppContext) {
     assert_eq!(pick(2, cx), Visual::Bars, "kept for when motion is on again");
 }
 
+/// Waits until what moves is where it goes.
+fn settled(w: gpui_kit::AnyWindowHandle, cx: &mut TestAppContext) {
+    cx.update_window(w, |_, window, cx| window.render_frame(cx)).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(350));
+    cx.update_window(w, |_, window, cx| window.render_frame(cx)).unwrap();
+}
+
 /// As if Windows was paired with these.
 fn paired(radio: Radio, names: &[&str], cx: &mut TestAppContext) {
     let one = |(i, n): (usize, &&str)| Paired {
@@ -521,6 +536,31 @@ fn each_way_to_connect_has_its_own_steps(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_ways_to_connect_make_room_once_one_is_used(cx: &mut TestAppContext) {
+    let (w, shell) = open("more", cx);
+    let there = |id: &'static str, cx: &mut TestAppContext| {
+        let find = |window: &mut gpui_kit::Window| window.try_find(id).is_some();
+        cx.update_window(w, |_, window, cx| (window.render_frame(cx), find(window)).1).unwrap()
+    };
+    assert!(there("by-wifi", cx) && !there("connect-more", cx));
+    let phone = listener("more-phone", cx);
+    settled(w, cx);
+    assert!(!there("by-wifi", cx) && there("connect-more", cx));
+    // Still known, so that it opens as far as it needs.
+    cx.read(|cx| assert!(shell.read(cx).tall.get() > 200.));
+    click(w, "connect-more", cx);
+    settled(w, cx);
+    assert!(there("by-wifi", cx));
+    click(w, "connect-more", cx);
+    settled(w, cx);
+    assert!(!there("by-wifi", cx));
+    phone.shut();
+    refreshed(cx, |s| s.links.is_empty() && s.devices.iter().all(|d| !d.linked));
+    settled(w, cx);
+    assert!(there("by-wifi", cx) && !there("connect-more", cx));
+}
+
+#[gpui_kit::test]
 fn paired_devices_are_shown_and_called(cx: &mut TestAppContext) {
     let (w, _) = open("bluetooth", cx);
     paired(Radio::On, &["Pixel 10", "Galaxy Tab"], cx);
@@ -551,6 +591,8 @@ fn it_fits_any_size(cx: &mut TestAppContext) {
     enhanced(true, cx);
     tested(cx);
     paired(Radio::On, &["A phone with a name that is far too long for the pane it is in"], cx);
+    click(w, "connect-more", cx);
+    settled(w, cx);
     click(w, "by-bluetooth", cx);
     let mut seen = vec![];
     for (wide, high) in [(400., 460.), (640., 900.), (860., 560.), (1240., 840.), (1920., 1080.)] {
@@ -575,6 +617,7 @@ fn it_fits_any_size(cx: &mut TestAppContext) {
                 // The phone's earbuds, below it in the picture.
                 let b = cx.update_window(w, |_, window, _| window.find(("worn", 0usize)).bounds()).unwrap();
                 assert!(b.left() >= px(0.) && b.right() <= px(wide) && b.size.width > px(60.), "{b:?}");
+                inside("connect-more", cx);
                 for way in ["by-wifi", "by-bluetooth", "by-cable"] {
                     inside(way, cx);
                 }

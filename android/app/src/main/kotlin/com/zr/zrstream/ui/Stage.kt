@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.zr.zrstream.Core
+import com.zr.zrstream.Gate
 import com.zr.zrstream.Hub
 import com.zr.zrstream.Kind
 import com.zr.zrstream.LinkView
@@ -151,7 +152,7 @@ private fun rememberPulse(l: LinkView?, calling: Boolean, moves: Boolean, show: 
 
 /** The picture in the middle: the other device, this one, and the sound between them. With [show] it plays by itself. */
 @Composable
-fun Stage(modifier: Modifier = Modifier, high: Dp = 172.dp, show: Boolean = false) {
+fun Stage(modifier: Modifier = Modifier, high: Dp = 172.dp, show: Boolean = false, gate: Gate? = null) {
     val link = Hub.link
     val calling = Hub.calling
     val look = Hub.look
@@ -226,7 +227,10 @@ fun Stage(modifier: Modifier = Modifier, high: Dp = 172.dp, show: Boolean = fals
             }
             // Of this one only beside the other: alone, Android shows it anyway.
             Show(link?.takeIf { !show && !(it.power.none && me.power.none) }) { l ->
-                Box(Modifier.padding(top = 10.dp)) { Batteries(l.power, iconOf(l.kind, l.laptop), me.power, iconOf(me.kind)) }
+                Under(left.wide(high, span) / 2, span - mine.wide(high, span) / 2, span) {
+                    Box { Batteries(l.power, iconOf(l.kind, l.laptop)) }
+                    Box { Batteries(me.power, iconOf(me.kind), gate?.nearby()) }
+                }
             }
         }
     }
@@ -240,7 +244,7 @@ private fun Name(text: String) = Swap(text, at = Alignment.TopCenter) {
     )
 }
 
-/** Two names, each in the middle under its device, but never past the edge. */
+/** Two things, each in the middle under its device, but never past the edge. */
 @Composable
 private fun Under(left: Dp, right: Dp, span: Dp, content: @Composable () -> Unit) = Layout(content, Modifier.fillMaxWidth()) { all, room ->
     val most = room.maxWidth / 2 - 6.dp.roundToPx()

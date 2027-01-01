@@ -8,7 +8,7 @@ use crate::pane::{BAD, Canvas, GOOD, GREY, Ink, Pane, Rgb, Stand, Text, WARN, WH
 use crate::ui::*;
 use serde_json::{Value, json};
 use zrstream_core::engine::LinkView;
-use zrstream_core::model::{Kind, PRESETS};
+use zrstream_core::model::{Battery, Kind, PRESETS, Power};
 use zrstream_core::store::Config;
 
 /// Whether this system can do it. In tests the settings for it are there everywhere.
@@ -39,6 +39,22 @@ pub enum Tint {
 pub const TINTS: [(Tint, &str); 3] =
     [(Tint::Delay, "By delay"), (Tint::Accent, "Accent"), (Tint::White, "White")];
 
+/// How a battery is shown.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Cells {
+    #[default]
+    Both,
+    Percent,
+    Icon,
+}
+
+pub const CELLS: [(Cells, &str); 3] =
+    [(Cells::Both, "Both"), (Cells::Percent, "Percent"), (Cells::Icon, "Icon")];
+
+/// Whose battery: the other device's, those of its earbuds, and this one's. This computer knows
+/// nothing of what is worn on it.
+pub const WHOSE: [&str; 3] = ["there", "worn", "here"];
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Float {
     pub on: bool,
@@ -51,6 +67,9 @@ pub struct Float {
     /// All in one line.
     pub flat: bool,
     pub parts: Vec<String>,
+    pub cells: Cells,
+    /// Some of `WHOSE`.
+    pub whose: Vec<String>,
     /// The presets to go through with a key or a click.
     pub quick: Vec<String>,
     /// A click is for us and not for what is below.
@@ -72,6 +91,8 @@ impl Default for Float {
             tint: Tint::Delay,
             flat: false,
             parts: vec![],
+            cells: Cells::Both,
+            whose: ["there", "worn"].map(String::from).to_vec(),
             quick: QUICK.map(String::from).to_vec(),
             clicks: false,
         }
@@ -83,6 +104,7 @@ impl Float {
         json!({
             "on": self.on, "place": self.place, "size": self.size, "back": self.back,
             "tint": TINTS.iter().position(|t| t.0 == self.tint), "flat": self.flat, "parts": self.parts,
+            "cells": CELLS.iter().position(|c| c.0 == self.cells), "whose": self.whose,
             "quick": self.quick, "clicks": self.clicks,
         })
     }
@@ -99,6 +121,8 @@ impl Float {
             tint: TINTS.get(index("tint", 0)).map_or(d.tint, |t| t.0),
             flat: v["flat"].as_bool().unwrap_or(d.flat),
             parts: serde_json::from_value(v["parts"].clone()).unwrap_or_default(),
+            cells: CELLS.get(index("cells", 0)).map_or(d.cells, |c| c.0),
+            whose: serde_json::from_value(v["whose"].clone()).unwrap_or(d.whose),
             quick: serde_json::from_value(v["quick"].clone()).unwrap_or(d.quick),
             clicks: v["clicks"].as_bool().unwrap_or(d.clicks),
         }
@@ -142,6 +166,18 @@ pub fn next_preset(cx: &mut App) {
 
 // ---- What it says --------------------------------------------------------------------
 
+/// A name and what it is, as words, as a battery with how full it is and its colour, or as both.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Line {
+    name: String,
+    value: String,
+    cell: Option<(f32, Rgb)>,
+}
+
+fn plain(name: &str, value: impl Into<String>) -> Line {
+    Line { name: name.into(), value: value.into(), cell: None }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 struct Said {
     /// The delay, or nothing while no sound flows.
@@ -149,29 +185,52 @@ struct Said {
     color: Rgb,
     /// The sound had a hole just now.
     hole: bool,
-    lines: Vec<(String, String)>,
+    lines: Vec<Line>,
     graph: Vec<f32>,
 }
 
-/// The other device's battery, and those of what it is heard through, each by name.
-pub fn batteries(l: &LinkView) -> Vec<(String, String)> {
-    let own = l.power.battery.map(|b| {
-        let name = match l.kind {
-            Kind::Phone => "Phone",
-            Kind::Tablet => "Tablet",
-            Kind::Pc if l.laptop => "Laptop",
-            Kind::Pc => "PC",
+/// The batteries that were chosen, each by name.
+pub fn batteries(f: &Float, l: &LinkView, here: &Power) -> Vec<Line> {
+    let line = |name: String, b: Battery| {
+        let color = match b.percent {
+            _ if b.charging => GOOD,
+            0..=15 => BAD,
+            16..=30 => WARN,
+            _ => WHITE,
         };
-        (name.to_owned(), b.percent)
+        Line {
+            name,
+            value: if f.cells == Cells::Icon { String::new() } else { format!("{} %", b.percent) },
+            cell: (f.cells != Cells::Percent).then_some((b.percent as f32 / 100., color)),
+        }
+    };
+    let there = match l.kind {
+        Kind::Phone => "Phone",
+        Kind::Tablet => "Tablet",
+        Kind::Pc if l.laptop => "Laptop",
+        Kind::Pc => "PC",
+    };
+    let worn = l.power.worn.iter().filter_map(|w| {
+        Some((w.name.chars().take(18).collect(), Battery { percent: w.percent?, charging: false }))
     });
-    let worn =
-        l.power.worn.iter().filter_map(|w| Some((w.name.chars().take(18).collect::<String>(), w.percent?)));
-    own.into_iter().chain(worn).map(|(name, p)| (name, format!("{p} %"))).collect()
+    let has = |id: &str| f.whose.iter().any(|w| w == id);
+    let there = l.power.battery.filter(|_| has("there")).map(|b| (there.into(), b));
+    let here = here.battery.filter(|_| has("here")).map(|b| ("This PC".into(), b));
+    let all = there.into_iter().chain(worn.filter(|_| has("worn"))).chain(here);
+    all.map(|(name, b)| line(name, b)).collect()
 }
 
 /// `new` says that the preset was changed just now, which is told even to who does not want to see it
 /// all the time.
-fn say(f: &Float, l: Option<&LinkView>, accent: Rgb, hole: bool, preset: &str, new: bool) -> Said {
+fn say(
+    f: &Float,
+    l: Option<&LinkView>,
+    accent: Rgb,
+    hole: bool,
+    preset: &str,
+    new: bool,
+    here: &Power,
+) -> Said {
     let lane = l.and_then(|l| {
         l.take.as_ref().filter(|t| t.report.playing).or(l.give.as_ref()).or(l.take.as_ref()).map(|t| (l, t))
     });
@@ -202,9 +261,9 @@ fn say(f: &Float, l: Option<&LinkView>, accent: Rgb, hole: bool, preset: &str, n
         })
     };
     let line = |(id, name): &(&str, &str)| {
-        let some = l.filter(|_| *id == "battery").map(batteries).unwrap_or_default();
+        let some = l.filter(|_| *id == "battery").map(|l| batteries(f, l, here)).unwrap_or_default();
         match some.is_empty() {
-            true => vec![((*name).into(), text(id).unwrap_or("\u{2013}".into()))],
+            true => vec![plain(name, text(id).unwrap_or("\u{2013}".into()))],
             false => some,
         }
     };
@@ -229,6 +288,8 @@ struct Drawing {
     spot: Option<(f32, f32, f32)>,
     /// Where the graph is: left, top, width, height.
     graph: Option<(f32, f32, f32, f32)>,
+    /// Batteries: where, how full, and the colour of that.
+    cells: Vec<([f32; 4], f32, Rgb)>,
 }
 
 /// `wide` says how wide a text is: how large, whether bold, and the text. `z` is a point in dots.
@@ -244,6 +305,19 @@ fn lay(s: &Said, flat: bool, graph: bool, z: f32, wide: &dyn Fn(f32, bool, &str)
         d.texts.push(Text { at, size, bold, color, text: text.into() });
         wide(size, bold, text)
     };
+    // A battery stands before its number, and alone if there is none.
+    const CELL: (f32, f32) = (21., 10.);
+    let before = |l: &Line| match (l.cell, l.value.is_empty()) {
+        (None, _) => 0.,
+        (_, true) => CELL.0 * z,
+        _ => (CELL.0 + 5.) * z,
+    };
+    let mut cells = vec![];
+    let mut cell = |l: &Line, x: f32, y: f32| {
+        if let Some((full, c)) = l.cell {
+            cells.push(([x, y + 2.4 * z, CELL.0 * z, CELL.1 * z], full, c));
+        }
+    };
     let mut x = pad_x + 13. * z;
     let line = BIG * 1.2 * z;
     x += put((x, pad_y), BIG, true, s.color, &s.ms) + 4. * z;
@@ -251,10 +325,12 @@ fn lay(s: &Said, flat: bool, graph: bool, z: f32, wide: &dyn Fn(f32, bool, &str)
     let mut right = x;
     let mut y = pad_y + line;
     if flat {
-        for (name, value) in &s.lines {
+        for l in &s.lines {
             x += 14. * z;
-            x += put((x, pad_y + 11.6 * z), SMALL, false, GREY, name) + 5. * z;
-            x += put((x, pad_y + 11.6 * z), SMALL, true, WHITE, value);
+            x += put((x, pad_y + 11.6 * z), SMALL, false, GREY, &l.name) + 5. * z;
+            cell(l, x, pad_y + 11.6 * z);
+            x += before(l);
+            x += put((x, pad_y + 11.6 * z), SMALL, true, WHITE, &l.value);
         }
         if graph {
             x += 14. * z;
@@ -265,9 +341,9 @@ fn lay(s: &Said, flat: bool, graph: bool, z: f32, wide: &dyn Fn(f32, bool, &str)
     } else {
         // Names at the left, numbers at the right edge.
         let gap = 14. * z;
-        let need = |l: &(String, String)| {
-            let (a, b) = (wide(SMALL * z, false, &l.0), wide(SMALL * z, true, &l.1));
-            pad_x + a + gap + b
+        let need = |l: &Line| {
+            let (a, b) = (wide(SMALL * z, false, &l.name), wide(SMALL * z, true, &l.value));
+            pad_x + a + gap + before(l) + b
         };
         right = s.lines.iter().map(need).fold(right, f32::max);
         if graph {
@@ -276,9 +352,11 @@ fn lay(s: &Said, flat: bool, graph: bool, z: f32, wide: &dyn Fn(f32, bool, &str)
         if !s.lines.is_empty() {
             y += 2. * z;
         }
-        for (name, value) in &s.lines {
-            put((pad_x, y), SMALL, false, GREY, name);
-            put((right - wide(SMALL * z, true, value), y), SMALL, true, WHITE, value);
+        for l in &s.lines {
+            put((pad_x, y), SMALL, false, GREY, &l.name);
+            let at = right - wide(SMALL * z, true, &l.value);
+            cell(l, at - before(l), y);
+            put((at, y), SMALL, true, WHITE, &l.value);
             y += ROW * z;
         }
         if graph {
@@ -287,6 +365,7 @@ fn lay(s: &Said, flat: bool, graph: bool, z: f32, wide: &dyn Fn(f32, bool, &str)
             y += 24. * z;
         }
     }
+    d.cells = cells;
     d.spot = Some((pad_x + 4. * z, pad_y + line * 0.53, 4. * z));
     d.size = ((right + pad_x).ceil(), (y + pad_y).ceil());
     d
@@ -300,6 +379,7 @@ fn draw(d: &Drawing, s: &Said, back: f32, z: f32, ink: &mut dyn Ink) -> Canvas {
     if let Some(g) = d.graph {
         c.graph(g, &s.graph, s.color, 1.7 * z);
     }
+    d.cells.iter().for_each(|(at, full, color)| c.battery(*at, *full, *color));
     if let Some(p) = d.spot {
         c.spot(p, if s.hole { BAD } else { s.color });
     }
@@ -327,7 +407,7 @@ struct Live {
 
 /// Whether it says the same things, if with other numbers. If not, it may become narrower again.
 fn same_lines(a: &Said, b: &Said) -> bool {
-    a.lines.iter().map(|l| &l.0).eq(b.lines.iter().map(|l| &l.0))
+    a.lines.iter().map(|l| &l.name).eq(b.lines.iter().map(|l| &l.name))
 }
 
 fn put(pane: &mut Pane, s: &Said, f: &Float, wide: &mut f32, seen: f32) {
@@ -411,7 +491,7 @@ impl Live {
                 self.preset_at = (!first).then(Instant::now);
             }
             let new = self.preset_at.is_some_and(|t| t.elapsed() < WHILE);
-            let said = say(&f, link, accent, hole, &name, new);
+            let said = say(&f, link, accent, hole, &name, new, &h.snap.me.power);
             if self.now.as_ref().is_none_or(|n| n.1 != f || !same_lines(&n.0, &said)) {
                 self.wide = 0.;
             }
@@ -453,8 +533,8 @@ impl Live {
 #[cfg(windows)]
 pub fn try_out(picture: &std::path::Path) -> (bool, String) {
     let (mut good, mut said, mut saved) = (true, String::new(), vec![]);
-    let lines = [("Dropouts", "3"), ("Jitter", "3.6 ms"), ("Phone", "82 %")];
-    let lines = lines.map(|(a, b)| (a.to_owned(), b.to_owned())).to_vec();
+    let phone = Line { cell: Some((0.82, WHITE)), ..plain("Phone", "82 %") };
+    let lines = vec![plain("Dropouts", "3"), plain("Jitter", "3.6 ms"), phone];
     let graph = (0..60).map(|i| 30. + (i as f32 * 0.4).sin() * 6.).collect();
     let s = Said { ms: "38".into(), color: GOOD, hole: false, lines, graph };
     let mut p = Pane::new(None);
@@ -478,11 +558,15 @@ pub fn try_out(picture: &std::path::Path) -> (bool, String) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Float, SMALLEST, Said, Tint, Value, after, draw, lay, presets, put, same_lines};
+    use super::{
+        Cells, Float, Line, SMALLEST, Said, Tint, Value, after, draw, lay, plain, presets, put, same_lines,
+    };
     use crate::pane::{GOOD, Pane, Plain, corner};
 
     fn said() -> Said {
-        let lines = vec![("Dropouts".into(), "0".into()), ("Held back".into(), "110 ms".into())];
+        let phone = Line { cell: Some((0.5, GOOD)), ..plain("Phone", "50 %") };
+        let worn = Line { cell: Some((0.1, GOOD)), ..plain("Earbuds", "") };
+        let lines = vec![plain("Dropouts", "0"), plain("Held back", "110 ms"), phone, worn];
         Said { ms: "24".into(), color: GOOD, hole: false, lines, graph: vec![20., 40., 30.] }
     }
 
@@ -500,6 +584,9 @@ mod tests {
                     [x, y, x + wide(t.size, t.bold, &t.text), y + t.size]
                 });
                 let g = d.graph.unwrap();
+                let cells = d.cells.iter().map(|c| [c.0[0], c.0[1], c.0[0] + c.0[2], c.0[1] + c.0[3]]);
+                assert_eq!(d.cells.len(), 2);
+                let boxes = boxes.filter(|b| b[2] > b[0]).chain(cells);
                 let all: Vec<_> = boxes.chain([[g.0, g.1, g.0 + g.2, g.1 + g.3]]).collect();
                 for (i, a) in all.iter().enumerate() {
                     assert!(
@@ -521,9 +608,9 @@ mod tests {
         let (f, mut pane, mut now) = (Float::default(), Pane::new(None), 0.);
         let few = said();
         let mut more = few.clone();
-        more.lines.push(("Preset".into(), "One with a really long name".into()));
+        more.lines.push(plain("Preset", "One with a really long name"));
         let mut numbers = few.clone();
-        numbers.lines[0].1 = "7".into();
+        numbers.lines[0].value = "7".into();
         put(&mut pane, &few, &f, &mut now, 1.);
         let narrow = now;
         put(&mut pane, &more, &f, &mut now, 1.);
@@ -571,6 +658,8 @@ mod tests {
             tint: Tint::White,
             flat: true,
             parts: vec!["graph".into()],
+            cells: Cells::Icon,
+            whose: vec!["here".into()],
             quick: vec!["game".into()],
             clicks: true,
         };

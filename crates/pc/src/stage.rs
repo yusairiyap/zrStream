@@ -335,7 +335,7 @@ fn power(p: &Power, kind: IconName, wide: f32, tight: bool, cx: &App) -> Option<
                     .truncate()
                     .text_xs()
                     .text_color(k.muted)
-                    .when(!tight, |d| d.child(words)),
+                    .when(wide >= 10., |d| d.child(words)),
             )
             .child(battery(b.percent, b.charging, cx))
     });

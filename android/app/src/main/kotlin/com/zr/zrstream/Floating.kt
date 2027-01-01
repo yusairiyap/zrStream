@@ -27,23 +27,34 @@ import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.roundToInt
 
+/** A name and what it is: words, a battery, or both. */
+data class SaidLine(val name: String, val value: String, val cell: Battery? = null)
+
 /** What the floating numbers say: the delay, or nothing while no sound flows, and what was chosen beside it. */
-data class Said(val ms: String, val color: Int, val hole: Boolean, val lines: List<Pair<String, String>>, val graph: List<Float>)
+data class Said(val ms: String, val color: Int, val hole: Boolean, val lines: List<SaidLine>, val graph: List<Float>)
 
 private const val GREY = 0xFFB4BCC8.toInt()
 private const val GOOD = 0xFF4FC98A.toInt()
 private const val WARN = 0xFFF0B04A.toInt()
 private const val BAD = 0xFFFF7A85.toInt()
 
-/** The batteries of the other device and of what it is heard through, and of what is worn here. */
-fun batteries(l: LinkView, here: Power): List<Pair<String, String>> {
+/** The batteries that were chosen, each by name. [here]: those of this device. */
+fun Floating.batteries(l: LinkView, here: Power): List<SaidLine> {
+    fun line(name: String, b: Battery) = SaidLine(name, if (cells == Cells.ICON) "" else "${b.percent} %", b.takeIf { cells != Cells.PERCENT })
+    fun worn(p: Power) = p.worn.mapNotNull { w -> w.percent?.let { line(w.name.take(18), Battery(it)) } }
     val name = when (l.kind) {
         Kind.PHONE -> "Phone"
         Kind.TABLET -> "Tablet"
         Kind.PC -> if (l.laptop) "Laptop" else "PC"
     }
-    val worn = (l.power.worn + here.worn).mapNotNull { w -> w.percent?.let { w.name.take(18) to "$it %" } }
-    return listOfNotNull(l.power.battery?.let { name to "${it.percent} %" }) + worn
+    return Whose.entries.filter { it in whose }.flatMap { w ->
+        when (w) {
+            Whose.THERE -> listOfNotNull(l.power.battery?.let { line(name, it) })
+            Whose.WORN -> worn(l.power)
+            Whose.HERE -> listOfNotNull(here.battery?.let { line("This phone".mine, it) })
+            Whose.MINE -> worn(here)
+        }
+    }
 }
 
 /** [fresh]: the preset was changed just now, which is told even to who does not want to see it all the time. */
@@ -71,9 +82,9 @@ fun Floating.say(l: LinkView?, accent: Int, hole: Boolean, preset: String, fresh
             else -> l.name.take(24)
         }
     }
-    fun lines(p: Part): List<Pair<String, String>> {
+    fun lines(p: Part): List<SaidLine> {
         val some = if (p == Part.BATTERY && l != null) batteries(l, Hub.me.power) else emptyList()
-        return some.ifEmpty { listOf(p.title to text(p)) }
+        return some.ifEmpty { listOf(SaidLine(p.title, text(p))) }
     }
     val shown = Part.entries.filter { it != Part.GRAPH && (it in parts || fresh && it == Part.PRESET) }
     return Said(
@@ -105,10 +116,10 @@ class NumbersView(context: Context) : View(context) {
     fun show(s: Said, f: Floating) {
         if (s == said && f == look && wide > 0) return
         // With other lines it may become narrower again.
-        if (f != look || s.lines.map { it.first } != said.lines.map { it.first }) wide = 0f
+        if (f != look || s.lines.map { it.name } != said.lines.map { it.name }) wide = 0f
         said = s
         look = f
-        contentDescription = (listOf("${s.ms} ms") + s.lines.map { "${it.first} ${it.second}" }).joinToString()
+        contentDescription = (listOf("${s.ms} ms") + s.lines.map { "${it.name} ${it.value.ifEmpty { it.cell?.let { b -> "${b.percent} %" }.orEmpty() }}" }).joinToString()
         requestLayout()
         invalidate()
     }
@@ -160,10 +171,11 @@ class NumbersView(context: Context) : View(context) {
         c?.drawCircle(padX + 4 * z, padY + high * 0.5f, 4 * z, fill)
         val graph = Part.GRAPH in look.parts
         if (look.flat) {
-            for ((name, value) in said.lines) {
+            for (l in said.lines) {
                 x += 14 * z
-                x += put(x, base, small, plain, GREY, name) + 5 * z
-                x += put(x, base, small, bold, Color.WHITE, value)
+                x += put(x, base, small, plain, GREY, l.name) + 5 * z
+                x += cell(c, l, x, base, z)
+                x += put(x, base, small, bold, Color.WHITE, l.value)
             }
             if (graph) {
                 x += 14 * z
@@ -173,13 +185,15 @@ class NumbersView(context: Context) : View(context) {
             return x + padX to padY * 2 + high
         }
         // Names at the left, numbers at the right edge.
-        var right = said.lines.maxOfOrNull { padX + wide(small, plain, it.first) + 14 * z + wide(small, bold, it.second) } ?: 0f
+        var right = said.lines.maxOfOrNull { padX + wide(small, plain, it.name) + 14 * z + cell(null, it, 0f, 0f, z) + wide(small, bold, it.value) } ?: 0f
         right = maxOf(right, x, if (graph) padX + 96 * z else 0f)
         if (c != null) right = width - padX
         var y = padY + high + if (said.lines.isEmpty()) 0f else 2 * z
-        for ((name, value) in said.lines) {
-            put(padX, y + small, small, plain, GREY, name)
-            put(right - wide(small, bold, value), y + small, small, bold, Color.WHITE, value)
+        for (l in said.lines) {
+            put(padX, y + small, small, plain, GREY, l.name)
+            val at = right - wide(small, bold, l.value)
+            cell(c, l, at - cell(null, l, 0f, 0f, z), y + small, z)
+            put(at, y + small, small, bold, Color.WHITE, l.value)
             y += 17 * z
         }
         if (graph) {
@@ -188,6 +202,27 @@ class NumbersView(context: Context) : View(context) {
             y += 24 * z
         }
         return right + padX to y + padY
+    }
+
+    /** The battery before a number, or instead of one. Gives how much room it takes. */
+    private fun cell(c: Canvas?, l: SaidLine, x: Float, base: Float, z: Float): Float {
+        val b = l.cell ?: return 0f
+        val (w, h) = 21 * z to 10 * z
+        if (c != null) {
+            val thick = 1.1f * z
+            val nub = 1.4f * z
+            val top = base - h + 0.6f * z
+            val body = w - nub * 1.6f
+            line.color = GREY
+            line.strokeWidth = thick
+            c.drawRoundRect(x + thick / 2, top + thick / 2, x + body - thick / 2, top + h - thick / 2, 3 * z, 3 * z, line)
+            fill.color = GREY
+            c.drawRoundRect(x + w - nub, top + h * 0.32f, x + w, top + h * 0.68f, nub / 2, nub / 2, fill)
+            fill.color = if (b.charging) GOOD else if (b.percent <= 15) BAD else if (b.percent <= 30) WARN else Color.WHITE
+            val gap = thick * 2.1f
+            c.drawRoundRect(x + gap, top + gap, x + gap + (body - gap * 2) * b.percent.coerceIn(8, 100) / 100, top + h - gap, 1.4f * z, 1.4f * z, fill)
+        }
+        return if (l.value.isEmpty()) w else w + 5 * z
     }
 
     private fun graph(c: Canvas, l: Float, t: Float, w: Float, h: Float, z: Float) {
