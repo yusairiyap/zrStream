@@ -6,7 +6,7 @@ use std::f32::consts::{PI, TAU};
 use std::time::Instant;
 use zrstream_core::engine::LinkView;
 use zrstream_core::find::Road;
-use zrstream_core::model::{Kind, Level};
+use zrstream_core::model::{Kind, Level, Power};
 use zrstream_core::wire::Report;
 
 const BANDS: usize = 28;
@@ -37,6 +37,7 @@ pub fn road(r: Road) -> (IconName, &'static str) {
         Road::Cable => (IconName::Cable, "Wired"),
         Road::Wifi => (IconName::Wifi, "Wi-Fi"),
         Road::Vpn => (IconName::Globe, "VPN or far away"),
+        Road::Bluetooth => (IconName::Bluetooth, "Bluetooth"),
     }
 }
 
@@ -290,6 +291,96 @@ fn stand(wide: f32, laptop: bool, grow: f32, color: Hsla) -> Div {
     })
 }
 
+/// How tall the lines of `power` are, and what is around them, in rems.
+const LINE: f32 = 1.5;
+const EDGE: f32 = 0.375;
+/// And what is between it and the name above.
+const FOOT: f32 = 0.5;
+/// The least it is wide.
+const CARD: f32 = 8.5;
+
+/// In a small picture what is worn has its battery below its name, or the name would be cut off.
+fn worn_tall(tight: bool) -> f32 {
+    if tight { 2.5 } else { LINE }
+}
+
+/// The room `power` takes, in rems.
+fn power_tall(p: &Power, tight: bool) -> f32 {
+    if p.is_empty() {
+        return 0.;
+    }
+    let own = if p.battery.is_some() { LINE + EDGE } else { 0. };
+    own + p.worn.len() as f32 * (worn_tall(tight) + EDGE) + EDGE
+}
+
+/// The battery of a device, and within it what it is heard through, with theirs.
+fn power(p: &Power, kind: IconName, wide: f32, tight: bool, cx: &App) -> Option<Div> {
+    let k = skin(cx);
+    if p.is_empty() {
+        return None;
+    }
+    let sign = |i: IconName| icon(i).size(rems(0.9)).text_color(k.muted);
+    let own = p.battery.map(|b| {
+        let words = if b.charging { "Charging" } else { "Battery" };
+        h_flex()
+            .w_full()
+            .h(rems(LINE))
+            .px_1p5()
+            .gap_1p5()
+            .child(sign(kind))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_xs()
+                    .text_color(k.muted)
+                    .when(wide >= 10., |d| d.child(words)),
+            )
+            .child(battery(b.percent, b.charging, cx))
+    });
+    let tall = worn_tall(tight);
+    let worn = p.worn.iter().enumerate().map(|(n, w)| {
+        let name = div().min_w_0().truncate().text_xs().child(w.name.clone());
+        let full = w.percent.map(|p| battery(p, false, cx));
+        let words = match tight {
+            true => v_flex().flex_1().min_w_0().gap(px(2.)).child(name).children(full),
+            false => h_flex().flex_1().min_w_0().gap_1p5().child(name.flex_1()).children(full),
+        };
+        let el = h_flex()
+            .id(("worn", n))
+            .w_full()
+            .h(rems(tall))
+            .px_1p5()
+            .gap_1p5()
+            .rounded(px(9.))
+            .bg(k.raised)
+            .child(sign(IconName::Headphones))
+            .child(words)
+            .tip(w.name.clone())
+            .test_support();
+        // A line from the device to what hangs on it.
+        let hook = div()
+            .flex_none()
+            .w(rems(0.5))
+            .h(rems(tall / 2. + EDGE))
+            .mb(rems(tall / 2. + EDGE))
+            .ml(rems(0.75))
+            .border_l_1()
+            .border_b_1()
+            .border_color(k.muted.opacity(0.5))
+            .rounded_bl(px(5.));
+        h_flex()
+            .w_full()
+            .h(rems(tall))
+            .gap_1()
+            .when(p.battery.is_some(), |d| d.child(hook))
+            .child(div().flex_1().min_w_0().child(el))
+    });
+    let all = v_flex().w(rems(wide)).p(rems(EDGE)).gap(rems(EDGE)).rounded(px(14.)).bg(k.surface);
+    Some(all.children(own).children(worn))
+}
+
 impl Render for Stage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let k = skin(cx);
@@ -309,12 +400,21 @@ impl Render for Stage {
             Kind::Tablet => (12., 9.),
             Kind::Pc => (13., 8.6),
         };
+        let (our_power, their_power) = match &link {
+            Some(l) if !self.show => (h.snap.me.power.clone(), l.power.clone()),
+            _ => Default::default(),
+        };
+        let tight = self.room < 46.;
+        // Both have the same below them, so that the screens stay beside each other.
+        let feet = power_tall(&our_power, tight).max(power_tall(&their_power, tight));
         // As big as there is room for: beside each other, and above the rest of the page.
         let tall = window.viewport_size().height / window.rem_size();
-        let below = if crate::hub::level(cx) == Level::Basic { 36. } else { 45. };
+        let below = if crate::hub::level(cx) == Level::Basic { 36. } else { 45. } + feet;
         let middle = if self.room < 34. { 8. } else { 12. };
         let grow = (1. + (tall - below) / 13.).max(1.).min((self.room - 1. - middle) / (16.5 + w));
-        let grow = grow.clamp(0.35, 1.7);
+        // The card with the batteries is wider than a phone.
+        let most = if feet > 0. { (self.room - 8. - CARD) / 14.5 } else { f32::MAX };
+        let grow = grow.min(most).clamp(0.35, 1.7);
         let big = |r: f32| rems(r * grow);
         // In a small picture thick frames would leave nothing of the screens.
         let fine = grow < 0.8;
@@ -519,7 +619,7 @@ impl Render for Stage {
             .when_some(link.as_ref(), |d, l| {
                 let (i, text) = road(l.road);
                 d.child(h_flex().gap_1p5().child(chip(Some(i), text, k.muted)).when(
-                    l.inline && l.road != Road::Adb,
+                    l.inline && ![Road::Adb, Road::Bluetooth].contains(&l.road),
                     |d| {
                         d.child(div().id("inline").child(chip(None, "TCP", k.warn)).tip(
                             "UDP is blocked, so sound takes the slower way. \
@@ -528,6 +628,28 @@ impl Render for Stage {
                     },
                 ))
             });
+        // ---- and below them their batteries
+        if feet == 0. {
+            return h_flex().w_full().justify_center().gap_2().child(pc).child(between).child(other);
+        }
+        let own = kind_icon(Kind::Pc, here);
+        let wide = (self.room - 14.5 * grow - if fine { 7. } else { 10. })
+            .min(if tight { 11. } else { 16. })
+            .max(w * grow)
+            .max(CARD);
+        let below = |key: &'static str, el: Option<Div>| {
+            let el = el.map(|el| reveal(key, div().child(el), cx));
+            div().h(rems(feet)).mt(rems(FOOT)).children(el)
+        };
+        let pc = v_flex()
+            .items_center()
+            .child(pc)
+            .child(below("power-here", power(&our_power, own, (14.5 * grow).clamp(7., 11.), tight, cx)));
+        let other = v_flex()
+            .items_center()
+            .child(other)
+            .child(below("power-there", power(&their_power, kind_icon(kind, laptop), wide, tight, cx)));
+        let between = between.mb(rems(feet + FOOT));
         h_flex().w_full().justify_center().gap_2().child(pc).child(between).child(other)
     }
 }

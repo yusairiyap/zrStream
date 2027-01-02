@@ -70,11 +70,20 @@ impl Canvas {
 
     pub fn back(&mut self, round: f32, solid: f32) {
         let (w, h) = (self.size.0 as f32, self.size.1 as f32);
-        let r = round.min(h / 2.);
-        self.shape([0., 0., w, h], [0x0c, 0x0f, 0x14], solid, |x, y| {
-            let (dx, dy) = ((x - w / 2.).abs() - w / 2. + r, (y - h / 2.).abs() - h / 2. + r);
-            dx.max(0.).hypot(dy.max(0.)) + dx.max(dy).min(0.) - r
-        });
+        self.shape([0., 0., w, h], [0x0c, 0x0f, 0x14], solid, from_box([0., 0., w, h], round));
+    }
+
+    /// A battery: left, top, width and height, how full it is, 0 to 1, and the colour of that.
+    pub fn battery(&mut self, [x, y, w, h]: [f32; 4], full: f32, c: Rgb) {
+        let (line, nub) = (h * 0.11, h * 0.14);
+        let body = [x, y, w - nub * 1.6, h];
+        let edge = from_box(body, h * 0.3);
+        let all = [x, y, x + w, y + h];
+        self.shape(all, GREY, 1., |a, b| (edge(a, b) + line / 2.).abs() - line / 2.);
+        let gap = line * 2.1;
+        let inside = [x + gap, y + gap, (body[2] - gap * 2.) * full.clamp(0.08, 1.), h - gap * 2.];
+        self.shape(all, c, 1., from_box(inside, h * 0.14));
+        self.shape(all, GREY, 1., from_box([x + w - nub, y + h * 0.32, nub, h * 0.36], nub / 2.));
     }
 
     /// A line with round ends.
@@ -141,6 +150,15 @@ impl Canvas {
                 [a.0.floor(), t - 2., if i + 1 == v.len() { b.0 + 1. } else { b.0.floor() }, t + h + 2.];
             self.shape(ends, c, 1., |x, y| from_line((x, y), a, b) - thick / 2.);
         }
+    }
+}
+
+/// How far a point is outside a box with round corners: left, top, width and height.
+fn from_box([l, t, w, h]: [f32; 4], round: f32) -> impl Fn(f32, f32) -> f32 {
+    let r = round.min(h / 2.).min(w / 2.);
+    move |x, y| {
+        let (dx, dy) = ((x - l - w / 2.).abs() - w / 2. + r, (y - t - h / 2.).abs() - h / 2. + r);
+        dx.max(0.).hypot(dy.max(0.)) + dx.max(dy).min(0.) - r
     }
 }
 

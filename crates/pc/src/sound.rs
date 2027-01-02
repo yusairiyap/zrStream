@@ -256,6 +256,11 @@ impl Host for Computer {
         (name.map_or("My computer".into(), |n| n.trim().to_owned()), Kind::Pc, os.into())
     }
 
+    #[cfg(windows)]
+    fn power(&self) -> zrstream_core::model::Power {
+        zrstream_core::model::Power { battery: crate::win::battery(), worn: vec![] }
+    }
+
     fn laptop(&self) -> bool {
         #[cfg(windows)]
         return crate::win::laptop();
@@ -292,6 +297,11 @@ impl Host for Computer {
     #[cfg(windows)]
     fn enhanced(&self) -> bool {
         crate::effects::on()
+    }
+
+    #[cfg(windows)]
+    fn plain(&self, on: bool) -> bool {
+        crate::effects::plain(on)
     }
 
     fn speaker(&self, device: Option<&str>, fast: bool, make: MakeRender) -> Result<Box<dyn Running>> {
@@ -338,6 +348,21 @@ impl Host for Computer {
             .map_err(|e| anyhow!("{} cannot be heard: {e:#}", name(&d)))?;
         let followed = default.then(|| (system, name(&pick(system, None).map(|p| p.0).unwrap_or(d))));
         Ok(Box::new(Open { _stream: s, _silence: silence, lost, followed }))
+    }
+
+    #[cfg(windows)]
+    fn blue(&self) -> zrstream_core::blue::Blue {
+        crate::blue::look()
+    }
+
+    #[cfg(windows)]
+    fn blue_door(&self, enter: zrstream_core::host::Enter) {
+        crate::blue::door(enter);
+    }
+
+    #[cfg(windows)]
+    fn blue_call(&self, addr: &str) -> Result<socket2::Socket> {
+        crate::blue::call(addr)
     }
 
     fn key(&self, key: MediaKey) {
@@ -441,6 +466,44 @@ fn tone(rate: u32) -> Result<zrstream_core::host::Render> {
     }))
 }
 
+/// Turns the enhancements off and back on while listening, as connecting and disconnecting do.
+#[cfg(windows)]
+fn try_plain() -> Result<(bool, String)> {
+    use std::sync::atomic::AtomicU32;
+    use std::time::Duration;
+    let switch = || crate::effects::facts().map(|f| f.switch);
+    let got = Arc::new(AtomicU32::new(0));
+    let listen = || {
+        Computer.listen(Ear::System, None, true, &mut |_| {
+            let got = got.clone();
+            Box::new(move |x| {
+                got.fetch_max((x.iter().fold(0f32, |a, v| a.max(v.abs())) * 1000.) as u32, Relaxed);
+            })
+        })
+    };
+    let before = switch()?;
+    let mut open = listen()?;
+    let mut said = format!("Audio enhancements, the switch: {before:?}\n");
+    let mut good = true;
+    for off in [true, false] {
+        let fine = Computer.plain(off);
+        let now = switch()?;
+        good &= fine && now == if off { Some(false) } else { before };
+        // Windows may end what listens when this changes. The engine opens it again, as here.
+        std::thread::sleep(Duration::from_millis(1500));
+        let lost = open.lost();
+        if lost {
+            open = listen()?;
+        }
+        got.store(0, Relaxed);
+        std::thread::sleep(Duration::from_millis(900));
+        let loud = got.load(Relaxed) as f32 / 1000.;
+        good &= loud > 0.05;
+        said += &format!("  off: {off}, done: {fine}, now {now:?}, opened again: {lost}, heard {loud}\n");
+    }
+    Ok((good, said))
+}
+
 /// Plays a tone on the speaker and listens to what the computer plays, again and again, as pausing
 /// and going on does. `zrstream --try-sound file` writes down how it went: for CI, and for anyone
 /// whose computer stays silent. Something else has to play meanwhile, or `--hum`.
@@ -496,14 +559,16 @@ pub fn try_out() -> (bool, String) {
         std::thread::sleep(Duration::from_millis(200));
     }
     #[cfg(windows)]
-    match try_quiet() {
-        Ok((fine, how)) => {
-            good &= fine;
-            said += &how;
-        }
-        Err(e) => {
-            good = false;
-            said += &format!("Quiet: {e:#}\n");
+    for (what, r) in [("Audio enhancements", try_plain()), ("Quiet", try_quiet())] {
+        match r {
+            Ok((fine, how)) => {
+                good &= fine;
+                said += &how;
+            }
+            Err(e) => {
+                good = false;
+                said += &format!("{what}: {e:#}\n");
+            }
         }
     }
     (good, said + if good { "All good\n" } else { "Something is wrong\n" })

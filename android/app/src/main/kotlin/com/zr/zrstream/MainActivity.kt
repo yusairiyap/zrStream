@@ -77,7 +77,7 @@ class MainActivity : ComponentActivity(), Gate {
         if (i?.action == LAST) {
             val f = Hub.config.friends.lastOrNull() ?: return
             val mode = Mode.entries.find { it.way == f.way } ?: Hub.look.mode
-            pass(mode.way) { Hub.connect(f.id, mode) }
+            pass(mode.way) { if (f.blue != null) Hub.bluetooth(f.blue, mode) else Hub.connect(f.id, mode) }
         }
     }
 
@@ -139,6 +139,10 @@ class MainActivity : ComponentActivity(), Gate {
         runCatching { startActivity(i) }.onFailure { Talk.say("Look for \u201cDisplay over other apps\u201d in Android's settings.") }
     }
 
+    override fun bluetooth() {
+        runCatching { startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }.onFailure { Talk.say("Look for Bluetooth in Android's settings.") }
+    }
+
     override fun keepOn(on: Boolean) {
         if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
@@ -159,6 +163,9 @@ interface Gate {
     /** Where Android lets the person allow us to be on top of other apps. */
     fun onTop()
 
+    /** Where Android turns Bluetooth on and pairs devices. */
+    fun bluetooth()
+
     /** For tests and previews. */
     object Open : Gate {
         override fun pass(way: Way, then: () -> Unit) = then()
@@ -166,5 +173,6 @@ interface Gate {
         override fun scan() = Unit
         override fun keepOn(on: Boolean) = Unit
         override fun onTop() = Unit
+        override fun bluetooth() = Unit
     }
 }

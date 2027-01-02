@@ -90,6 +90,24 @@ impl Tuning {
         self
     }
 
+    /// As it goes over Bluetooth, whatever the preset: that line has room for about a tenth of a
+    /// Wi-Fi's. So it is always Opus, in packets that are not too many. Nothing gets lost there, only
+    /// late, so copies and asking again would make it worse. Both ends do this to the same tuning.
+    pub fn over_bluetooth(mut self) -> Self {
+        if self.codec != Codec::Opus {
+            (self.codec, self.kbps, self.effort) = (Codec::Opus, 320, 8);
+        }
+        self.kbps = self.kbps.min(320);
+        self.frame = self.frame.max(480);
+        (self.copies, self.resend, self.adapt, self.wake_ms) = (0, false, true, 0);
+        if self.auto_buffer {
+            // Other radio traffic holds it up for longer than on Wi-Fi.
+            self.buffer_ms = self.buffer_ms.max(30);
+            self.max_ms = self.max_ms.max(400);
+        }
+        self.sane()
+    }
+
     pub fn frame_us(&self) -> i64 {
         self.frame as i64 * 1_000_000 / RATE as i64
     }
@@ -308,5 +326,59 @@ mod tests {
         for p in PRESETS {
             assert_eq!(p.tuning, p.tuning.sane(), "{}", p.id);
         }
+    }
+
+    #[test]
+    fn every_preset_fits_bluetooth() {
+        for p in PRESETS {
+            let t = p.tuning.over_bluetooth();
+            assert!(t.codec == Codec::Opus && t.network_kbps() < 400, "{}: {}", p.id, t.network_kbps());
+            assert_eq!(t, t.over_bluetooth(), "{}", p.id);
+        }
+    }
+}
+
+/// How full a battery is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Battery {
+    pub percent: u8,
+    pub charging: bool,
+}
+
+/// What a device is heard through, such as earbuds.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Worn {
+    pub name: String,
+    /// Not all of them say so.
+    pub percent: Option<u8>,
+}
+
+/// The batteries of a device: its own, and those of what is connected to it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Power {
+    pub battery: Option<Battery>,
+    pub worn: Vec<Worn>,
+}
+
+impl Power {
+    /// It may come from anyone, and has to fit the screen.
+    pub fn sane(mut self) -> Self {
+        if let Some(b) = &mut self.battery {
+            b.percent = b.percent.min(100);
+        }
+        self.worn.retain(|w| !w.name.trim().is_empty());
+        self.worn.truncate(3);
+        for w in &mut self.worn {
+            w.name = w.name.trim().chars().take(40).collect();
+            w.percent = w.percent.filter(|p| *p <= 100);
+        }
+        self
+    }
+
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
     }
 }

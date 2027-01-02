@@ -1,4 +1,5 @@
 pub mod aim;
+pub mod blue;
 pub mod clock;
 pub mod codec;
 pub mod crypt;

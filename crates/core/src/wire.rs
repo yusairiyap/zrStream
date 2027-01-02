@@ -2,10 +2,11 @@
 //!
 //! One TCP connection carries control messages: a length, then sealed JSON. Sound goes over UDP,
 //! each packet sealed on its own: `session (4) | number (8) | sealed`. When UDP does not get
-//! through, or over a cable with ADB, the same packets travel in the TCP connection.
+//! through, or over a cable with ADB, the same packets travel in the TCP connection. Bluetooth has
+//! one line for both as well.
 
 use crate::dsp::SoundConfig;
-use crate::model::{Codec, Flow, Kind, Source};
+use crate::model::{Codec, Flow, Kind, Power, Source};
 use crate::playout::Packet;
 use serde::{Deserialize, Serialize};
 use std::io::{self, Read, Write};
@@ -142,6 +143,10 @@ pub enum Ctl {
     Recording {
         on: bool,
     },
+    /// How full the batteries are here. Nothing when that is not to be told.
+    Power {
+        power: Power,
+    },
     Bye,
 }
 
@@ -178,6 +183,8 @@ pub const PONG: u8 = 3;
 pub const PROBE: u8 = 4;
 pub const AGAIN: u8 = 5;
 pub const WAKE: u8 = 6;
+/// Over Bluetooth: how much sound arrived so far.
+pub const GOT: u8 = 7;
 
 const STEREO: u8 = 1;
 const QUIET: u8 = 2;

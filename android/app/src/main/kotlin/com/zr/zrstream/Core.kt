@@ -14,7 +14,16 @@ object Core {
         fun key(name: String)
         fun gateways(): String
         fun devices(): String
-        fun busy(on: Boolean)
+
+        /** Sound flows, and [wifi] when any of it goes over a network. */
+        fun busy(on: Boolean, wifi: Boolean)
+
+        /** How Bluetooth is, as JSON, and [blueCall] a paired device. See [Bluetooth]. */
+        fun blue(): String
+        fun blueCall(addr: String): String
+
+        /** The batteries here, as JSON. See [Batteries]. */
+        fun power(): String
         fun mute(on: Boolean)
 
         /** A new file for a recording: its descriptor, a space, and the place to show. Nothing if there is none. */
@@ -46,4 +55,7 @@ object Core {
     /** Why nothing is [heard], or nothing if all is well. */
     external fun unheard(why: String)
     external fun heard(sound: ByteBuffer, frames: Int)
+
+    /** Someone called over Bluetooth. The core gets this end of the line, and closes it. */
+    external fun enter(fd: Int, addr: String)
 }

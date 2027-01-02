@@ -101,15 +101,17 @@ class Phone(private val app: Context) : Core.Host {
     }
 
     @SuppressLint("WakelockTimeout") // It is let go as soon as no sound flows.
-    override fun busy(on: Boolean) {
-        if (on) {
-            locks.forEach { it.acquire() }
-            awake.acquire()
-        } else {
-            locks.forEach { if (it.isHeld) it.release() }
-            if (awake.isHeld) awake.release()
-        }
+    override fun busy(on: Boolean, wifi: Boolean) {
+        // Over Bluetooth alone, a Wi-Fi that is kept awake would only take air from it.
+        if (wifi) locks.forEach { it.acquire() } else locks.forEach { if (it.isHeld) it.release() }
+        if (on) awake.acquire() else if (awake.isHeld) awake.release()
     }
+
+    override fun blue() = Bluetooth.look(app)
+
+    override fun power() = json.encodeToString(Power.serializer(), Batteries.look(app))
+
+    override fun blueCall(addr: String) = Bluetooth.call(app, addr)
 
     /** Files that are being written to. */
     private val files = ConcurrentHashMap<String, ParcelFileDescriptor>()

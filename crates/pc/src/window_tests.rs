@@ -1,11 +1,12 @@
 //! The whole window, driven without ever being shown.
 
-use crate::hub::{self, Mode, Visual, config, hub, look};
+use crate::hub::{self, By, Mode, Visual, config, hub, look};
 use crate::shell::{Page, Shell};
 use gpui_kit::base::Root;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext, px, size};
 use std::sync::Arc;
+use zrstream_core::blue::{Blue, Paired, Radio};
 use zrstream_core::demo::Demo;
 use zrstream_core::engine::{Command, Engine, Snapshot, TestResult, TestView};
 use zrstream_core::linktest::{Measured, Verdict};
@@ -336,6 +337,69 @@ fn enhanced(on: bool, cx: &mut TestAppContext) {
     });
 }
 
+fn stubborn(on: bool, cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        hub(cx).update(cx, |h, cx| {
+            h.stubborn = on;
+            cx.notify();
+        })
+    });
+}
+
+#[gpui_kit::test]
+fn enhancements_are_off_only_while_someone_is_connected(cx: &mut TestAppContext) {
+    let (w, _) = open("plain", cx);
+    let start = std::time::Instant::now();
+    let wanted = |at: u64, cx: &mut TestAppContext| {
+        let now = start + std::time::Duration::from_secs(at);
+        cx.update(|cx| hub(cx).update(cx, |h, _| h.wants_plain(now)))
+    };
+    cx.update(|cx| hub::edit(cx, |c| c.level = Level::More));
+    click(w, "Sound", cx);
+    let phone = listener("plain-phone", cx);
+    assert!(!wanted(0, cx), "only when asked for");
+    click(w, "plain", cx);
+    assert!(wanted(1, cx));
+    // As it will be read at the next start.
+    cx.read(|cx| assert!(hub::Look::of(&hub(cx).read(cx).engine.config()).plain));
+    let peer = cx.read(|cx| hub(cx).read(cx).snap.links[0].peer.clone());
+    cx.update(|cx| hub::send(cx, Command::Disconnect { peer }));
+    refreshed(cx, |s| s.links.is_empty());
+    // A connection that only broke for a moment changes nothing.
+    assert!(wanted(3, cx));
+    assert!(!wanted(7, cx));
+    phone.shut();
+}
+
+#[gpui_kit::test]
+fn batteries_are_shown_below_the_devices(cx: &mut TestAppContext) {
+    let (w, _) = open("batteries", cx);
+    let worn = |cx: &mut TestAppContext| {
+        let find = |window: &mut gpui_kit::Window| window.try_find(("worn", 0usize)).is_some();
+        cx.update_window(w, |_, window, cx| (window.render_frame(cx), find(window)).1).unwrap()
+    };
+    assert!(!worn(cx));
+    let phone = listener("batteries-phone", cx);
+    let empty = |s: &Snapshot| s.links.first().is_some_and(|l| l.power.is_empty());
+    refreshed(cx, |s| !s.links.is_empty() && !empty(s));
+    assert!(worn(cx));
+    let lines = |whose: &[&str], cx: &mut TestAppContext| {
+        let whose = whose.iter().map(|w| w.to_string()).collect();
+        let f = crate::float::Float { whose, ..Default::default() };
+        cx.read(|cx| {
+            let s = &hub(cx).read(cx).snap;
+            crate::float::batteries(&f, &s.links[0], &s.me.power).len()
+        })
+    };
+    // This computer has none.
+    assert_eq!(["there", "worn", "here"].map(|w| lines(&[w], cx)), [1, 1, 0]);
+    assert_eq!((lines(&["there", "worn"], cx), lines(&[], cx)), (2, 0));
+    cx.update(|cx| hub::edit(cx, |c| c.batteries = false));
+    refreshed(cx, empty);
+    assert!(!worn(cx));
+    phone.shut();
+}
+
 #[gpui_kit::test]
 fn a_crackle_is_told_about_only_when_there_can_be_one(cx: &mut TestAppContext) {
     let (w, _) = open("crackle", cx);
@@ -370,6 +434,11 @@ fn a_crackle_is_told_about_only_when_there_can_be_one(cx: &mut TestAppContext) {
         refreshed(cx, |s| s.links.first().is_some_and(|l| l.paused == on && (on || l.give.is_some())));
         assert_eq!(shown(cx), !on, "paused: {on}");
     }
+    click(w, "plain-now", cx);
+    assert!(!shown(cx), "it is being done");
+    // Windows may say no. Then it is up to the person.
+    stubborn(true, cx);
+    assert!(shown(cx));
     click(w, "enhancements", cx);
     assert!(cx.opened_url().unwrap().starts_with("ms-settings:sound"));
     assert!(shown(cx), "looking there is no answer yet");
@@ -412,7 +481,7 @@ fn tested(cx: &mut TestAppContext) {
 fn the_devices_can_be_put_away(cx: &mut TestAppContext) {
     let (w, shell) = open("pane", cx);
     let there = |cx: &mut TestAppContext| {
-        let find = |window: &mut gpui_kit::Window| window.try_find("cable").is_some();
+        let find = |window: &mut gpui_kit::Window| window.try_find("by-cable").is_some();
         cx.update_window(w, |_, window, cx| (window.render_frame(cx), find(window)).1).unwrap()
     };
     // Beside the page, and in a small window among the rest.
@@ -451,6 +520,100 @@ fn without_motion_there_is_nothing_to_draw_sound_as(cx: &mut TestAppContext) {
     assert_eq!(pick(2, cx), Visual::Bars, "kept for when motion is on again");
 }
 
+/// Waits until what moves is where it goes.
+fn settled(w: gpui_kit::AnyWindowHandle, cx: &mut TestAppContext) {
+    cx.update_window(w, |_, window, cx| window.render_frame(cx)).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(350));
+    cx.update_window(w, |_, window, cx| window.render_frame(cx)).unwrap();
+}
+
+/// As if Windows was paired with these.
+fn paired(radio: Radio, names: &[&str], cx: &mut TestAppContext) {
+    let one = |(i, n): (usize, &&str)| Paired {
+        addr: format!("00:00:00:00:00:0{i}"),
+        name: (*n).into(),
+        kind: Kind::Phone,
+        laptop: false,
+    };
+    let blue = Blue { radio, paired: names.iter().enumerate().map(one).collect() };
+    cx.update(|cx| {
+        hub(cx).update(cx, |h, cx| {
+            h.snap.blue = blue;
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn each_way_to_connect_has_its_own_steps(cx: &mut TestAppContext) {
+    let (w, _) = open("ways", cx);
+    let there = |id: &'static str, cx: &mut TestAppContext| {
+        let find = |window: &mut gpui_kit::Window| window.try_find(id).is_some();
+        cx.update_window(w, |_, window, cx| (window.render_frame(cx), find(window)).1).unwrap()
+    };
+    assert!(there("address", cx) && !there("cable", cx) && !there("pair", cx));
+    click(w, "address", cx);
+    assert!(there("open", cx));
+    click(w, "address", cx);
+    assert!(!there("open", cx));
+    click(w, "by-cable", cx);
+    assert!(there("cable", cx) && !there("address", cx));
+    // As it will be read at the next start.
+    cx.read(|cx| assert_eq!(hub::Look::of(&hub(cx).read(cx).engine.config()).by, By::Cable));
+
+    assert!(!there("by-bluetooth", cx), "a system without it does not offer it");
+    cx.update(|cx| hub::edit_look(cx, |l| l.by = By::Bluetooth));
+    assert!(there("address", cx), "nor stays there");
+    paired(Radio::Off, &[], cx);
+    click(w, "by-bluetooth", cx);
+    assert!(!there("pair", cx) && !there("address", cx));
+    click(w, "bluetooth-on", cx);
+    assert_eq!(cx.opened_url().as_deref(), Some("ms-settings:bluetooth"));
+    paired(Radio::On, &[], cx);
+    assert!(there("pair", cx) && !there("bluetooth-on", cx));
+}
+
+#[gpui_kit::test]
+fn the_ways_to_connect_make_room_once_one_is_used(cx: &mut TestAppContext) {
+    let (w, shell) = open("more", cx);
+    let there = |id: &'static str, cx: &mut TestAppContext| {
+        let find = |window: &mut gpui_kit::Window| window.try_find(id).is_some();
+        cx.update_window(w, |_, window, cx| (window.render_frame(cx), find(window)).1).unwrap()
+    };
+    assert!(there("by-wifi", cx) && !there("connect-more", cx));
+    let phone = listener("more-phone", cx);
+    settled(w, cx);
+    assert!(!there("by-wifi", cx) && there("connect-more", cx));
+    // Still known, so that it opens as far as it needs.
+    cx.read(|cx| assert!(shell.read(cx).tall.get() > 200.));
+    click(w, "connect-more", cx);
+    settled(w, cx);
+    assert!(there("by-wifi", cx));
+    click(w, "connect-more", cx);
+    settled(w, cx);
+    assert!(!there("by-wifi", cx));
+    phone.shut();
+    refreshed(cx, |s| s.links.is_empty() && s.devices.iter().all(|d| !d.linked));
+    settled(w, cx);
+    assert!(there("by-wifi", cx) && !there("connect-more", cx));
+}
+
+#[gpui_kit::test]
+fn paired_devices_are_shown_and_called(cx: &mut TestAppContext) {
+    let (w, _) = open("bluetooth", cx);
+    paired(Radio::On, &["Pixel 10", "Galaxy Tab"], cx);
+    click(w, "by-bluetooth", cx);
+    click(w, "paired-00:00:00:00:00:01", cx);
+    // This computer has none, so there is an answer at once.
+    let said = (0..100).find_map(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        let s: Snapshot = cx.read(|cx| hub(cx).read(cx).engine.snapshot());
+        s.notices.first().map(|n| n.text.clone())
+    });
+    assert!(said.as_ref().is_some_and(|s| s.contains("no Bluetooth")), "{said:?}");
+}
+
 /// From a small one at the edge of the screen to a large screen.
 #[gpui_kit::test]
 fn it_fits_any_size(cx: &mut TestAppContext) {
@@ -465,7 +628,12 @@ fn it_fits_any_size(cx: &mut TestAppContext) {
     // With all there can be: a phone that listens, and the notice about a crackle.
     let phone = listener("sizes-phone", cx);
     enhanced(true, cx);
+    stubborn(true, cx);
     tested(cx);
+    paired(Radio::On, &["A phone with a name that is far too long for the pane it is in"], cx);
+    click(w, "connect-more", cx);
+    settled(w, cx);
+    click(w, "by-bluetooth", cx);
     let mut seen = vec![];
     for (wide, high) in [(400., 460.), (640., 900.), (860., 560.), (1240., 840.), (1920., 1080.)] {
         cx.simulate_window_resize(w, size(px(wide), px(high)));
@@ -485,10 +653,22 @@ fn it_fits_any_size(cx: &mut TestAppContext) {
                 let tiles = all.map(|id| inside(id, cx));
                 // Wide enough for the longest word on them.
                 assert!(tiles.iter().all(|t| t.size.width >= px(120.)), "{tiles:?}");
+                inside("paired-00:00:00:00:00:00", cx);
+                // The phone's earbuds, below it in the picture.
+                let b = cx.update_window(w, |_, window, _| window.find(("worn", 0usize)).bounds()).unwrap();
+                assert!(b.left() >= px(0.) && b.right() <= px(wide) && b.size.width > px(60.), "{b:?}");
+                inside("connect-more", cx);
+                for way in ["by-wifi", "by-bluetooth", "by-cable"] {
+                    inside(way, cx);
+                }
             }
             if ["Home", "Sound"].contains(&page) {
-                inside("enhancements", cx);
-                inside("crackle-known", cx);
+                for button in ["plain-now", "enhancements"] {
+                    cx.update(|cx| hub::edit_look(cx, |l| l.plain = button == "enhancements"));
+                    settled(w, cx);
+                    inside(button, cx);
+                    inside("crackle-known", cx);
+                }
             }
             if page == "Test" {
                 inside("take", cx);

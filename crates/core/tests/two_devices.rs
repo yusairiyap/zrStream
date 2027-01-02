@@ -1,12 +1,17 @@
 //! Two whole engines on one computer, with made-up speakers and microphones that keep real time.
 
+use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use zrstream_core::blue::{Blue, Paired, Radio};
 use zrstream_core::engine::{Command, Engine, LinkView, Snapshot};
-use zrstream_core::host::{Ear, Host, MakeListen, MakeRender, NeedsYes, Running};
-use zrstream_core::model::{Kind, Source, Way};
+use zrstream_core::find::Road;
+use zrstream_core::host::{Ear, Enter, Host, MakeListen, MakeRender, NeedsYes, Running};
+use zrstream_core::model::{Battery, Codec, Kind, Power, Source, Way, Worn};
 use zrstream_core::wire::MediaKey;
 
 #[derive(Default)]
@@ -25,6 +30,10 @@ struct Room {
     holes: AtomicU32,
     /// Files that are done.
     recorded: Mutex<Vec<String>>,
+    /// The kilobytes a second that go through its Bluetooth. 0 is off.
+    blue: AtomicU32,
+    /// In percent. 0 is none.
+    battery: AtomicU32,
     /// What GitHub would say.
     news: Mutex<Option<String>>,
 }
@@ -63,6 +72,34 @@ fn every(ms: u64, mut f: impl FnMut() + Send + 'static) -> Box<dyn Running> {
     Box::new(Thread(stop, Some(t)))
 }
 
+/// Who can be called over Bluetooth, by name.
+static DOORS: Mutex<Option<HashMap<String, Enter>>> = Mutex::new(None);
+
+/// One direction of a Bluetooth line, as quick as its room says at that moment. With a queue in
+/// between, as the real one has.
+fn through(mut from: TcpStream, mut to: TcpStream, room: Arc<Room>) {
+    std::thread::spawn(move || {
+        let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
+        std::thread::spawn(move || {
+            for b in rx {
+                let quick = room.blue.load(Relaxed);
+                if quick == 0 || to.write_all(&b).is_err() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_micros(b.len() as u64 * 1000 / quick as u64));
+            }
+            let _ = to.shutdown(Shutdown::Both);
+        });
+        let mut b = [0; 600];
+        while let Ok(n @ 1..) = from.read(&mut b) {
+            if tx.send(b[..n].to_vec()).is_err() {
+                break;
+            }
+        }
+        let _ = from.shutdown(Shutdown::Both);
+    });
+}
+
 struct Fake(Arc<Room>, &'static str);
 
 impl Host for Fake {
@@ -99,6 +136,35 @@ impl Host for Fake {
             n += 441;
             to(&b);
         }))
+    }
+    fn blue(&self) -> Blue {
+        let doors = DOORS.lock().unwrap();
+        let names = doors.iter().flatten().map(|d| d.0.clone()).filter(|n| n != self.1);
+        let paired =
+            names.map(|n| Paired { addr: n.clone(), name: n, kind: Kind::Pc, laptop: false }).collect();
+        Blue { radio: if self.0.blue.load(Relaxed) > 0 { Radio::On } else { Radio::Off }, paired }
+    }
+    fn blue_door(&self, enter: Enter) {
+        DOORS.lock().unwrap().get_or_insert_default().insert(self.1.into(), enter);
+    }
+    fn blue_call(&self, addr: &str) -> anyhow::Result<socket2::Socket> {
+        anyhow::ensure!(self.0.blue.load(Relaxed) > 0, "Bluetooth is off");
+        let enter = DOORS.lock().unwrap().as_ref().unwrap().get(addr).cloned().expect("a paired one");
+        let l = TcpListener::bind("127.0.0.1:0")?;
+        let pair = || -> anyhow::Result<_> { Ok((TcpStream::connect(l.local_addr()?)?, l.accept()?.0)) };
+        let ((ours, a), (theirs, b)) = (pair()?, pair()?);
+        through(a.try_clone()?, b.try_clone()?, self.0.clone());
+        through(b, a, self.0.clone());
+        enter(theirs.into(), self.1.into());
+        Ok(ours.into())
+    }
+    fn power(&self) -> Power {
+        let percent = self.0.battery.load(Relaxed) as u8;
+        if percent == 0 {
+            return Power::default();
+        }
+        let worn = Worn { name: "Earbuds".into(), percent: Some(percent / 2) };
+        Power { battery: Some(Battery { percent, charging: false }), worn: vec![worn] }
     }
     fn key(&self, k: MediaKey) {
         self.0.keys.lock().unwrap().push(k);
@@ -440,6 +506,28 @@ fn a_change_on_one_device_shows_on_the_other() {
 }
 
 #[test]
+fn each_shows_how_full_the_other_is() {
+    let (pc, phone) = (device("pc", Kind::Pc, 41_834), device("phone", Kind::Phone, 41_834));
+    phone.room.battery.store(80, Relaxed);
+    let at = pc.e.snapshot().me.link.replace("?h=", "?h=127.0.0.1,");
+    phone.e.send(Command::Open { at, way: LISTEN });
+    phone.e.send(Command::Watch { on: true });
+    let power = |s: &Snapshot| link(s).map(|l| l.power);
+    let p = wait("its battery", &pc, |s| power(s).filter(|p| p.battery.is_some()));
+    assert_eq!((p.battery.unwrap().percent, &*p.worn[0].name, p.worn[0].percent), (80, "Earbuds", Some(40)));
+    // This one has none, and says so to nobody.
+    assert!(power(&phone.e.snapshot()).unwrap().is_empty());
+    phone.room.battery.store(79, Relaxed);
+    wait("less of it", &pc, |s| power(s)?.battery.filter(|b| b.percent == 79));
+    phone.e.edit(|c| c.batteries = false);
+    wait("no more word of it", &pc, |s| power(s)?.is_empty().then_some(()));
+    phone.e.edit(|c| c.batteries = true);
+    wait("its battery again", &pc, |s| power(s)?.battery);
+    pc.e.edit(|c| c.batteries = false);
+    wait("nothing", &pc, |s| power(s)?.is_empty().then_some(()));
+}
+
+#[test]
 fn a_long_test_brings_back_all_it_measured() {
     let (pc, phone) = (device("pc", Kind::Pc, 41_813), device("phone", Kind::Phone, 41_813));
     let at = pc.e.snapshot().me.link.replace("?h=", "?h=127.0.0.1,");
@@ -534,4 +622,54 @@ fn a_new_version_is_told_once() {
     assert_eq!(pc.e.config().told, "99.1.0");
     pc.e.edit(|c| c.updates = false);
     assert_eq!(pc.e.snapshot().update, None);
+}
+
+#[test]
+fn sound_goes_over_bluetooth_and_gives_way_when_it_is_slow() {
+    // Not on the same port for finding each other, so there is no other way.
+    let (pc, phone) = (device("Blue PC", Kind::Pc, 47_961), device("Blue phone", Kind::Phone, 47_962));
+    phone.e.edit(|c| c.music = "hifi".into());
+    let call = || phone.e.send(Command::Bluetooth { addr: "Blue PC".into(), way: LISTEN });
+    call();
+    let said = wait("why not", &phone, |s| s.notices.first().map(|n| n.text.clone()));
+    assert!(said.contains("Bluetooth is off"), "{said}");
+    phone.room.blue.store(120, Relaxed);
+    wait("the list", &phone, |s| s.blue.paired.iter().any(|p| p.name == "Blue PC").then_some(()));
+    call();
+    let ask = wait("the question", &pc, |s| s.asks.first().cloned());
+    assert_eq!(ask.name, "Blue phone");
+    pc.e.send(Command::Answer { ask: ask.id, yes: true, always: false });
+    let l = wait("sound", &phone, |s| link(s).filter(hears));
+    assert_eq!((l.road, l.addr.as_str(), l.inline), (Road::Bluetooth, "Blue PC", true));
+    // Uncompressed sound does not fit, so it goes as Opus. What was chosen stays chosen.
+    let lane = l.take.unwrap().lane;
+    assert_eq!((&*lane.preset, lane.tuning.codec), ("hifi", Codec::Opus));
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(phone.room.heard.load(Relaxed) > 300);
+    assert_eq!(wait("the road there", &pc, link).road, Road::Bluetooth);
+
+    // Someone else needs the air: 20 kB a second, half of what it wants.
+    phone.room.blue.store(20, Relaxed);
+    let kbps = |s: &Snapshot| link(s)?.give?.now.map(|n| n.0);
+    wait("less quality", &pc, |s| kbps(s).filter(|k| *k < 160));
+    std::thread::sleep(Duration::from_secs(4));
+    let l = wait("sound", &phone, |s| link(s).filter(hears));
+    let r = l.take.unwrap().report;
+    // It does not pile up. What was held back at the worst moment is worked off later.
+    assert!(r.delay_ms < 900. && r.loss < 10., "{r:?}");
+    assert_eq!(kbps(&pc.e.snapshot()).filter(|k| *k > 160), None);
+
+    // Gone and back again, by itself and over Bluetooth.
+    phone.room.blue.store(0, Relaxed);
+    wait("the break", &phone, |s| s.links.is_empty().then_some(()));
+    phone.room.blue.store(120, Relaxed);
+    wait("it again", &phone, |s| link(s).filter(|l| hears(l) && l.road == Road::Bluetooth));
+    // And a goodbye is one.
+    pc.e.send(Command::Disconnect { peer: phone.e.id.clone() });
+    wait("the end", &phone, |s| (s.links.is_empty() && s.calling.is_none()).then_some(()));
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(phone.e.snapshot().links.is_empty() && phone.e.snapshot().calling.is_none());
+    // Among the devices it stays, and is called the same way as before.
+    phone.e.send(Command::Connect { id: pc.e.id.clone(), way: LISTEN });
+    wait("the last way", &phone, |s| link(s).filter(|l| hears(l) && l.road == Road::Bluetooth));
 }

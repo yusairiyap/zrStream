@@ -6,6 +6,7 @@ use crate::ui::*;
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::Instant;
 use zrstream_core::dsp::SoundConfig;
 use zrstream_core::engine::{Command, Engine, LinkView, Snapshot};
 use zrstream_core::host::Devices;
@@ -153,8 +154,12 @@ pub struct Look {
     pub seen_welcome: bool,
     /// The devices are to be seen on Home.
     pub pane: bool,
+    /// The way to connect whose steps are to be seen.
+    pub by: By,
     /// Do not say again that the enhancements of Windows can add a crackle.
     pub crackle_known: bool,
+    /// Turn the enhancements of Windows off while a device is connected.
+    pub plain: bool,
     /// Shortcuts that work everywhere, by what they do. See keys.rs.
     pub keys: BTreeMap<String, String>,
     pub float: Float,
@@ -175,7 +180,9 @@ impl Default for Look {
             mode: Mode::Play,
             seen_welcome: false,
             pane: true,
+            by: By::Wifi,
             crackle_known: false,
+            plain: false,
             keys: BTreeMap::new(),
             float: Float::default(),
             osd: Osd::default(),
@@ -196,7 +203,8 @@ impl Look {
             "visual": at(VISUALS.iter().position(|m| *m == self.visual)),
             "mode": at(MODES.iter().position(|m| *m == self.mode)),
             "seen_welcome": self.seen_welcome, "pane": self.pane,
-            "crackle_known": self.crackle_known, "keys": self.keys,
+            "by": at(BYS.iter().position(|b| *b == self.by)),
+            "crackle_known": self.crackle_known, "plain": self.plain, "keys": self.keys,
             "float": self.float.to_json(), "osd": self.osd.to_json(),
         })
     }
@@ -215,14 +223,46 @@ impl Look {
         flag("seen_welcome", &mut l.seen_welcome);
         flag("pane", &mut l.pane);
         flag("crackle_known", &mut l.crackle_known);
+        flag("plain", &mut l.plain);
         l.keys = serde_json::from_value(v["keys"].clone()).unwrap_or_default();
         l.float = Float::of(&v["float"]);
         l.osd = Osd::of(&v["osd"]);
         l.scale = v["scale"].as_f64().map_or(1., |s| (s as f32).clamp(0.8, 1.6));
         l.mood = MOODS.get(index("mood")).copied().unwrap_or_default();
         l.visual = VISUALS.get(index("visual")).copied().unwrap_or_default();
+        l.by = BYS.get(index("by")).copied().unwrap_or(By::Wifi);
         l.mode = MODES.get(index("mode")).copied().unwrap_or(Mode::Play);
         l
+    }
+}
+
+/// A way to connect.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum By {
+    /// Any network, also a wired one.
+    Wifi,
+    Bluetooth,
+    Cable,
+}
+
+pub const BYS: [By; 3] = [By::Wifi, By::Bluetooth, By::Cable];
+
+impl By {
+    pub fn face(self) -> (&'static str, IconName, &'static str) {
+        match self {
+            By::Wifi => ("by-wifi", IconName::Wifi, "Wi-Fi"),
+            By::Bluetooth => ("by-bluetooth", IconName::Bluetooth, "Bluetooth"),
+            By::Cable => ("by-cable", IconName::Usb, "Cable"),
+        }
+    }
+
+    /// What it is good for.
+    pub fn line(self) -> &'static str {
+        match self {
+            By::Wifi => "Little delay and the best sound. Good for most things.",
+            By::Bluetooth => "Needs no network. More delay, so best for music.",
+            By::Cable => "The steadiest of all. Good for games.",
+        }
     }
 }
 
@@ -310,6 +350,9 @@ pub fn own_icon(cx: &App) -> IconName {
     kind_icon(Kind::Pc, hub(cx).read(cx).snap.me.laptop)
 }
 
+/// So long a device may be gone before it counts as disconnected, see `Hub::wants_plain`.
+const BACK_SOON: Duration = Duration::from_secs(5);
+
 pub struct Hub {
     pub engine: Arc<Engine>,
     pub snap: Snapshot,
@@ -319,6 +362,10 @@ pub struct Hub {
     pub devices: Devices,
     /// The system works on what programs play, see effects.rs.
     pub enhanced: bool,
+    /// Windows does not let us turn that off.
+    pub stubborn: bool,
+    /// When someone was connected last.
+    company: Option<Instant>,
     /// The device on the stage, when more than one is connected.
     pub picked: Option<String>,
     /// Looking for a phone on the cable, and what came of it.
@@ -344,7 +391,18 @@ impl Hub {
 
     /// Worth saying that the enhancements of Windows can add a crackle.
     pub fn may_crackle(&self) -> bool {
-        self.enhanced && !self.look.crackle_known && self.sends_programs()
+        // Once they are to be off, only if Windows refuses.
+        let left_to_say = !self.look.plain || self.stubborn;
+        self.enhanced && !self.look.crackle_known && left_to_say && self.sends_programs()
+    }
+
+    /// Whether the enhancements of Windows are to be off now. Every change of them interrupts the sound
+    /// for a moment, so not for a connection that breaks and is back at once.
+    pub fn wants_plain(&mut self, now: Instant) -> bool {
+        if !self.snap.links.is_empty() {
+            self.company = Some(now);
+        }
+        self.look.plain && self.company.is_some_and(|t| now - t < BACK_SOON)
     }
 
     /// The device whose loudness this computer's volume shows while it is quiet here.
@@ -375,6 +433,8 @@ pub fn init(engine: Arc<Engine>, cx: &mut App) {
         seen: String::new(),
         devices: Devices::default(),
         enhanced: false,
+        stubborn: false,
+        company: None,
         engine,
         config,
         look,
@@ -444,6 +504,28 @@ pub fn follow(cx: &mut App) {
     .detach();
     look_for_devices(cx);
     look_for_enhancements(cx);
+    keep_plain(cx);
+}
+
+/// The enhancements of Windows are off while someone is connected, if that is wanted.
+fn keep_plain(cx: &mut App) {
+    cx.spawn(async move |cx| {
+        loop {
+            let (e, on) =
+                cx.update(|cx| hub(cx).update(cx, |h, _| (h.engine.clone(), h.wants_plain(Instant::now()))));
+            let fine = cx.background_executor().spawn(async move { e.plain(on) }).await;
+            cx.update(|cx| {
+                hub(cx).update(cx, |h, cx| {
+                    if on && h.stubborn == fine {
+                        h.stubborn = !fine;
+                        cx.notify();
+                    }
+                })
+            });
+            cx.background_executor().timer(Duration::from_millis(300)).await;
+        }
+    })
+    .detach();
 }
 
 /// Every now and then, and only while the answer matters. Someone may be changing it right now.
@@ -522,6 +604,15 @@ pub fn connect(id: String, cx: &mut App) {
     }
     hub(cx).update(cx, |h, _| h.picked = Some(id.clone()));
     send(cx, Command::Connect { id, way });
+}
+
+/// Call a paired device, for sound over Bluetooth instead of a network.
+pub fn bluetooth(addr: String, cx: &mut App) {
+    let mode = look(cx).mode;
+    if mode.has_mic() {
+        find_cable(cx);
+    }
+    send(cx, Command::Bluetooth { addr, way: mode.way() });
 }
 
 /// Find the phone on the cable, and connect through that.

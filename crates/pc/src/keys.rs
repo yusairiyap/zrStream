@@ -204,6 +204,7 @@ mod sys {
             // Windows remembers what is mute for longer than it lets us live now.
             let stay = crate::quiet::STAY.load(std::sync::atomic::Ordering::Relaxed);
             crate::quiet::mute(false, stay, &[]);
+            crate::effects::end();
         }
         if msg == WM_HOTKEY
             && let (Some(tx), Some(act)) = (ASK.get(), ACTS.get(w))

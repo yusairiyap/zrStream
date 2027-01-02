@@ -1,8 +1,9 @@
 //! A device without speakers or microphones: it plays into nothing and hears a made-up tune. For
 //! pictures of the app, and for trying it on a computer that has no sound.
 
+use crate::blue::{Blue, Paired, Radio};
 use crate::host::{Device, Devices, Ear, Host, MakeListen, MakeRender, Running};
-use crate::model::Kind;
+use crate::model::{Battery, Kind, Power, Worn};
 use anyhow::Result;
 use std::f32::consts::TAU;
 use std::sync::Arc;
@@ -78,6 +79,33 @@ impl Host for Demo {
         Devices {
             speakers: vec![d("Speakers (Realtek Audio)", true), d("CABLE Input (VB-Audio)", false)],
             microphones: vec![d("Microphone (Realtek Audio)", true)],
+        }
+    }
+
+    fn blue(&self) -> Blue {
+        let p = |n: u8, name: &str, kind, laptop| Paired {
+            addr: format!("5C:F3:70:00:00:{n:02X}"),
+            name: name.into(),
+            kind,
+            laptop,
+        };
+        let paired = match self.kind {
+            Kind::Pc if std::env::var_os("ZRSTREAM_BLUETOOTH").is_none() => return Blue::default(),
+            Kind::Pc => vec![p(1, "Galaxy Tab", Kind::Tablet, false), p(2, "Pixel 10", Kind::Phone, false)],
+            _ => vec![p(1, "Studio PC", Kind::Pc, false), p(2, "Travel laptop", Kind::Pc, true)],
+        };
+        Blue { radio: Radio::On, paired }
+    }
+
+    fn power(&self) -> Power {
+        let battery = |percent, charging| Some(Battery { percent, charging });
+        match self.kind {
+            Kind::Pc if self.laptop() => Power { battery: battery(71, true), worn: vec![] },
+            Kind::Pc => Power::default(),
+            _ => Power {
+                battery: battery(82, false),
+                worn: vec![Worn { name: "Galaxy Buds3 Pro".into(), percent: Some(64) }],
+            },
         }
     }
 

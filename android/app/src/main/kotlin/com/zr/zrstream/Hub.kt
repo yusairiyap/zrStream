@@ -186,6 +186,9 @@ object Hub {
         send("connect") { put("id", id); way(mode.way) }
     }
 
+    /** Over Bluetooth instead of a network, to a paired device. */
+    fun bluetooth(addr: String, mode: Mode = look.mode) = send("bluetooth") { put("addr", addr); way(mode.way) }
+
     fun open(at: String, mode: Mode = look.mode) = send("open") { put("at", at.trim()); way(mode.way) }
 
     fun way(peer: String, mode: Mode) = send("way") { put("peer", peer); way(mode.way) }

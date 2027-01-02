@@ -5,6 +5,8 @@
 mod adb;
 #[cfg(windows)]
 mod apps;
+#[cfg(windows)]
+mod blue;
 mod effects;
 mod float;
 mod frost;
@@ -47,9 +49,11 @@ icon_assets!(
         AudioLines,
         AudioWaveform,
         BatteryCharging,
+        BatteryMedium,
         BellOff,
         BellRing,
         Binary,
+        Bluetooth,
         Cable,
         ChartLine,
         ChartNoAxesColumn,
@@ -98,6 +102,7 @@ icon_assets!(
         PanelLeftClose,
         PanelLeftOpen,
         Pause,
+        Percent,
         PictureInPicture2,
         Play,
         Power,
@@ -241,6 +246,8 @@ fn main() {
         osd::install(cx);
         cx.on_app_quit(move |_| {
             e.shut();
+            #[cfg(windows)]
+            effects::end();
             async {}
         })
         .detach();

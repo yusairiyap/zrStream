@@ -20,6 +20,8 @@ import androidx.compose.material.icons.rounded.Animation
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Autorenew
 import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.BatteryStd
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.BrightnessAuto
 import androidx.compose.material.icons.rounded.Category
@@ -32,6 +34,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.FormatPaint
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Hearing
 import androidx.compose.material.icons.rounded.HorizontalRule
 import androidx.compose.material.icons.rounded.Info
@@ -40,6 +43,7 @@ import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Percent
 import androidx.compose.material.icons.rounded.PictureInPicture
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
@@ -78,9 +82,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.zr.zrstream.BuildConfig
+import com.zr.zrstream.Cells
 import com.zr.zrstream.Floating
 import com.zr.zrstream.Gate
 import com.zr.zrstream.Hub
+import com.zr.zrstream.Kind
 import com.zr.zrstream.Level
 import com.zr.zrstream.Mood
 import com.zr.zrstream.NumbersView
@@ -88,6 +94,8 @@ import com.zr.zrstream.Overlay
 import com.zr.zrstream.Part
 import com.zr.zrstream.Tint
 import com.zr.zrstream.Visual
+import com.zr.zrstream.Whose
+import com.zr.zrstream.about
 import com.zr.zrstream.mine
 import kotlin.math.roundToInt
 
@@ -123,6 +131,17 @@ fun SettingsPage(gate: Gate) {
         OutlinedTextField(name, { v -> name = v.take(40); Hub.edit { copy(name = v.take(40)) } }, Modifier.fillMaxWidth(), label = { Text("Name that others see") }, placeholder = { Text(Hub.me.name) }, singleLine = true)
         Flip("Let others find it", "Off: only by address or code", c.visible, icon = Icons.Rounded.Visibility) { Hub.edit { copy(visible = it) } }
         Flip("Reconnect", "When the connection breaks", c.reconnect, icon = Icons.Rounded.Autorenew) { Hub.edit { copy(reconnect = it) } }
+        Show(lv >= Level.MORE) {
+            Stack {
+                Flip("Batteries", "Devices show each other how full they are, and the earbuds on them", c.batteries, icon = Icons.Rounded.BatteryStd) { Hub.edit { copy(batteries = it) } }
+                // Without it there is only their name.
+                Show(gate.nearby().takeIf { c.batteries }) { allow ->
+                    Line("Battery of your earbuds", "Android tells it once \u201cNearby devices\u201d is allowed", icon = Icons.Rounded.Headphones) {
+                        Button(allow) { ButtonFace(Icons.Rounded.Check, "Allow") }
+                    }
+                }
+            }
+        }
         Flip("Stay ready", "Your other devices can connect while the app is closed", l.stay, icon = Icons.Rounded.NotificationsActive) { on ->
             val need = if (Build.VERSION.SDK_INT >= 33) listOf(Manifest.permission.POST_NOTIFICATIONS) else emptyList()
             gate.ask(need) {
@@ -140,8 +159,10 @@ fun SettingsPage(gate: Gate) {
             Each(c.friends, { it.id }) { f ->
                 Line(f.name.ifEmpty { f.id }, if (lv == Level.POWER) f.id else "", icon = iconOf(f.kind, f.laptop)) { TextButton({ Hub.forget(f.id) }) { ButtonFace(Icons.Rounded.Delete, "Forget") } }
                 Show(lv >= Level.MORE) {
-                    Flip("May listen without asking", "To this phone and its microphone".mine, f.mayListen, icon = Icons.Rounded.Hearing) { on ->
-                        Hub.edit { copy(friends = friends.map { if (it.id == f.id) it.copy(mayListen = on) else it }) }
+                    Box(Modifier.hangs(11.dp, 34.dp)) {
+                        Flip("May listen without asking", "To this phone and its microphone".mine, f.mayListen, icon = Icons.Rounded.Hearing) { on ->
+                            Hub.edit { copy(friends = friends.map { if (it.id == f.id) it.copy(mayListen = on) else it }) }
+                        }
                     }
                 }
             }
@@ -153,6 +174,12 @@ fun SettingsPage(gate: Gate) {
         Flip("Updates of zrStream", "Releases only. Asks GitHub once a day, and tells it nothing about you", c.updates, icon = Icons.Rounded.Update) { Hub.edit { copy(updates = it) } }
         Line("First steps", "The welcome from the start", icon = Icons.Rounded.Flag) { FilledTonalButton({ Hub.editLook { copy(welcomed = false) } }) { ButtonFace(Icons.Rounded.PlayArrow, "Show") } }
     }
+}
+
+private fun iconOf(w: Whose) = when (w) {
+    Whose.THERE -> iconOf(Hub.other ?: Kind.PC, Hub.laptop)
+    Whose.HERE -> iconOf(Hub.me.kind)
+    Whose.WORN, Whose.MINE -> Icons.Rounded.Headphones
 }
 
 /** The delay on top of other apps. */
@@ -189,6 +216,15 @@ private fun FloatingNumbers(gate: Gate) {
                     Stack {
                         Head(Icons.Rounded.Checklist, "Also show")
                         Several(Part.entries.map { it to it.title }, f.parts, ::iconOf) { set { copy(parts = it) } }
+                        Show(Part.BATTERY in f.parts) {
+                            Stack {
+                                Head(Icons.Rounded.BatteryStd, "Batteries of")
+                                val names = mapOf(Whose.THERE to "the PC".about(Hub.other).replaceFirstChar(Char::uppercase), Whose.WORN to "Its earbuds", Whose.HERE to "This phone".mine, Whose.MINE to "Earbuds here")
+                                Several(Whose.entries.map { it to names.getValue(it) }, f.whose, { iconOf(it) }) { set { copy(whose = it) } }
+                                Head(Icons.Rounded.BatteryChargingFull, "Battery as")
+                                Choice(listOf(Cells.BOTH to "Both", Cells.PERCENT to "Percent", Cells.ICON to "Icon"), f.cells, icon = { when (it) { Cells.BOTH -> Icons.Rounded.BatteryChargingFull; Cells.PERCENT -> Icons.Rounded.Percent; Cells.ICON -> Icons.Rounded.BatteryStd } }) { set { copy(cells = it) } }
+                            }
+                        }
                         Line("Quick presets", "Tap the numbers to go through these", icon = Icons.Rounded.Bolt)
                         Several((Hub.presets.map { it.id } + Hub.config.own.map { it.id }).map { it to Hub.nameOf(it) }, f.quick, ::iconOfPreset) { set { copy(quick = it) } }
                         Flip("Let touches through", "Off: drag to move them, tap for the next preset", f.through, icon = Icons.Rounded.TouchApp) { set { copy(through = it) } }

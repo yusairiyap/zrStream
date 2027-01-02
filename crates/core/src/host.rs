@@ -1,11 +1,14 @@
 //! What the core needs from the device it runs on.
 
-use crate::model::Kind;
+use crate::blue::Blue;
+use crate::model::{Kind, Power};
 use crate::wire::MediaKey;
 use anyhow::Result;
 use serde::Serialize;
+use socket2::Socket;
 use std::fs::File;
 use std::net::Ipv4Addr;
+use std::sync::Arc;
 
 /// Fills stereo samples, given how many microseconds until they are heard.
 pub type Render = Box<dyn FnMut(&mut [f32], i64) + Send>;
@@ -14,6 +17,19 @@ pub type Listen = Box<dyn FnMut(&[f32]) + Send>;
 /// Told the rate the device runs at, gives what to call.
 pub type MakeRender<'a> = &'a mut dyn FnMut(u32) -> Result<Render>;
 pub type MakeListen<'a> = &'a mut dyn FnMut(u32) -> Listen;
+
+/// Who called over Bluetooth, and its address there.
+pub type Enter = Arc<dyn Fn(Socket, String) + Send + Sync>;
+
+/// What sound flows over.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Busy {
+    #[default]
+    No,
+    /// Only over Bluetooth, which shares the air with Wi-Fi.
+    Bluetooth,
+    Network,
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Device {
@@ -76,6 +92,11 @@ pub trait Host: Send + Sync + 'static {
     fn enhanced(&self) -> bool {
         false
     }
+    /// Have the system leave alone what programs play, or do as before. Asked again and again, as
+    /// another speaker may be used now. False if the system does not let us.
+    fn plain(&self, _on: bool) -> bool {
+        true
+    }
     fn speaker(&self, device: Option<&str>, fast: bool, make: MakeRender) -> Result<Box<dyn Running>>;
     fn listen(
         &self,
@@ -89,8 +110,23 @@ pub trait Host: Send + Sync + 'static {
     fn gateways(&self) -> Vec<Ipv4Addr> {
         vec![]
     }
-    /// Sound goes over the network, or no longer does.
-    fn busy(&self, _: bool) {}
+    /// Sound flows, or no longer does.
+    fn busy(&self, _: Busy) {}
+    /// How Bluetooth is and who it is paired with. Asked every few seconds, which is also the time to
+    /// open the door for calls, as Bluetooth may have been off before.
+    fn blue(&self) -> Blue {
+        Blue::default()
+    }
+    /// Who calls over Bluetooth is to be let in here.
+    fn blue_door(&self, _: Enter) {}
+    /// Call a paired device. Takes as long as it takes.
+    fn blue_call(&self, _addr: &str) -> Result<Socket> {
+        anyhow::bail!("this device has no Bluetooth")
+    }
+    /// The batteries here. Asked every few seconds.
+    fn power(&self) -> Power {
+        Power::default()
+    }
     /// Silence the device's own speakers, or no longer do so. Then `stay` leaves them silent, but as
     /// anyone would: a touch of the volume ends it.
     fn mute(&self, _on: bool, _stay: bool) -> Result<()> {
