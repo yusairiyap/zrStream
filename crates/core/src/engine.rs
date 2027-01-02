@@ -640,6 +640,11 @@ impl Engine {
         self.host.enhanced()
     }
 
+    /// See `Host::plain`. May take a moment.
+    pub fn plain(&self, on: bool) -> bool {
+        self.host.plain(on)
+    }
+
     fn volume_of(&self, id: &str, c: &Config) -> f32 {
         c.friend(id).and_then(|f| f.volume).unwrap_or(1.)
     }

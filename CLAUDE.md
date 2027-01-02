@@ -29,7 +29,7 @@ crates/pc       the Windows app
   shell.rs        the window and all pages; stage.rs the picture; welcome.rs the first start; knobs.rs sliders
   sound.rs apps.rs quiet.rs win.rs adb.rs tray.rs   cpal and loopback; what programs play, before the speaker's effects; silent speakers whose volume is the other device's; Windows only parts; USB debugging; the icon by the clock, starting with Windows
   blue.rs         Windows' Bluetooth: paired devices, calling them and being called
-  effects.rs      whether Windows' audio enhancements are on, for the notice that they can crackle
+  effects.rs      whether Windows' audio enhancements are on, as they can crackle, and off while connected
   keys.rs         shortcuts that work in any program
   float.rs osd.rs   the floating numbers and the volume panel, over games. pane.rs: the small windows they are, drawn without GPUI
   theme.rs ui.rs frost.rs   Skin has all colours; small helpers and all that moves, `Shelves` puts cards in columns

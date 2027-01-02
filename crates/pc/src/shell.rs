@@ -1156,14 +1156,21 @@ impl Shell {
         )
     }
 
-    /// The enhancements of Windows can be heard in what is sent. Only said, never changed.
+    /// The enhancements of Windows can be heard in what is sent. Changed only when that is wanted.
     fn crackle(&self, cx: &App) -> Option<AnyElement> {
         if !self.hub.read(cx).may_crackle() {
             return None;
         }
         let k = skin(cx);
-        let text = "Audio enhancements are on for this computer's speaker. They can add a soft crackle to \
-                    what you send. If you hear one, set them to Off in Windows.";
+        // Only then is it still here with that switch on.
+        let by_hand = self.hub.read(cx).look.plain;
+        let text = if by_hand {
+            "Audio enhancements are on for this computer's speaker, and Windows does not let zrStream turn \
+             them off. If you hear a soft crackle, set them to Off in Windows."
+        } else {
+            "Audio enhancements are on for this computer's speaker. They can add a soft crackle to what you \
+             send. zrStream can turn them off while a device is connected."
+        };
         let el = h_flex()
             .w_full()
             .p_3()
@@ -1183,13 +1190,25 @@ impl Shell {
                 h_flex()
                     .flex_none()
                     .gap_1()
-                    .child(
-                        Button::new("enhancements")
-                            .small()
-                            .icon(icon(IconName::Settings))
-                            .label("Open sound settings")
-                            .on_click(|_, _, cx| cx.open_url(crate::effects::page())),
-                    )
+                    .when(!by_hand, |d| {
+                        d.child(
+                            Button::new("plain-now")
+                                .small()
+                                .primary()
+                                .icon(icon(IconName::Sparkles))
+                                .label("Turn them off")
+                                .on_click(|_, _, cx| edit_look(cx, |l| l.plain = true)),
+                        )
+                    })
+                    .when(by_hand, |d| {
+                        d.child(
+                            Button::new("enhancements")
+                                .small()
+                                .icon(icon(IconName::Settings))
+                                .label("Open sound settings")
+                                .on_click(|_, _, cx| cx.open_url(crate::effects::page())),
+                        )
+                    })
                     .child(
                         tool("crackle-known", IconName::X, "Do not say this again", cx)
                             .on_click(|_, _, cx| edit_look(cx, |l| l.crackle_known = true))
@@ -1356,7 +1375,8 @@ impl Shell {
         let k = skin(cx);
         let lv = level(cx);
         let knobs = self.knobs.read(cx);
-        let d = self.hub.read(cx).devices.clone();
+        let h = self.hub.read(cx);
+        let (d, plain, stubborn) = (h.devices.clone(), h.look.plain, h.stubborn);
         let spots = Spots::default();
         let all = [
             (IconName::Minus, "Flat", [0.; 10]),
@@ -1496,6 +1516,20 @@ impl Shell {
                             IconName::BellOff, "Stay silent afterwards",
                             "When sending ends or the connection breaks, nothing plays here until you turn the sound on again",
                             switch("mute-after", c.mute_after, |v, _, cx| edit(cx, |c| c.mute_after = v)),
+                            cx,
+                        ))
+                    })
+                    .when(lv >= Level::More || plain, |d| {
+                        d.child(row(
+                            IconName::Sparkles, "Audio enhancements off while connected",
+                            if !cfg!(windows) {
+                                "Windows only"
+                            } else if stubborn {
+                                "Windows does not let zrStream change them. Turn them off in its sound settings"
+                            } else {
+                                "Those of Windows, for this computer's speaker. They can add a crackle, and come back when the device disconnects"
+                            },
+                            switch("plain", plain, |v, _, cx| edit_look(cx, |l| l.plain = v)),
                             cx,
                         ))
                     })

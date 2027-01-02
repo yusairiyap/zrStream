@@ -246,6 +246,8 @@ fn main() {
         osd::install(cx);
         cx.on_app_quit(move |_| {
             e.shut();
+            #[cfg(windows)]
+            effects::end();
             async {}
         })
         .detach();

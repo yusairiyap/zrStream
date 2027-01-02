@@ -337,6 +337,40 @@ fn enhanced(on: bool, cx: &mut TestAppContext) {
     });
 }
 
+fn stubborn(on: bool, cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        hub(cx).update(cx, |h, cx| {
+            h.stubborn = on;
+            cx.notify();
+        })
+    });
+}
+
+#[gpui_kit::test]
+fn enhancements_are_off_only_while_someone_is_connected(cx: &mut TestAppContext) {
+    let (w, _) = open("plain", cx);
+    let start = std::time::Instant::now();
+    let wanted = |at: u64, cx: &mut TestAppContext| {
+        let now = start + std::time::Duration::from_secs(at);
+        cx.update(|cx| hub(cx).update(cx, |h, _| h.wants_plain(now)))
+    };
+    cx.update(|cx| hub::edit(cx, |c| c.level = Level::More));
+    click(w, "Sound", cx);
+    let phone = listener("plain-phone", cx);
+    assert!(!wanted(0, cx), "only when asked for");
+    click(w, "plain", cx);
+    assert!(wanted(1, cx));
+    // As it will be read at the next start.
+    cx.read(|cx| assert!(hub::Look::of(&hub(cx).read(cx).engine.config()).plain));
+    let peer = cx.read(|cx| hub(cx).read(cx).snap.links[0].peer.clone());
+    cx.update(|cx| hub::send(cx, Command::Disconnect { peer }));
+    refreshed(cx, |s| s.links.is_empty());
+    // A connection that only broke for a moment changes nothing.
+    assert!(wanted(3, cx));
+    assert!(!wanted(7, cx));
+    phone.shut();
+}
+
 #[gpui_kit::test]
 fn batteries_are_shown_below_the_devices(cx: &mut TestAppContext) {
     let (w, _) = open("batteries", cx);
@@ -400,6 +434,11 @@ fn a_crackle_is_told_about_only_when_there_can_be_one(cx: &mut TestAppContext) {
         refreshed(cx, |s| s.links.first().is_some_and(|l| l.paused == on && (on || l.give.is_some())));
         assert_eq!(shown(cx), !on, "paused: {on}");
     }
+    click(w, "plain-now", cx);
+    assert!(!shown(cx), "it is being done");
+    // Windows may say no. Then it is up to the person.
+    stubborn(true, cx);
+    assert!(shown(cx));
     click(w, "enhancements", cx);
     assert!(cx.opened_url().unwrap().starts_with("ms-settings:sound"));
     assert!(shown(cx), "looking there is no answer yet");
@@ -589,6 +628,7 @@ fn it_fits_any_size(cx: &mut TestAppContext) {
     // With all there can be: a phone that listens, and the notice about a crackle.
     let phone = listener("sizes-phone", cx);
     enhanced(true, cx);
+    stubborn(true, cx);
     tested(cx);
     paired(Radio::On, &["A phone with a name that is far too long for the pane it is in"], cx);
     click(w, "connect-more", cx);
@@ -623,8 +663,12 @@ fn it_fits_any_size(cx: &mut TestAppContext) {
                 }
             }
             if ["Home", "Sound"].contains(&page) {
-                inside("enhancements", cx);
-                inside("crackle-known", cx);
+                for button in ["plain-now", "enhancements"] {
+                    cx.update(|cx| hub::edit_look(cx, |l| l.plain = button == "enhancements"));
+                    settled(w, cx);
+                    inside(button, cx);
+                    inside("crackle-known", cx);
+                }
             }
             if page == "Test" {
                 inside("take", cx);

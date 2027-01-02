@@ -41,7 +41,7 @@ The first is the PC app playing a tune that does not exist. The second pretends 
 zrstream.exe --try-sound sound.txt   # with something else playing, or: zrstream.exe --hum
 ```
 
-It plays a quiet tone six times, listens to what the PC plays, and writes down what it heard. Then it goes quiet, turns the volume, starts another program, and says what still came out of the speaker. A line of it says what Windows tells about the speaker's audio enhancements. CI runs it on Windows with a virtual cable.
+It plays a quiet tone six times, listens to what the PC plays, and writes down what it heard. Then it goes quiet, turns the volume, starts another program, and says what still came out of the speaker. It also turns the speaker's audio enhancements off and back on, and says what Windows tells about them. CI runs it on Windows with a virtual cable.
 
 ## Tests
 

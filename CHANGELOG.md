@@ -7,6 +7,7 @@ Versions are `major.minor.patch`: patch for fixes, minor for new things, major w
 - **Sound over Bluetooth, without any network**: pair two devices once, then pick the other one under *Bluetooth* on either of them. It goes both ways like over Wi-Fi, also from phone to phone. Only sound, with more delay than Wi-Fi, and always compressed, as Bluetooth has less room. Both devices need this version for it.
 - **Choose how to connect on the PC**: Wi-Fi, Bluetooth or cable, with only the steps for that one. It is remembered, and steps back behind *Connect more* once something is connected. Devices that are not here now and *By address* wait behind a line of their own.
 - **Batteries**: below the picture on Home stands how full each device is, a phone, a tablet or a laptop, and within it the earbuds, headphones or speaker a phone plays through, by name and with their battery. The floating numbers can show them too: whose, and as a picture, as a number or both. Until Android is allowed to tell the battery of earbuds, Home says how. A switch in the settings turns it off. Both devices need this version for it.
+- **Windows' audio enhancements off while connected**: a switch under *Sound* on the PC, off until you want it. They go off for the speaker in use when a device connects, and are as they were before when it disconnects, when the app closes, or at its next start after a crash. The notice about them has a button for it.
 
 ## 0.2.0
 

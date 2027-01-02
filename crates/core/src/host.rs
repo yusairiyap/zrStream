@@ -92,6 +92,11 @@ pub trait Host: Send + Sync + 'static {
     fn enhanced(&self) -> bool {
         false
     }
+    /// Have the system leave alone what programs play, or do as before. Asked again and again, as
+    /// another speaker may be used now. False if the system does not let us.
+    fn plain(&self, _on: bool) -> bool {
+        true
+    }
     fn speaker(&self, device: Option<&str>, fast: bool, make: MakeRender) -> Result<Box<dyn Running>>;
     fn listen(
         &self,
